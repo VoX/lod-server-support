@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "reference_commit": "47580d0ab2220e822fa79f367f1b9ce160f87d2e",
+  "reference_commit": "c59b18d2867aef3206efc2b9aba92ecae746ed24",
   "adapted": [
     ".github/line.env",
     ".github/workflows/build.yml",
@@ -335,6 +335,7 @@
     "tools/verify/private-client-tests.init.gradle",
     "xplat/src/main/java/dev/vox/lss/compat/JourneyMapLineSurface.java",
     "xplat/src/main/java/dev/vox/lss/compat/MoonriseReadCompat.java",
+    "xplat/src/main/java/dev/vox/lss/compat/VertigoCompat.java",
     "xplat/src/main/java/dev/vox/lss/compat/VoxyCompat.java",
     "xplat/src/main/java/dev/vox/lss/compat/VoxyVanillaCoverage.java",
     "xplat/src/main/java/dev/vox/lss/compat/XaeroBandFill.java",
