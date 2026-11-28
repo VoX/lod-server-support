@@ -42,15 +42,28 @@ public final class VertigoCompat {
     /** Called once at client start, by the loader's hook, when Vertigo and the Voxy bridge are there. */
     public static void enable() { enabled = true; }
 
-    /** A vanilla chunk loaded (main client thread). */
+    /** A vanilla chunk loaded (main client thread). Throws nothing, like the sweep: this runs
+     *  inside the game's handling of a chunk packet, and a failure here must cost the repair,
+     *  never the chunk. */
     public static void chunkLoaded(ClientLevel level, LevelChunk chunk) {
         if (!enabled || level == null || chunk == null) return;
-        switchLevel(level);
-        long key = VertigoHollowDetector.pack(chunk.getPos().x(), chunk.getPos().z());
-        LevelChunk previous = tracked.put(key, chunk);
-        // Left and came back within one sweep: the old chunk's suspect mark is not this one's.
-        if (previous != null && previous != chunk) detector.forget(key);
-        ClientNetGlue.vanillaChunkLoaded(level.dimension(), chunk.getPos().x(), chunk.getPos().z());
+        try {
+            switchLevel(level);
+            long key = VertigoHollowDetector.pack(chunk.getPos().x(), chunk.getPos().z());
+            LevelChunk previous = tracked.put(key, chunk);
+            // Left and came back within one sweep: the old chunk's suspect mark is not this one's.
+            if (previous != null && previous != chunk) detector.forget(key);
+            ClientNetGlue.vanillaChunkLoaded(level.dimension(), chunk.getPos().x(), chunk.getPos().z());
+        } catch (RuntimeException | LinkageError failure) {
+            turnOff(failure);
+        }
+    }
+
+    private static void turnOff(Throwable failure) {
+        enabled = false;
+        tracked.clear();
+        detector.clear();
+        dev.vox.lss.common.LSSLogger.warn("Vertigo terrain repair turned off until the game restarts", failure);
     }
 
     private static void switchLevel(ClientLevel level) {
@@ -104,10 +117,7 @@ public final class VertigoCompat {
                 }
             }
         } catch (RuntimeException | LinkageError failure) {
-            enabled = false;
-            tracked.clear();
-            detector.clear();
-            dev.vox.lss.common.LSSLogger.warn("Vertigo terrain repair turned off until the game restarts", failure);
+            turnOff(failure);
         }
     }
 
