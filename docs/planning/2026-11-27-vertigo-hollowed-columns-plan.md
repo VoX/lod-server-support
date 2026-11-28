@@ -559,8 +559,26 @@ served first, then a 320-block flight at 16 blocks a second at y = 260, and a lo
 | `vertigo_refills` in `/lss diag`, 5 / 40 / 80 s after turning | 0 / 0 / 0 | 166 / 188 / 188 |
 | Looking back | black holes in the Voxy terrain along the flight, still there after 80 s | the same holes at 5 s, filled by 80 s; only the ground under the player is still empty (section 3.5) |
 
-A standard NeoForge 1.21.1 real-stack row without Vertigo passes with the same jar, and the gates
-of both lines are green (`~/.local/state/lss-release-prep-v0.25.0/gates-trial-neo/`).
+A standard NeoForge 1.21.1 real-stack row without Vertigo (on NeoForge 21.1.266) passes with the
+hook's jar. Trial gates (`~/.local/state/lss-release-prep-v0.25.0/gates-trial-neo/`): 26.3 green,
+18 of 18; 1.21.1 green but for `compat-ci`, the step every trial port fails until main merges.
+
+**The read and its fold.** One reader found no defect in the hook. Folded: `chunkLoaded`, which
+both hooks call from inside the game's handling of a chunk packet, now catches what it throws
+and turns the repair off, like the sweep; and the wiring test reads the mixin config's two
+arrays, strips comments before it looks for calls and counts the hook's listeners (eight
+deliberate breaks, all red). The gates above ran before this fold; after it, the NeoForge build
+and the Vertigo test classes on both lines, the flight again on the final 1.21.1 jar (the same
+166 / 188 / 188 refills, the holes filled by 80 s; `run-final-build/`), and CI on both pull
+requests. The reader's first note, that the repair depends on Vertigo being in the client's
+pack, is by design: Vertigo's server hides sections only from clients that announce Vertigo's
+own channel (`TrackingManager.create`), so a client without it gets whole chunks and no holes.
+
+One stock check of the real-stack tool is red in two of the flights (`server_started`: "1 ERROR
+record mentions LSS"). The record is vanilla's `Failed to create block entity
+minecraft:brushable_block` for a chest at 181, 50, -565 in this seed, logged when that chunk is
+saved; its stack has no LSS frame, only the name of LSS's save mixin in the annotations the
+loader prints beside the patched classes. It also appears in the run without the hook.
 
 **Found on the way, not LSS's:** on NeoForge 21.1.266 a client that runs Vertigo through
 Connector is disconnected at join. It cannot decode Vertigo's own `vertigo:load_range` packet
