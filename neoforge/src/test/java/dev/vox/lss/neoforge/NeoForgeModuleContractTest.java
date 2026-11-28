@@ -114,6 +114,76 @@ class NeoForgeModuleContractTest {
                 "the trace mixins are fabric-only here; listing them would hard-fail mixin apply");
     }
 
+    /** Issue #437. Vertigo is published for Fabric only, and a NeoForge pack runs it through
+     *  Sinytra Connector, which lists it under its own mod id. The repair itself is shared
+     *  code; this pins the NeoForge wiring, which compiles green when any part is missing and
+     *  then does nothing at all (the first test build for the reporter would have been such a
+     *  jar: the hook existed for Fabric only). */
+    @Test
+    void theVertigoRepairIsWiredOnTheNeoForgeClient() throws IOException {
+        String config = read("neoforge/src/main/resources/lss.neoforge.mixins.json");
+        assertTrue(jsonArray(config, "client").contains("\"AccessorOptions\""),
+                "the Options accessor must be listed under \"client\": unlisted it compiles and"
+                        + " the cast in the hook throws on the first client tick");
+        assertFalse(jsonArray(config, "mixins").contains("\"AccessorOptions\""),
+                "and never under \"mixins\": a dedicated server would try to load a client class");
+
+        String hook = code(read("neoforge/src/main/java/dev/vox/lss/compat/VertigoNeoForgeHook.java"));
+        String guard = "if (!ModList.get().isLoaded(\"vertigo\") || !VoxyCompat.isInitialized()) return;";
+        int guarded = hook.indexOf(guard);
+        assertTrue(guarded >= 0, "the hook is inert without the mod id vertigo or without the Voxy bridge");
+        assertTrue(guarded < hook.indexOf("VertigoCompat.enable()") && guarded < hook.indexOf("addListener("),
+                "nothing is enabled and no listener is registered before that check");
+        assertEquals(1, count(hook, "addListener(ChunkEvent.Load.class"), "one chunk-load listener");
+        assertEquals(1, count(hook, "addListener(ClientTickEvent.Post.class"), "one tick listener");
+        assertEquals(2, count(hook, "addListener("), "and no other listener");
+        assertTrue(hook.contains("addListener(ChunkEvent.Load.class, event -> { if (event.getLevel() instanceof ClientLevel level"
+                        + " && event.getChunk() instanceof LevelChunk chunk) { VertigoCompat.chunkLoaded(level, chunk); } });"),
+                "chunk loads reach the shared rule for client levels only (NeoForge fires the same"
+                        + " event for server levels in singleplayer)");
+        assertTrue(hook.contains("VertigoCompat.clientTick(mc.level,")
+                        && hook.contains("lss$getServerRenderDistance()"),
+                "the once-a-second sweep runs from the client tick with the server's view distance");
+
+        String bootstrap = code(read("neoforge/src/main/java/dev/vox/lss/neoforge/LSSNeoClientBootstrap.java"));
+        int compat = bootstrap.indexOf("ModCompat.init();");
+        int vertigo = bootstrap.indexOf("dev.vox.lss.compat.VertigoNeoForgeHook.init();");
+        assertTrue(compat >= 0 && vertigo > compat,
+                "the hook is called from the client bootstrap (in code, not in a comment), after"
+                        + " ModCompat.init() has started the Voxy bridge");
+
+        String fabricClient = code(read("fabric/src/main/java/dev/vox/lss/LSSClient.java"));
+        assertTrue(fabricClient.contains("VertigoFabricHook.init();"), "and the Fabric twin is still wired");
+
+        // Both hooks call these from inside the game's own handling (a chunk packet, the client
+        // tick): the shared entry points catch what they throw and turn the repair off instead.
+        String shared = code(read("xplat/src/main/java/dev/vox/lss/compat/VertigoCompat.java"));
+        String chunkLoaded = shared.substring(shared.indexOf("public static void chunkLoaded("),
+                shared.indexOf("private static void turnOff("));
+        assertTrue(chunkLoaded.contains("try {") && chunkLoaded.contains("} catch (RuntimeException | LinkageError failure) { turnOff(failure); }"),
+                "a failure while noting a loaded chunk costs the repair, never the chunk");
+        assertTrue(chunkLoaded.indexOf("try {") < chunkLoaded.indexOf("switchLevel(level)"),
+                "and everything after the cheap checks is inside the guard");
+    }
+
+    /** The source with comments removed and whitespace collapsed: a call in a comment is no call. */
+    private static String code(String source) {
+        return source.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("(?m)//.*$", " ").replaceAll("\\s+", " ");
+    }
+
+    private static int count(String text, String part) {
+        int found = 0;
+        for (int at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + part.length())) found++;
+        return found;
+    }
+
+    /** The text of one top-level array of the mixin config (it has no nested arrays). */
+    private static String jsonArray(String json, String key) {
+        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\\[([^\\]]*)\\]").matcher(json);
+        assertTrue(m.find(), "the mixin config has a \"" + key + "\" array");
+        return m.group(1);
+    }
+
     @Test
     void everyListedMixinClassExistsInXplatOrThisModule() throws IOException {
         String config = read("neoforge/src/main/resources/lss.neoforge.mixins.json");
@@ -223,6 +293,8 @@ class NeoForgeModuleContractTest {
             "src/main/java/dev/vox/lss/config/menu/LegacySodiumPage.java",
             "src/main/java/dev/vox/lss/mixin/sodium/SodiumLegacyOptionsHook.java",
             "src/main/resources/lss-sodium-legacy.mixins.json",
+            // The Vertigo repair's Options accessor (issue #437).
+            "src/main/java/dev/vox/lss/mixin/AccessorOptions.java",
     };
 
     @Test

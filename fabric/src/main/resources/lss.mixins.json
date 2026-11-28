@@ -23,6 +23,7 @@
     "AccessorLivingEntity",
     "AccessorBiomeManager",
     "SodiumDraftHook",
-    "FarPlaneHook"
+    "FarPlaneHook",
+    "AccessorOptions"
   ]
 }

@@ -21,6 +21,7 @@
     "AccessorScreenWidgets",
     "AccessorLivingEntity",
     "AccessorBiomeManager",
+    "AccessorOptions",
     "SodiumDraftHook",
     "FarPlaneHook"
   ]
