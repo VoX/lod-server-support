@@ -86,7 +86,7 @@ spectator at y = 260). Rig: `~/.local/state/lss-repro/issue-437/`.
 
 ## 3. Design
 
-### 3.1 Detecting a hollowed chunk (Fabric client only)
+### 3.1 Detecting a hollowed chunk (client; Fabric first, NeoForge since section 12)
 
 - **`VertigoCompat`.** New `xplat/.../compat/VertigoCompat.java`. Only when
   `FabricLoader.isModLoaded("vertigo")`, it resolves `builderb0y.vertigo.api.VertigoAPI` with
@@ -252,7 +252,7 @@ without the strike counter or the park.
 | Line | Applies | Notes |
 | --- | --- | --- |
 | 26.3 (main) | yes | Vertigo 1.2.7-MC26.3, Voxy `263` |
-| 1.21.1 | yes (Fabric) | Vertigo 1.2.7-MC1.21.1; the 1.21.1 Voxy has the same add/remove hooks. NeoForge has no Vertigo, so the listener is Fabric-only |
+| 1.21.1 | yes (Fabric, and NeoForge since section 12) | Vertigo 1.2.7-MC1.21.1; the 1.21.1 Voxy has the same add/remove hooks. Vertigo is not published for NeoForge; a NeoForge pack runs it through Sinytra Connector, and the NeoForge client has its own hook for that |
 | 26.2 | yes (stable port) | Vertigo 1.2.7-MC26.2 |
 | 1.21.11 | yes (stable port) | Vertigo 1.2.7-MC1.21.11 |
 | 26.1, 1.21.10 | no (frozen) | |
@@ -528,3 +528,49 @@ Trial results:
 - 1.21.1: green except `compat-ci`'s `not-on-main`, expected for a trial sync.
 - 26.2 and 1.21.11: compile, plus the new suites.
 - CI on the draft PR #451 is green.
+
+## 12. The NeoForge client hook (2026-11-28)
+
+The reporter answered the 26.3 Fabric test build with a request for NeoForge 1.21.1: the pack is
+NeoForge with Voxy through Roxy. Sections 3.1 and 5 had cut NeoForge because Vertigo is published
+for Fabric only. A NeoForge pack still runs it, through Sinytra Connector, which lists a Fabric
+mod in NeoForge's mod list under its own id. A NeoForge jar of the repair as first built would
+have done nothing there: the rule is shared code, but only the Fabric client called it.
+
+**Built.** `VertigoNeoForgeHook` (NeoForge module), the twin of `VertigoFabricHook`: with the mod
+id `vertigo` in the mod list and the Voxy bridge running, it feeds `ChunkEvent.Load` (client
+levels only) and `ClientTickEvent.Post` to `VertigoCompat`. The `Options` accessor became a
+same-name loader twin (byte-identical files, listed under `client` in the NeoForge mixin list),
+so it left the release check's Fabric-only list. `NeoForgeModuleContractTest` pins the wiring.
+Main first, then 1.21.1 by a trial port (one conflict by hand: that line's own mixin list).
+
+**Tested locally before the test build was posted** (VoX: "do a local test before publishing
+assuming voxy through roxy and vertigo with Sinytra Connector"). The production NeoForge 1.21.1
+client on a private display, through the real-stack tool with a local matrix
+(`~/.local/state/lss-repro/issue-437/neoforge-1.21.1/`: `stacks-437.json`,
+`realstack_vertigo.py`): NeoForge 21.1.248, Sodium 0.8.12, Roxy 0.4.2.1 with Voxy 0.2.16-beta,
+Connector 2.0.0-beta.14, Forgified Fabric API 0.116.15, Connector Extras, Vertigo 1.2.7 on the
+client and on a NeoForge server with Connector. A fresh world, the terrain around the origin
+served first, then a 320-block flight at 16 blocks a second at y = 260, and a look back.
+
+| | Without the hook (the first build of the repair) | With the hook |
+| --- | --- | --- |
+| Client log | no line | "Vertigo detected: terrain it hides from Voxy is fetched again after you pass" |
+| `vertigo_refills` in `/lss diag`, 5 / 40 / 80 s after turning | 0 / 0 / 0 | 166 / 188 / 188 |
+| Looking back | black holes in the Voxy terrain along the flight, still there after 80 s | the same holes at 5 s, filled by 80 s; only the ground under the player is still empty (section 3.5) |
+
+A standard NeoForge 1.21.1 real-stack row without Vertigo passes with the same jar, and the gates
+of both lines are green (`~/.local/state/lss-release-prep-v0.25.0/gates-trial-neo/`).
+
+**Found on the way, not LSS's:** on NeoForge 21.1.266 a client that runs Vertigo through
+Connector is disconnected at join. It cannot decode Vertigo's own `vertigo:load_range` packet
+(`UnsupportedOperationException` in Forgified Fabric API's placeholder codec), with Forgified
+Fabric API 0.116.14 and 0.116.15 alike, and also with nothing but Connector, Vertigo and LSS on
+the client. On 21.1.248 the same mods connect. The test therefore ran on 21.1.248.
+
+**Two things the test taught.** The first "fixed" jar staged for it was a stale versioned jar
+from the day before, next to the fresh unversioned one in `neoforge/build/libs` (`:neoforge:build`
+does not rewrite the versioned name; the gate does, after a clean). The run showed no "Vertigo
+detected" line and no refills, and so became the control. Check a staged jar for the class under
+test. And this machine has 15.5 GiB: another session's headless browser took 14 GiB of it twice
+during the runs; the test now runs under a memory guard with smaller heaps.
