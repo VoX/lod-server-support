@@ -15,8 +15,10 @@ import java.lang.ref.WeakReference;
  * docs/planning/2026-11-27-vertigo-hollowed-columns-plan.md §10). For every vanilla chunk that
  * leaves the client, this decides from the chunks themselves whether Voxy saved it hollow
  * ({@link VertigoHollowDetector}) and, if so, has the session ask the server for that column
- * once more. It uses nothing of Vertigo but its presence. Fabric client only (the hook), and only
- * while Voxy is the consumer (Voxy is what saves the air).
+ * once more. It uses nothing of Vertigo but its presence. Each client loader has its own hook
+ * (Fabric: {@code VertigoFabricHook}; NeoForge: {@code VertigoNeoForgeHook}, for packs that run
+ * Vertigo through Sinytra Connector), and it runs only while Voxy is the consumer (Voxy is what
+ * saves the air).
  *
  * <p>One path: the chunks seen loading are held, and once a second the ones the client chunk
  * cache no longer holds at their position have left. That covers the normal unload and the
@@ -37,7 +39,7 @@ public final class VertigoCompat {
 
     private VertigoCompat() {}
 
-    /** Called once at client start, by the Fabric hook, when Vertigo and the Voxy bridge are there. */
+    /** Called once at client start, by the loader's hook, when Vertigo and the Voxy bridge are there. */
     public static void enable() { enabled = true; }
 
     /** A vanilla chunk loaded (main client thread). */

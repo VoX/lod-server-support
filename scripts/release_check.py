@@ -990,10 +990,11 @@ FABRIC_ONLY_CLASS_PREFIXES = (
     # the reflective fabric-permissions-api bridge is fabric-only BY DESIGN — NeoForge
     # enforces through its native PermissionNode registration (LSSNeoPermissions).
     "dev/vox/lss/compat/FabricPermissionsBridge",
-    # The Vertigo repair's hooks (issue #437): Vertigo is a Fabric-only mod. The rule itself
-    # (VertigoCompat, VertigoHollowDetector) is shared xplat code and stays checked.
+    # The Vertigo repair's Fabric hook (issue #437): each loader has its own wiring home
+    # (NeoForge: VertigoNeoForgeHook, for packs that run Vertigo through Sinytra Connector).
+    # The rule itself (VertigoCompat, VertigoHollowDetector) is shared xplat code, and the
+    # Options accessor is a same-name twin: both stay checked.
     "dev/vox/lss/compat/VertigoFabricHook",
-    "dev/vox/lss/mixin/AccessorOptions",
     # Same-FQN TWIN classes: each loader implements its own body behind the shared
     # outer name xplat compiles against, so their NESTED members legitimately differ
     # (the fabric and — since v0.14.0 — the live neoforge FarPlayerRenderer each carry
