@@ -59,6 +59,7 @@ public final class LSSNeoClientBootstrap {
                 LSSNeoClientBootstrap::registerClientCommands);
 
         ModCompat.init();
+        dev.vox.lss.compat.VertigoNeoForgeHook.init();
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.event.level.ChunkEvent.Load.class,e -> {
             if(e.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel level
                     && e.getChunk() instanceof net.minecraft.world.level.chunk.LevelChunk chunk)ModCompat.vanillaChunkLoaded(level,chunk);
