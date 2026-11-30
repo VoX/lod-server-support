@@ -26,7 +26,9 @@ public final class FaultCounters {
         DIRTY_LISTENER("dirty.listener"),
         PERMISSION_CHECK("permission.check"),
         VANISH_CHECK("vanish.check"),
-        CLIENT_CACHE_LOAD("client.cache_load");
+        CLIENT_CACHE_LOAD("client.cache_load"),
+        SAVE_HOOK("save.hook"),
+        LOAD_HOOK("load.hook");
 
         public final String label;
 

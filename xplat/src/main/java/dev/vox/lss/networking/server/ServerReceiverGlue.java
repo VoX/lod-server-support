@@ -1,6 +1,7 @@
 package dev.vox.lss.networking.server;
 
 import dev.vox.lss.common.Brand;
+import dev.vox.lss.common.FaultCounters;
 import dev.vox.lss.common.HandshakeGate;
 import dev.vox.lss.common.PlayerServiceGate;
 import dev.vox.lss.common.ServiceGateState;
@@ -88,9 +89,38 @@ public final class ServerReceiverGlue {
      * bound — and the content hash serializes the column on every save for nothing.
      * Vanilla re-saves loaded chunks for metadata alone (inhabitedTime), so a save is
      * not evidence of change — only hash-confirmed content edits mark dirty.
+     *
+     * <p>Nothing thrown here may reach the caller, because the caller is the save.
+     * Vanilla's {@code ChunkMap.save} has already cleared the chunk's unsaved flag
+     * ({@code tryMarkSaved}) when it calls {@code copyOf}, and it gives the save up on
+     * any exception from there ({@code reportChunkSaveFailure}); Moonrise's
+     * {@code saveChunk} catches whatever is thrown, logs it and schedules no write.
+     * A save that does not happen leaves the old chunk on disk, and a world that rolls
+     * back while a player's inventory does not is how items get duplicated. A failure
+     * is counted as {@code save.hook} in diag and the save goes on. Pinned by
+     * {@code ChunkHookContainmentTest}.
      */
     public static void onChunkSaveData(ServerLevel level, ChunkAccess chunk,
                                        RequestProcessingService service) {
+        try {
+            observeChunkSave(level, chunk, service);
+        } catch (Throwable failure) {
+            surviveHookFailure(FaultCounters.Site.SAVE_HOOK, failure);
+        }
+    }
+
+    /** Counts a failure a chunk hook survived. Reporting must not throw either: an
+     *  {@code OutOfMemoryError} can strike again while the log line is being built. */
+    private static void surviveHookFailure(FaultCounters.Site site, Throwable failure) {
+        try {
+            FaultCounters.global().record(site, failure);
+        } catch (Throwable ignored) {
+            // The hook's caller must see nothing; the count is best effort.
+        }
+    }
+
+    private static void observeChunkSave(ServerLevel level, ChunkAccess chunk,
+                                         RequestProcessingService service) {
         if (!(chunk instanceof LevelChunk levelChunk)) return;
         if (service == null || !(service == null ? LSSServerConfig.CONFIG : service.settingsConfig()).enabled()) return;
         // Skip gate (2026-08-05 review P3 + the three-lens follow-up): see skipDirtyHash.
@@ -139,9 +169,22 @@ public final class ServerReceiverGlue {
      * the 2.x lifecycle module has no flag but fires {@code CHUNK_GENERATE} right after
      * {@code CHUNK_LOAD} for generated chunks — {@link #onChunkGenerated} forgets the
      * baseline the load just seeded.
+     *
+     * <p>Like the save hook, this runs inside the game's own work (the chunk's promotion
+     * to FULL) and lets nothing out: a failure is counted as {@code load.hook} and the
+     * chunk loads as if LSS were not there.
      */
     public static void onChunkLoaded(ServerLevel level, ChunkAccess chunk,
                                      RequestProcessingService service, boolean newlyGenerated) {
+        try {
+            seedChunkLoad(level, chunk, service, newlyGenerated);
+        } catch (Throwable failure) {
+            surviveHookFailure(FaultCounters.Site.LOAD_HOOK, failure);
+        }
+    }
+
+    private static void seedChunkLoad(ServerLevel level, ChunkAccess chunk,
+                                      RequestProcessingService service, boolean newlyGenerated) {
         if (!(chunk instanceof LevelChunk levelChunk)) return;
         if (newlyGenerated || !(service == null ? LSSServerConfig.CONFIG : service.settingsConfig()).enabled()) return;
         if (service == null || skipDirtyHash(service.hasEverRegisteredPlayer(),
@@ -168,6 +211,15 @@ public final class ServerReceiverGlue {
      */
     public static void onChunkGenerated(ServerLevel level, ChunkAccess chunk,
                                         RequestProcessingService service) {
+        try {
+            forgetGeneratedChunk(level, chunk, service);
+        } catch (Throwable failure) {
+            surviveHookFailure(FaultCounters.Site.LOAD_HOOK, failure);
+        }
+    }
+
+    private static void forgetGeneratedChunk(ServerLevel level, ChunkAccess chunk,
+                                             RequestProcessingService service) {
         if (!(chunk instanceof LevelChunk)) return;
         int cx = chunk.getPos().x();
         int cz = chunk.getPos().z();
