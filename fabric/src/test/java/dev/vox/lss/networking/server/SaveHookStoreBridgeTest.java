@@ -4,6 +4,9 @@ import dev.vox.lss.common.PositionUtil;
 import dev.vox.lss.common.store.LodStoreDiagnostics;
 import dev.vox.lss.common.store.LodStoreMode;
 import dev.vox.lss.common.store.LodStoreService;
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -22,6 +25,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Unchanged saves and a null store are no-ops.
  */
 class SaveHookStoreBridgeTest {
+
+    /** The pending-seed test names dimensions, and {@code Level} only loads once the
+     *  registries are up. Without this the class passed only when another test class
+     *  had started them first. */
+    @BeforeAll
+    static void setup() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
 
     private record Call(String kind, String dim, long packed) {}
 
