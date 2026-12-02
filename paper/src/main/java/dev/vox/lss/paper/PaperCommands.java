@@ -289,6 +289,9 @@ public class PaperCommands implements CommandExecutor, TabCompleter {
         }
         String offLine = service.unservedWorldsDiagLineOrNull();
         if (offLine != null) sender.sendMessage(offLine);
+        // The limits on serving loaded chunks from memory. Absent until one has acted.
+        String loadedServes = service.probeDiagLineOrNull();
+        if (loadedServes != null) sender.sendMessage(loadedServes);
         // Failures the mod survived and counted. Absent when there were none.
         String recovered = dev.vox.lss.common.FaultCounters.global().diagLine();
         if (!recovered.isEmpty()) sender.sendMessage(recovered);

@@ -222,6 +222,14 @@ public abstract class AbstractPlayerRequestState<T> {
         publishLateProbe(request.generation(), data);
     }
 
+    /** The owner had no time for this claim. Unlike a completion this retires nothing:
+     *  the exact attempt can be claimed again on a later tick, while it is still current. */
+    public synchronized void releaseLateProbe(LateProbeRequest request) {
+        var entry = this.lateProbes.get(request.position());
+        if (entry != null && entry.generation == request.generation()
+                && entry.diskOrder == request.diskOrder() && entry.data == null) entry.scheduled = false;
+    }
+
     /** Actual generation-result exclusion cancels even an already-published body. */
     public synchronized void cancelLateProbe(LateProbeRequest request) {
         var entry = this.lateProbes.get(request.position());

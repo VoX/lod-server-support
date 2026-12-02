@@ -7,6 +7,7 @@ import dev.vox.lss.common.processing.IncomingBatch;
 import dev.vox.lss.common.processing.IncomingRequest;
 import dev.vox.lss.common.processing.LoadedColumnData;
 import dev.vox.lss.common.processing.OffThreadProcessor;
+import dev.vox.lss.common.processing.ProbeBudget;
 import dev.vox.lss.common.processing.QueuedPayload;
 import dev.vox.lss.common.processing.TickSnapshot;
 import dev.vox.lss.common.LSSConstants;
@@ -61,6 +62,13 @@ import static org.mockito.Mockito.when;
  * failure isolation.
  */
 class PaperRequestProcessingServiceTest {
+
+    /** A probe budget on a clock that never moves, so nothing is ever charged to it: the
+     *  rigs count probes, and a real clock would make those counts depend on how fast the
+     *  test machine happens to run. The limit has its own tests in RegionProbeSchedulingTest. */
+    static ProbeBudget noTimeLimit() {
+        return new ProbeBudget(() -> 0L, ProbeBudget.WINDOW_NANOS, ProbeBudget.BUDGET_NANOS);
+    }
 
     @BeforeAll
     static void setup() {
@@ -241,6 +249,7 @@ class PaperRequestProcessingServiceTest {
         // Default probe: "nothing is loaded". The production default would dereference the
         // mocked level's chunk source; probe-specific tests inject their own recorder.
         service.setLoadedColumnProbe((level, cx, cz) -> null);
+        service.setProbeBudget(noTimeLimit());
     }
 
     @AfterEach
