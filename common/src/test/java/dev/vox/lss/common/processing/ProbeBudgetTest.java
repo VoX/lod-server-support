@@ -76,6 +76,15 @@ class ProbeBudgetTest {
     }
 
     @Test
+    void theConfiguredBudgetIsClamped() {
+        assertEquals(ProbeBudget.BUDGET_NANOS, ProbeBudget.budgetNanos(null), "unset: the default");
+        assertEquals(5_000_000L, ProbeBudget.budgetNanos(5_000L));
+        assertEquals(100_000L, ProbeBudget.budgetNanos(0L), "never nothing at all");
+        assertEquals(100_000L, ProbeBudget.budgetNanos(-7L));
+        assertEquals(25_000_000L, ProbeBudget.budgetNanos(1_000_000L), "never more than half a tick");
+    }
+
+    @Test
     void passesCutShortAreCounted() {
         assertEquals(0, this.budget.cutShortTotal());
         this.budget.noteCutShort();

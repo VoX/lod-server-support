@@ -221,11 +221,14 @@ public class PaperRequestProcessingService {
     // several (x-ray masking rebuilds every section under the cutoff), so 512 of them can
     // hold a game thread for seconds. The time is bounded by probeBudget, on the pump and on
     // every Folia region thread alike: a pass that runs out stops, and what it left takes
-    // the disk-read path like any other probe miss. On Folia only a player's NEWEST probe
-    // task does any work (RegionProbeTicket). A region that fell behind used to run every
-    // task the pump had queued for it meanwhile, one per tick, each serializing the same
-    // columns again, so one slow tick made the next one slower: a Canvas server's watchdog
-    // showed a region held for 25 s that way after a single teleport.
+    // the disk-read path like any other probe miss. The budget is the thread's, not the
+    // task's, and that matters on Folia: the pump queues one probe task per player per
+    // tick whether or not the region has run the last one, so a region that fell behind
+    // used to run all of them when it got there, each serializing the same columns again,
+    // and one slow tick made the next one slower (a Canvas server's watchdog showed a
+    // region held for 25 s that way after a single teleport). Now the first queued task
+    // spends the thread's time and the rest find none left. A task that runs late still
+    // does its work when there is time: its result corrects a disk answer already sent.
     // Gen-disabled corner (accepted): with enableChunkGeneration=false, a LOADED but
     // never-saved chunk whose probe this cap deferred falls through to a disk read, resolves
     // not-found, and answers NOT_GENERATED — session-permanent on the client despite the
@@ -237,24 +240,17 @@ public class PaperRequestProcessingService {
 
     /** The time a game thread may spend on in-memory serves; see the caps above. */
     private volatile ProbeBudget probeBudget = new ProbeBudget();
-    /** Region probe tasks that did nothing because a newer one was already queued: the
-     *  region ran behind the pump. */
-    private final java.util.concurrent.atomic.LongAdder regionProbesSuperseded =
-            new java.util.concurrent.atomic.LongAdder();
 
     /** Test seam: a budget with its own clock and limits. */
     void setProbeBudget(ProbeBudget budget) {
         this.probeBudget = budget;
     }
 
-    /** The diag line for the two limits on in-memory serves, or null while neither has
-     *  acted: passes that stopped at the time limit, and region probe tasks skipped
-     *  because the region had fallen behind the pump. */
+    /** The diag line for the time limit on in-memory serves: how many passes it stopped.
+     *  Null while it has stopped none. */
     public String probeDiagLineOrNull() {
         long limited = this.probeBudget.cutShortTotal();
-        long behind = this.regionProbesSuperseded.sum();
-        if (limited == 0 && behind == 0) return null;
-        return "Loaded serves: time_limited=" + limited + ", region_behind=" + behind;
+        return limited == 0 ? null : "Loaded serves: time_limited=" + limited;
     }
 
     /** Test seam: puts one encoded voxel-column frame on the wire. Production default is the
@@ -2635,10 +2631,9 @@ public class PaperRequestProcessingService {
             if (positions.isEmpty()) return;
             long[] selected = positions.toLongArray();
             UUID uuid = player.getUUID();
-            var ticket = state.newRegionProbe();
             try {
                 this.regionTaskScheduler.schedule(player,
-                        () -> runRegionProbe(uuid, state, level, selected, -1, late, ticket));
+                        () -> runRegionProbe(uuid, state, level, selected, -1, late));
             } catch (Exception e) {
                 // A rejected schedule must not keep a claimed one-shot obligation alive.
                 for (var request : late) state.completeLateProbe(request, null);
@@ -2651,11 +2646,10 @@ public class PaperRequestProcessingService {
         long[] positions = snapshotProbePositions(state, held.batch(), skipPositions);
         if (positions.length == 0) return;
         UUID uuid = player.getUUID();
-        var ticket = state.newRegionProbe();
         try {
             this.regionTaskScheduler.schedule(player,
                     () -> runRegionProbe(uuid, state, level, positions, heldAtGeneration,
-                            NO_LATE_PROBES, ticket));
+                            NO_LATE_PROBES));
         } catch (Exception e) {
             // A plugin-manager disable from a region thread can land between tick()'s
             // shuttingDown check and this schedule: the EntityScheduler then throws
@@ -2693,21 +2687,8 @@ public class PaperRequestProcessingService {
     /** Region-thread task body. Touches no pump state: reads the level behind the ownership
      *  guard, serializes matches through the shared probe seam, and publishes one batch via
      *  compute (merge under the bin lock; the pump takes ownership atomically via remove).
-     *  A task the pump has since replaced does nothing: the region ran behind, the newer
-     *  task carries the player's current positions, and this one's are a tick or more old. */
+     *  The work stops when this thread has spent its time for in-memory serves. */
     private void runRegionProbe(UUID uuid, PaperPlayerRequestState capturedState, ServerLevel level,
-            long[] positions, long heldGeneration, AbstractPlayerRequestState.LateProbeRequest[] late,
-            PaperPlayerRequestState.RegionProbeTicket ticket) {
-        if (!capturedState.isNewestRegionProbe(ticket)) {
-            this.regionProbesSuperseded.increment();
-            // Its claims go back, so that a later task can take them.
-            for (var request : late) capturedState.releaseLateProbe(request);
-            return;
-        }
-        probeOwnedColumns(uuid, capturedState, level, positions, heldGeneration, late);
-    }
-
-    private void probeOwnedColumns(UUID uuid, PaperPlayerRequestState capturedState, ServerLevel level,
             long[] positions, long heldGeneration, AbstractPlayerRequestState.LateProbeRequest[] late) {
         var claims = new Long2ObjectOpenHashMap<AbstractPlayerRequestState.LateProbeRequest>();
         for (var request : late) claims.put(request.position(), request);

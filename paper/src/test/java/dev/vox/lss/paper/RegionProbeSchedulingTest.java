@@ -284,63 +284,31 @@ class RegionProbeSchedulingTest {
                 "a consumed batch must not be served twice");
     }
 
-    /** A region that runs behind the pump has more than one task queued for a player
-     *  when it gets to them. Only the newest works: it carries the current want-set, and
-     *  the older ones would serialize the same columns again. Before this, every queued
-     *  task ran in full, which is how one slow region tick made the next one slower. */
     @Test
-    void onlyTheNewestQueuedTaskDoesAnyWork() {
-        var probeCalls = new AtomicInteger();
-        service.setLoadedColumnProbe((level, cx, cz) -> {
-            probeCalls.incrementAndGet();
-            return column(cx, cz);
-        });
+    void unconsumedPublishesMergePerPlayer() {
         var uuid = UUID.randomUUID();
         var player = playerIn(uuid, level(Level.OVERWORLD));
         var state = service.registerPlayer(player, 1);
         offer(state, new IncomingRequest(1, 1, -1));
 
         service.tick();                    // task 1 snapshots {(1,1)}
-        // The client re-declares while the region has still not run task 1.
+        // The client re-declares: (1,1) is still unsatisfied, so the newer want-set carries it
+        // again alongside (2,2). This arrival supersedes the batch held for probing.
         offer(state, new IncomingRequest(1, 1, -1), new IncomingRequest(2, 2, -1));
-        service.tick();                    // task 2 snapshots {(1,1),(2,2)}
-        assertEquals(2, scheduledTasks.size());
-        assertNull(service.probeDiagLineOrNull(), "nothing has been skipped yet");
+        service.tick();                    // task 2 snapshots {(1,1),(2,2)}; nothing to consume
 
-        scheduledTasks.get(0).run();       // the region catches up: the stale task first
-        assertEquals(0, probeCalls.get(), "a task the pump has replaced serializes nothing");
+        // Task 1 serves (1,1); task 2's probe serves only (2,2) — its (1,1) read misses.
+        service.setLoadedColumnProbe((level, cx, cz) -> cx == 1 ? column(cx, cz) : null);
+        scheduledTasks.get(0).run();
+        service.setLoadedColumnProbe((level, cx, cz) -> cx == 2 ? column(cx, cz) : null);
         scheduledTasks.get(1).run();
-        assertEquals(2, probeCalls.get(), "the newest task serializes each column once");
 
         service.tick();
         var probes = probesInLastSnapshot(uuid);
         assertNotNull(probes);
         assertTrue(probes.containsKey(PositionUtil.packPosition(1, 1))
                         && probes.containsKey(PositionUtil.packPosition(2, 2)),
-                "and its results reach the pump as before");
-        assertEquals("Loaded serves: time_limited=0, region_behind=1", service.probeDiagLineOrNull());
-    }
-
-    /** Twenty pump ticks pass while a region is stuck on something else. When it runs
-     *  again the player's columns are serialized once, not twenty times. */
-    @Test
-    void aStalledRegionDoesNotRepeatTheWorkForEveryMissedTick() {
-        var probeCalls = new AtomicInteger();
-        service.setLoadedColumnProbe((level, cx, cz) -> {
-            probeCalls.incrementAndGet();
-            return column(cx, cz);
-        });
-        var player = playerIn(UUID.randomUUID(), level(Level.OVERWORLD));
-        var state = service.registerPlayer(player, 1);
-        publish(state, new IncomingRequest(1, 1, -1), new IncomingRequest(2, 2, -1),
-                new IncomingRequest(3, 3, -1));
-
-        for (int tick = 0; tick < 20; tick++) service.tick();
-        assertEquals(20, scheduledTasks.size(), "the pump queues a task every tick, as before");
-
-        for (var task : scheduledTasks) task.run();
-
-        assertEquals(3, probeCalls.get(), "three columns, serialized once each");
+                "publishes stacked before a consume merge instead of clobbering");
     }
 
     // ---- the time limit on in-memory serves ----
@@ -377,7 +345,29 @@ class RegionProbeSchedulingTest {
         var probes = probesInLastSnapshot(uuid);
         assertNotNull(probes);
         assertEquals(2, probes.size(), "what was serialized is published; the rest are probe misses");
-        assertEquals("Loaded serves: time_limited=1, region_behind=0", service.probeDiagLineOrNull());
+        assertEquals("Loaded serves: time_limited=1", service.probeDiagLineOrNull());
+    }
+
+    /** Twenty pump ticks pass while a region is stuck, so twenty probe tasks are queued
+     *  for the player when it runs again. They used to run in full, each serializing the
+     *  same columns: sixty serializations here, and one slow tick made the next one
+     *  slower. They share the thread's time now, so the first uses it and the rest find
+     *  none left. */
+    @Test
+    void aRegionThatFellBehindSpendsOneAllowanceNotOnePerQueuedTask() {
+        var probeCalls = new AtomicInteger();
+        budgetWhereAColumnCosts(2, probeCalls);
+        var player = playerIn(UUID.randomUUID(), level(Level.OVERWORLD));
+        var state = service.registerPlayer(player, 1);
+        publish(state, new IncomingRequest(1, 1, -1), new IncomingRequest(2, 2, -1),
+                new IncomingRequest(3, 3, -1));
+
+        for (int tick = 0; tick < 20; tick++) service.tick();
+        assertEquals(20, scheduledTasks.size(), "the pump queues a task every tick, as before");
+
+        for (var task : scheduledTasks) task.run();
+
+        assertEquals(2, probeCalls.get(), "one allowance for the whole queue");
     }
 
     /** Several players stand in one Folia region, so their tasks run on one thread in
@@ -439,7 +429,7 @@ class RegionProbeSchedulingTest {
         var probes = probesInLastSnapshot(uuid);
         assertNotNull(probes);
         assertEquals(2, probes.size(), "the rest of the want-set takes the disk-read path");
-        assertEquals("Loaded serves: time_limited=1, region_behind=0", service.probeDiagLineOrNull());
+        assertEquals("Loaded serves: time_limited=1", service.probeDiagLineOrNull());
     }
 
     // ---- RP-008: the one-tick hold-release pipeline aligns requests with their probes ----

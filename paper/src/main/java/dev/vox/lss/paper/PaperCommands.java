@@ -289,7 +289,7 @@ public class PaperCommands implements CommandExecutor, TabCompleter {
         }
         String offLine = service.unservedWorldsDiagLineOrNull();
         if (offLine != null) sender.sendMessage(offLine);
-        // The limits on serving loaded chunks from memory. Absent until one has acted.
+        // The time limit on serving loaded chunks from memory. Absent until it has acted.
         String loadedServes = service.probeDiagLineOrNull();
         if (loadedServes != null) sender.sendMessage(loadedServes);
         // Failures the mod survived and counted. Absent when there were none.

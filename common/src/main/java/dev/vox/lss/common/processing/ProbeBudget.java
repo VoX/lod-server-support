@@ -24,6 +24,11 @@ public final class ProbeBudget {
     public static final long WINDOW_NANOS = 50_000_000L;
     /** 3 ms of each window: six percent of the thread. */
     public static final long BUDGET_NANOS = 3_000_000L;
+    /** {@code -Dlss.loadedServeBudgetMicros}: the budget in microseconds, for an operator
+     *  who wants more or less of a tick spent here. Read once, when the service starts. */
+    public static final String BUDGET_PROPERTY = "lss.loadedServeBudgetMicros";
+    private static final long MIN_BUDGET_MICROS = 100;
+    private static final long MAX_BUDGET_MICROS = 25_000;
 
     private static final class Slot {
         boolean open;
@@ -38,7 +43,14 @@ public final class ProbeBudget {
     private final LongAdder cutShort = new LongAdder();
 
     public ProbeBudget() {
-        this(System::nanoTime, WINDOW_NANOS, BUDGET_NANOS);
+        this(System::nanoTime, WINDOW_NANOS, budgetNanos(Long.getLong(BUDGET_PROPERTY)));
+    }
+
+    /** The budget for a configured number of microseconds: the default when none is
+     *  given, and never less than a tenth of a millisecond or more than half a window. */
+    static long budgetNanos(Long configuredMicros) {
+        if (configuredMicros == null) return BUDGET_NANOS;
+        return Math.max(MIN_BUDGET_MICROS, Math.min(MAX_BUDGET_MICROS, configuredMicros)) * 1_000L;
     }
 
     public ProbeBudget(LongSupplier clock, long windowNanos, long budgetNanos) {
