@@ -398,16 +398,23 @@ class RegionProbeSchedulingTest {
         var player = playerIn(UUID.randomUUID(), level(Level.OVERWORLD));
         var state = service.registerPlayer(player, 1);
         publish(state, new IncomingRequest(1, 1, -1), new IncomingRequest(2, 2, -1),
-                new IncomingRequest(3, 3, -1), new IncomingRequest(4, 4, -1));
+                new IncomingRequest(3, 3, -1), new IncomingRequest(4, 4, -1),
+                new IncomingRequest(5, 5, -1), new IncomingRequest(6, 6, -1));
 
         service.tick();
         scheduledTasks.get(0).run();
         assertEquals(2, probeCalls.get());
 
-        clock.addAndGet(50);               // the next tick's window
+        clock.addAndGet(50);               // a tick later
         service.tick();
         scheduledTasks.get(1).run();
-        assertEquals(4, probeCalls.get(), "a new window, a new allowance");
+        assertEquals(3, probeCalls.get(),
+                "a tick fills 3: 1 pays for the column that overran, 2 buy one more");
+
+        clock.addAndGet(50);
+        service.tick();
+        scheduledTasks.get(2).run();
+        assertEquals(5, probeCalls.get(), "and the tick after that has its full share again");
     }
 
     /** Paper without regions probes on the pump, which is the server's main thread. */

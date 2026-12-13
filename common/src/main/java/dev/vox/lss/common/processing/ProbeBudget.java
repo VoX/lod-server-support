@@ -7,17 +7,27 @@ import java.util.function.LongSupplier;
  * Limits the time a game thread spends serializing loaded columns for LOD requests.
  *
  * <p>A loaded column is served from memory by the thread that owns the chunk: the server
- * thread, or on Folia the chunk's region thread. That thread also runs the game, so the
- * work has to be bounded, and counting columns does not bound it: one column costs a
- * fraction of a millisecond or several, depending on its content and on x-ray masking.
- * The bound is therefore time. In any {@link #WINDOW_NANOS} of wall time a thread spends
- * at most {@link #BUDGET_NANOS} here, plus the one column that crosses the line.
+ * thread, or on Folia the thread that is ticking the chunk's region. That thread also runs
+ * the game, so the work has to be bounded, and counting columns does not bound it: one
+ * column costs a fraction of a millisecond or several, depending on its content and on
+ * x-ray masking. The bound is therefore time.
  *
- * <p>A column the budget leaves out is not lost. Its request is answered from disk, off
- * the game threads, and a later tick may still serve the fresher copy from memory.
+ * <p>Each thread has an allowance that fills at {@link #BUDGET_NANOS} per
+ * {@link #WINDOW_NANOS} of wall time and holds at most one {@code BUDGET_NANOS}. A thread
+ * may start a column while its allowance is above zero, and the column's whole cost is
+ * taken from it, so the one that crosses the line is paid back before the next one
+ * starts. Over any long stretch a thread therefore spends at most that share of its time
+ * here (six percent by default), whatever a single column costs, and a tick that comes a
+ * little early or late changes nothing: there is no window edge to fall on either side
+ * of. The debt is capped at one window, so a single stall (a collection pause inside the
+ * measured work) silences a thread for under a second and not for minutes.
  *
- * <p>The accounting is per thread: every Folia region gets its own allowance, and all the
- * players in one region share it. Each thread only touches its own slot.
+ * <p>A column the allowance leaves out is not lost. It is served on a later tick, or its
+ * request is answered from disk, off the game threads; the caller decides which.
+ *
+ * <p>The accounting is per thread, and each thread only touches its own slot. On Paper
+ * that is the server thread. On Folia it is each thread of the region pool: regions
+ * ticked by the same thread share its allowance, and all the players in them with it.
  */
 public final class ProbeBudget {
     /** One game tick. */
@@ -25,21 +35,27 @@ public final class ProbeBudget {
     /** 3 ms of each window: six percent of the thread. */
     public static final long BUDGET_NANOS = 3_000_000L;
     /** {@code -Dlss.loadedServeBudgetMicros}: the budget in microseconds, for an operator
-     *  who wants more or less of a tick spent here. Read once, when the service starts. */
+     *  who wants more or less of a tick spent here; {@code 0} removes the time limit and
+     *  leaves the count caps alone, as before 0.24.1. Read once, when the service starts. */
     public static final String BUDGET_PROPERTY = "lss.loadedServeBudgetMicros";
     private static final long MIN_BUDGET_MICROS = 100;
     private static final long MAX_BUDGET_MICROS = 25_000;
 
     private static final class Slot {
         boolean open;
-        long windowStart;
-        long spent;
+        long last;
+        /** Nanoseconds this thread may still spend; negative while a column is being paid back. */
+        long available;
+        /** What the last refill's division left over, so that small steps add up exactly. */
+        long remainder;
     }
 
     private final ThreadLocal<Slot> slots = ThreadLocal.withInitial(Slot::new);
     private final LongSupplier clock;
     private final long windowNanos;
     private final long budgetNanos;
+    /** The clock time after which a slot is full again whatever it owed. */
+    private final long fullRefillNanos;
     private final LongAdder cutShort = new LongAdder();
 
     public ProbeBudget() {
@@ -47,16 +63,27 @@ public final class ProbeBudget {
     }
 
     /** The budget for a configured number of microseconds: the default when none is
-     *  given, and never less than a tenth of a millisecond or more than half a window. */
+     *  given, no limit for zero or less, and otherwise never less than a tenth of a
+     *  millisecond or more than half a window. */
     static long budgetNanos(Long configuredMicros) {
         if (configuredMicros == null) return BUDGET_NANOS;
+        if (configuredMicros <= 0) return 0;
         return Math.max(MIN_BUDGET_MICROS, Math.min(MAX_BUDGET_MICROS, configuredMicros)) * 1_000L;
     }
 
+    /** A budget of zero or less is no limit at all. */
     public ProbeBudget(LongSupplier clock, long windowNanos, long budgetNanos) {
         this.clock = clock;
         this.windowNanos = windowNanos;
-        this.budgetNanos = budgetNanos;
+        this.budgetNanos = Math.max(0, budgetNanos);
+        // From the deepest debt (one window) to full, plus one unit for the division.
+        this.fullRefillNanos = this.budgetNanos == 0 ? 0
+                : (windowNanos + this.budgetNanos) * windowNanos / this.budgetNanos + 1;
+    }
+
+    /** False when the time limit is switched off. */
+    public boolean limited() {
+        return this.budgetNanos > 0;
     }
 
     /** The clock the budget measures with; callers time their work on it. */
@@ -64,14 +91,16 @@ public final class ProbeBudget {
         return this.clock.getAsLong();
     }
 
-    /** True while the calling thread may serialize another column in the current window. */
+    /** True while the calling thread may serialize another column. */
     public boolean hasRemaining() {
-        return slot(now()).spent < this.budgetNanos;
+        return this.budgetNanos == 0 || refilled().available > 0;
     }
 
     /** Books time the calling thread spent serializing, measured with {@link #now()}. */
     public void charge(long elapsedNanos) {
-        slot(now()).spent += Math.max(0, elapsedNanos);
+        if (this.budgetNanos == 0) return;
+        Slot slot = refilled();
+        slot.available = Math.max(-this.windowNanos, slot.available - Math.max(0, elapsedNanos));
     }
 
     /** Counts one pass over a player's columns that stopped because the budget was spent. */
@@ -83,15 +112,31 @@ public final class ProbeBudget {
         return this.cutShort.sum();
     }
 
-    /** The calling thread's slot, moved to a new window when the old one has ended. Work
-     *  that runs across the boundary is booked to the new window, which errs on the side of
-     *  the game. */
-    private Slot slot(long now) {
+    /** The calling thread's slot with the time since its last use credited. A thread's
+     *  first use starts it full. */
+    private Slot refilled() {
         Slot slot = this.slots.get();
-        if (!slot.open || now - slot.windowStart >= this.windowNanos) {
+        long now = now();
+        if (!slot.open) {
             slot.open = true;
-            slot.windowStart = now;
-            slot.spent = 0;
+            slot.last = now;
+            slot.available = this.budgetNanos;
+            return slot;
+        }
+        long elapsed = now - slot.last;
+        if (elapsed <= 0) return slot;
+        slot.last = now;
+        if (elapsed >= this.fullRefillNanos) {
+            slot.available = this.budgetNanos;
+            slot.remainder = 0;
+            return slot;
+        }
+        long credit = elapsed * this.budgetNanos + slot.remainder;
+        slot.available += credit / this.windowNanos;
+        slot.remainder = credit % this.windowNanos;
+        if (slot.available >= this.budgetNanos) {
+            slot.available = this.budgetNanos;
+            slot.remainder = 0;
         }
         return slot;
     }
