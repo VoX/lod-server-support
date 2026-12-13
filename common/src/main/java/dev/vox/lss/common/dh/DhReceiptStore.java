@@ -210,7 +210,7 @@ public final class DhReceiptStore {
         try { return Files.getLastModifiedTime(p, NOFOLLOW); }
         catch (IOException e) { return java.nio.file.attribute.FileTime.fromMillis(0); }
     }
-    private static String addressHash(String address) {
+    static String addressHash(String address) {
         return HexFormat.of().formatHex(sha256(normalizeAddress(address).getBytes(StandardCharsets.UTF_8)), 0, 8);
     }
     private static byte[] sha256(byte[] bytes) {
