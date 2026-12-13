@@ -167,6 +167,15 @@ keeps its own 2 GiB floor whatever the flag says: it is the one part that writes
 store is uncapped by default, so on a small disk it can be the store itself that fills it; then
 free space, or cap it with `storage.lod_store.max_size_mib`.
 
+**Loaded chunks and server time (0.24.1).** A chunk that is loaded on the server is read from
+memory for a LOD request, on the server thread (on Folia, the region's thread). That work now
+has a time limit: 3 ms in every 50 ms per thread, shared by all players. On a server with
+anti-xray, where every such column is masked first, it used to be able to take most of a tick, or
+on Folia to hold a region for seconds. Terrain around players can fill in a little later on such
+a server; nothing is left out. `/lsslod diag` shows `Loaded serves: time_limited=` once the limit
+has acted. The JVM flag `-Dlss.loadedServeBudgetMicros=<microseconds>` changes it (`3000` is the
+default, `0` removes the limit).
+
 **Compression (0.24.0; Fabric).** Terrain that is already compressed is no
 longer compressed a second time by the game on its way out. Players and proxies (Velocity
 included) read it like any other packet. If a proxy or another mod on your server has trouble
