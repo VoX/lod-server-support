@@ -150,6 +150,18 @@ public class RegionFaultGameTests {
             }
             service.tick();
             var diskDiag = service.getDiskReader().getDiag();
+            if (diskDiag.getCompletedCount() < 2 || state.getTotalSectionsSent() < 1) {
+                // Wall-denominate the wait (the TwoPlayerGameTests fix, as in the undecodable
+                // test below): the reads are real work on other threads, and the first
+                // successful disk read of a JVM costs 90 to 130 ms on a fast machine (classes,
+                // the zstd native library), while an unthrottled gametest server ticks every
+                // half millisecond. Without this the valid read had 1,200 ticks = 0.6 s.
+                try {
+                    Thread.sleep(50L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             // Containment: both reads ran through the same pool to completion; the corrupt one
             // resolved empty (error or not-found) without saturating, and the valid read still
             // served — proof the pool survived the corrupt read intact. This is the FP-027
