@@ -19,8 +19,9 @@ import java.util.function.LongSupplier;
  * starts. Over any long stretch a thread therefore spends at most that share of its time
  * here (six percent by default), whatever a single column costs, and a tick that comes a
  * little early or late changes nothing: there is no window edge to fall on either side
- * of. The debt is capped at one window, so a single stall (a collection pause inside the
- * measured work) silences a thread for under a second and not for minutes.
+ * of. The debt is capped at {@link #DEBT_BUDGETS} budgets, so a single stall (a collection
+ * pause inside the measured work) silences a thread for under a second, whatever the
+ * budget is set to, and not for minutes.
  *
  * <p>A column the allowance leaves out is not lost. It is served on a later tick, or its
  * request is answered from disk, off the game threads; the caller decides which.
@@ -39,6 +40,9 @@ public final class ProbeBudget {
      *  leaves the count caps alone, as before 0.24.1. Read once, when the service starts. */
     public static final String BUDGET_PROPERTY = "lss.loadedServeBudgetMicros";
     private static final long MIN_BUDGET_MICROS = 100;
+    /** The most a thread can owe, in budgets. Paying that back and filling up again takes
+     *  one window more than this many: 0.85 s. */
+    static final long DEBT_BUDGETS = 16;
     private static final long MAX_BUDGET_MICROS = 25_000;
 
     private static final class Slot {
@@ -54,6 +58,8 @@ public final class ProbeBudget {
     private final LongSupplier clock;
     private final long windowNanos;
     private final long budgetNanos;
+    /** The most a slot can owe. */
+    private final long debtFloorNanos;
     /** The clock time after which a slot is full again whatever it owed. */
     private final long fullRefillNanos;
     private final LongAdder cutShort = new LongAdder();
@@ -76,9 +82,9 @@ public final class ProbeBudget {
         this.clock = clock;
         this.windowNanos = windowNanos;
         this.budgetNanos = Math.max(0, budgetNanos);
-        // From the deepest debt (one window) to full, plus one unit for the division.
-        this.fullRefillNanos = this.budgetNanos == 0 ? 0
-                : (windowNanos + this.budgetNanos) * windowNanos / this.budgetNanos + 1;
+        this.debtFloorNanos = this.budgetNanos * DEBT_BUDGETS;
+        // From the deepest debt to full, plus one unit for the division.
+        this.fullRefillNanos = (DEBT_BUDGETS + 1) * windowNanos + 1;
     }
 
     /** False when the time limit is switched off. */
@@ -100,7 +106,7 @@ public final class ProbeBudget {
     public void charge(long elapsedNanos) {
         if (this.budgetNanos == 0) return;
         Slot slot = refilled();
-        slot.available = Math.max(-this.windowNanos, slot.available - Math.max(0, elapsedNanos));
+        slot.available = Math.max(-this.debtFloorNanos, slot.available - Math.max(0, elapsedNanos));
     }
 
     /** Counts one pass over a player's columns that stopped because the budget was spent. */

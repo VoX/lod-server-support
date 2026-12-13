@@ -224,6 +224,10 @@ final class PaperXrayMaskFilter {
      * replacement is not written: the fresh container starts out full of it, and writing
      * a value into a cell that already holds it changes neither palette nor storage. In
      * a section of stone with ores that is nine cells in ten.
+     *
+     * <p>One difference in the choice of replacement, on data vanilla does not produce:
+     * a palette that lists the same state twice. The first version took the counts per
+     * palette entry and so saw that state as two smaller ones; this one counts per state.
      */
     private static PalettedContainer<BlockState> maskedStates(PalettedContainer<BlockState> states,
                                                               int sectionY, MaskSet mask, FallbackKind kind,

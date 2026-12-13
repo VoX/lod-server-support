@@ -764,7 +764,7 @@ public abstract class OffThreadProcessor<PlayerState extends AbstractPlayerReque
     private final java.util.concurrent.atomic.LongAdder loadedHeld = new java.util.concurrent.atomic.LongAdder();
 
     /** Router: one request held back for a tick because its chunk is loaded and the
-     *  owning thread had no time to serialize it ({@code isLoadedUnserved}). */
+     *  owning thread had no time to serialize it ({@code TickSnapshot.loadedUnserved}). */
     void recordLoadedHeld() {
         this.loadedHeld.increment();
     }

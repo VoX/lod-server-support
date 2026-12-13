@@ -1,7 +1,14 @@
 package dev.vox.lss.networking.server;
 
 import dev.vox.lss.common.FaultCounters;
+import dev.vox.lss.config.LSSServerConfig;
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -25,6 +32,14 @@ import static org.mockito.Mockito.withSettings;
  * expects the hook to return normally and the failure to be counted.
  */
 class ChunkHookContainmentTest {
+
+    /** The baseline test names a dimension, and {@code Level} only loads once the
+     *  registries are up. */
+    @BeforeAll
+    static void setup() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
 
     private static LevelChunk chunk() {
         return mock(LevelChunk.class, withSettings().stubOnly());
@@ -60,6 +75,30 @@ class ChunkHookContainmentTest {
         assertDoesNotThrow(() -> ServerReceiverGlue.onChunkSaveData(null, chunk(), service));
 
         assertEquals(before + 1, count(FaultCounters.Site.SAVE_HOOK));
+    }
+
+    /** The hook stores the chunk's new hash before it marks the column dirty. If it fails
+     *  in between, the edit would count as already seen: no client is told, the store
+     *  keeps the old row, and the next save of the same content is "unchanged". So a
+     *  failing hook forgets the chunk's baseline, and the next save marks it. */
+    @Test
+    void aSaveHookThatFailsAfterStoringTheHashForgetsIt() {
+        long before = count(FaultCounters.Site.SAVE_HOOK);
+        var detector = new DirtyContentFilter((level, chunk, cx, cz) -> new byte[]{1, 2, 3});
+        var level = mock(ServerLevel.class, withSettings().stubOnly());
+        when(level.dimension()).thenReturn(Level.OVERWORLD);
+        var chunk = chunk();
+        when(chunk.getPos()).thenReturn(new ChunkPos(4, 9));
+        var service = mock(RequestProcessingService.class, withSettings().stubOnly());
+        when(service.settingsConfig()).thenReturn(new LSSServerConfig());
+        when(service.hasEverRegisteredPlayer()).thenReturn(true);
+        when(service.getDirtyContentFilter()).thenReturn(detector);
+        when(service.getDirtyTracker()).thenThrow(new IllegalStateException("tracker gone"));
+
+        assertDoesNotThrow(() -> ServerReceiverGlue.onChunkSaveData(level, chunk, service));
+
+        assertEquals(before + 1, count(FaultCounters.Site.SAVE_HOOK), "premise: the hook failed past the hash");
+        assertEquals(0, detector.entryCount(), "the hash it stored is forgotten, so the next save marks");
     }
 
     @Test

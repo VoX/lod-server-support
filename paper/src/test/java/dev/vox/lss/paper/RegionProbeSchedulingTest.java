@@ -125,6 +125,13 @@ class RegionProbeSchedulingTest {
         return new LoadedColumnData(cx, cz, new byte[]{1, 2, 3}, 3);
     }
 
+    /** True when the latest posted snapshot lists the position as loaded and left unserialized. */
+    private boolean heldInLastSnapshot(UUID uuid, int cx, int cz) {
+        var snapshot = processor.snapshots.get(processor.snapshots.size() - 1);
+        var held = snapshot.loadedUnserved().get(uuid);
+        return held != null && held.contains(PositionUtil.packPosition(cx, cz));
+    }
+
     /** The probe map the latest posted snapshot carries for the player, or null. */
     private Long2ObjectMap<LoadedColumnData> probesInLastSnapshot(UUID uuid) {
         var snapshot = processor.snapshots.get(processor.snapshots.size() - 1);
@@ -347,8 +354,44 @@ class RegionProbeSchedulingTest {
         assertEquals(2, probes.size(), "what was serialized is published; the rest are probe misses");
         assertEquals("Loaded serves: time_limited=1, waited=0, generation_retried=0",
                 service.probeDiagLineOrNull());
-        assertFalse(state.isLoadedUnserved(PositionUtil.packPosition(3, 3)),
+        assertFalse(heldInLastSnapshot(uuid, 3, 3),
                 "a region task answers a tick late, so what it left is not held: it reads from disk");
+    }
+
+    /** A claim the region had no time for is handed back and claimed again on the next
+     *  tick. With a whole task open to them, a backlog of claims filled every task, and
+     *  the want-set (positions that can still be served from memory before any disk
+     *  read) got no place in it. A task takes an eighth of its positions from claims. */
+    @Test
+    void aTaskTakesAtMostAnEighthOfItsPositionsFromLateProbes() {
+        var probed = new java.util.ArrayList<Long>();
+        service.setLoadedColumnProbe((level, cx, cz) -> {
+            probed.add(PositionUtil.packPosition(cx, cz));
+            return null;
+        });
+        var player = playerIn(UUID.randomUUID(), level(Level.OVERWORLD));
+        var state = service.registerPlayer(player, 1);
+        state.updatePlayerChunk(0, 0);
+        state.updateLateProbeRange(64);
+        for (int i = 0; i < 100; i++) {
+            state.noteLateProbeDiskSubmission(PositionUtil.packPosition(i % 10, i / 10), 100 + i);
+        }
+        var wanted = new IncomingRequest[10];
+        for (int i = 0; i < wanted.length; i++) wanted[i] = new IncomingRequest(40 + i, 40, -1);
+        publish(state, wanted);
+
+        service.tick();
+
+        int claimsPerTask = PaperRequestProcessingService.MAX_LATE_CLAIMS_PER_TASK;
+        assertEquals(64, claimsPerTask);
+        assertEquals(100 - claimsPerTask, state.claimLateProbes(512).length,
+                "the task claimed an eighth of its positions; the other late probes wait their turn");
+        scheduledTasks.get(0).run();
+        assertEquals(claimsPerTask + wanted.length, probed.size(), "the claims and the whole want-set were probed");
+        for (var request : wanted) {
+            assertTrue(probed.contains(PositionUtil.packPosition(request.cx(), request.cz())),
+                    "the want-set has its place in the task");
+        }
     }
 
     /** A correction the region had no time for goes back to be claimed again. Retiring
@@ -476,10 +519,10 @@ class RegionProbeSchedulingTest {
                 service.probeDiagLineOrNull());
         // Paper has no later correction for a disk answer: the loaded chunks the pump had
         // no time for wait for a later tick. What is not loaded reads from disk as always.
-        assertTrue(state.isLoadedUnserved(PositionUtil.packPosition(3, 3)), "loaded: held");
-        assertTrue(state.isLoadedUnserved(PositionUtil.packPosition(5, 5)), "loaded: held");
-        assertFalse(state.isLoadedUnserved(PositionUtil.packPosition(4, 4)), "not loaded: a probe miss");
-        assertFalse(state.isLoadedUnserved(PositionUtil.packPosition(1, 1)), "served: nothing to wait for");
+        assertTrue(heldInLastSnapshot(uuid, 3, 3), "loaded: held");
+        assertTrue(heldInLastSnapshot(uuid, 5, 5), "loaded: held");
+        assertFalse(heldInLastSnapshot(uuid, 4, 4), "not loaded: a probe miss");
+        assertFalse(heldInLastSnapshot(uuid, 1, 1), "served: nothing to wait for");
     }
 
     @Test
@@ -488,18 +531,19 @@ class RegionProbeSchedulingTest {
         var probeCalls = new AtomicInteger();
         var clock = budgetWhereAColumnCosts(2, probeCalls);
         service.setLoadedChunkCheck((level, cx, cz) -> true);
-        var player = playerIn(UUID.randomUUID(), level(Level.OVERWORLD));
+        var uuid = UUID.randomUUID();
+        var player = playerIn(uuid, level(Level.OVERWORLD));
         var state = service.registerPlayer(player, 1);
         publish(state, new IncomingRequest(1, 1, -1), new IncomingRequest(2, 2, -1),
                 new IncomingRequest(3, 3, -1));
 
         service.tick();
-        assertTrue(state.isLoadedUnserved(PositionUtil.packPosition(3, 3)));
+        assertTrue(heldInLastSnapshot(uuid, 3, 3));
 
         clock.addAndGet(1_000);
         service.setLoadedColumnProbe((level, cx, cz) -> column(cx, cz));   // columns that cost nothing
         service.tick();                    // this pass has time for all three: nothing is left over
-        assertFalse(state.isLoadedUnserved(PositionUtil.packPosition(3, 3)),
+        assertFalse(heldInLastSnapshot(uuid, 3, 3),
                 "each pass replaces the list of the one before");
     }
 

@@ -1509,46 +1509,6 @@ public abstract class AbstractPlayerRequestState<T> {
         return this.outstandingPositions.contains(packed);
     }
 
-    // ---- Loaded chunks the owning thread had no time for (ProbeBudget) ----
-
-    private record LoadedUnserved(it.unimi.dsi.fastutil.longs.LongSet positions, long publishedAtNanos) {}
-
-    private static final LoadedUnserved NOTHING_UNSERVED =
-            new LoadedUnserved(it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET, 0L);
-
-    /** How long a published list is believed. A probe pass publishes a new one on every
-     *  tick it runs for this player. If the passes stop (the player's world is no longer
-     *  served, the lifecycle loop skips the player) nothing replaces the last list, and
-     *  without an end to it the requests it names would wait for ever. Two seconds is
-     *  forty ticks: far more than a lagging server needs, and short for a wait that
-     *  should not happen at all. */
-    static final long LOADED_UNSERVED_TTL_NANOS = 2_000_000_000L;
-
-    private volatile LoadedUnserved loadedUnserved = NOTHING_UNSERVED;
-
-    /**
-     * Game thread, once per probe pass: the positions the pass found loaded and did not
-     * serialize because the thread's time for in-memory serves was spent. The router
-     * holds these back instead of reading them from disk
-     * ({@link #isLoadedUnserved}). The set must not change after it is published; an
-     * empty or null set clears the last one.
-     */
-    public void publishLoadedUnserved(it.unimi.dsi.fastutil.longs.LongSet positions) {
-        this.loadedUnserved = positions == null || positions.isEmpty()
-                ? NOTHING_UNSERVED : new LoadedUnserved(positions, this.departureClock.getAsLong());
-    }
-
-    /** Processing thread: the last probe pass saw this chunk loaded and had no time for
-     *  it. A hint, a tick old as a rule: if the chunk has unloaded since, the next pass
-     *  no longer lists it and the request is read from disk a cycle later; if no pass
-     *  has published for {@link #LOADED_UNSERVED_TTL_NANOS}, the list is no longer
-     *  believed at all. */
-    public boolean isLoadedUnserved(long packed) {
-        var published = this.loadedUnserved;
-        return published.positions.contains(packed)
-                && this.departureClock.getAsLong() - published.publishedAtNanos <= LOADED_UNSERVED_TTL_NANOS;
-    }
-
     public boolean hasPendingRequest(int cx, int cz) {
         return this.pendingByPosition.containsKey(PositionUtil.packPosition(cx, cz));
     }

@@ -24,7 +24,10 @@ import java.util.Map;
  * <p>The hash is taken before x-ray masking (#455): masking is the expensive part of a
  * serve, and a chunk that did not change masks to the same bytes. So an unchanged chunk
  * never marks. An edit that swaps one hidden block for another does mark, although the
- * served bytes stay the same: one spurious re-send, the fail-open direction.
+ * served bytes stay the same: one spurious re-send, the fail-open direction. A mask that
+ * changes while the server runs (the config fallback gives way to an anti-xray engine's
+ * own list once the engine is readable, shortly after start) marks nothing here; while
+ * the hash was taken after masking, chunks saved after such a change were sent again.
  *
  * <p>Fail-open: serialization errors fall back to "changed" — a spurious re-send is
  * harmless, a missed update is not. Paper needs no twin: its dirty detection is

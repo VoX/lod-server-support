@@ -120,6 +120,8 @@ class IncomingRequestRouter<PS extends AbstractPlayerRequestState<?>> {
         }
 
         var loadedProbes = snapshot.loadedChunkProbes().getOrDefault(playerUuid, Long2ObjectMaps.emptyMap());
+        var loadedUnserved = snapshot.loadedUnserved().getOrDefault(playerUuid,
+                it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET);
         ArrayList<IncomingRequest> retained = null;
         boolean stopPass = false;
 
@@ -179,9 +181,10 @@ class IncomingRequestRouter<PS extends AbstractPlayerRequestState<?>> {
                     continue;
                 }
 
-                if (state.isLoadedUnserved(packed)) {
+                if (loadedUnserved.contains(packed)) {
                     // The chunk is loaded, and the thread that owns it had no time left to
-                    // serialize it this tick (ProbeBudget). It is held, not read from disk:
+                    // serialize it in this snapshot's tick (ProbeBudget). It is held, not
+                    // read from disk:
                     // the disk has an older copy of a chunk that changed since its last
                     // save, and none at all of one that was never saved, which would be
                     // answered "not generated" or sent to generation to be serialized on

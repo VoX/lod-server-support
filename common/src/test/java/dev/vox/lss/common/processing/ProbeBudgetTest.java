@@ -99,14 +99,32 @@ class ProbeBudgetTest {
     }
 
     @Test
-    void aStallIsNotOwedForLongerThanOneWindow() {
-        // A collection pause inside the measured work: 5000 booked against 3.
+    void aStallIsPaidBackInUnderASecond() {
+        // A collection pause inside the measured work: 5000 booked against 3. The debt is
+        // capped at sixteen budgets (48), which sixteen ticks pay back.
         serve(5_000);
         assertFalse(this.budget.hasRemaining());
         this.clock.addAndGet(800);
-        assertFalse(this.budget.hasRemaining(), "48 of the 50 owed are back");
+        assertFalse(this.budget.hasRemaining(), "sixteen ticks later the 48 owed are back, and nothing more");
         this.clock.addAndGet(50);
-        assertTrue(this.budget.hasRemaining(), "the debt was capped at one window, not 5000");
+        assertTrue(this.budget.hasRemaining(), "the seventeenth tick serves again: 0.85 s, not 5000 ticks");
+    }
+
+    /** The cap is in budgets, not in time, so a small configured budget recovers as fast
+     *  as the default. Capped at one window it took a budget of a tenth of a millisecond
+     *  25 seconds to serve again after one 50 ms stall. */
+    @Test
+    void aSmallBudgetRecoversFromAStallJustAsFast() {
+        var small = new ProbeBudget(this.clock::get, 50_000, 100);      // microseconds: 0.1 ms per 50 ms
+        assertTrue(small.hasRemaining());
+        long started = small.now();
+        this.clock.addAndGet(50_000);                                    // one 50 ms stall
+        small.charge(small.now() - started);
+        assertFalse(small.hasRemaining());
+        this.clock.addAndGet(800_000);
+        assertFalse(small.hasRemaining(), "sixteen windows pay the debt back");
+        this.clock.addAndGet(50_000);
+        assertTrue(small.hasRemaining(), "and the seventeenth serves again");
     }
 
     @Test

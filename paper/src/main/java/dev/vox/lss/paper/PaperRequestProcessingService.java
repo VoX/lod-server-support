@@ -223,8 +223,8 @@ public class PaperRequestProcessingService {
     // every Folia region thread alike: a pass that runs out serializes nothing more.
     //
     // What it left is treated differently on the two. On the pump (Paper) the loaded
-    // chunks among the rest are HELD for a later tick (publishLoadedUnserved; the router
-    // retains them) and never read from disk. Paper marks a column dirty from block
+    // chunks among the rest are HELD for a later tick (TickSnapshot.loadedUnserved; the
+    // router retains them), not read from disk. Paper marks a column dirty from block
     // events, not from saves, so nothing would correct a disk answer here: an older copy
     // of a chunk that changed since its last save would stay with the client until the
     // next block event in it, and a chunk never saved would be answered "not generated"
@@ -2326,6 +2326,7 @@ public class PaperRequestProcessingService {
     private record LifecycleResult(
             Map<UUID, String> playerDimensions,
             Map<UUID, Long2ObjectMap<LoadedColumnData>> loadedChunkProbes,
+            Map<UUID, it.unimi.dsi.fastutil.longs.LongSet> loadedUnserved,
             int activeCount,
             List<UUID> toRemove) {
     }
@@ -2336,6 +2337,8 @@ public class PaperRequestProcessingService {
         // processing thread can iterate them without racing the next tick's lifecycle pass.
         Map<UUID, String> playerDimensions = new HashMap<>();
         Map<UUID, Long2ObjectMap<LoadedColumnData>> loadedChunkProbes = new HashMap<>();
+        // The loaded chunks the pump had no time for; they travel with the probes.
+        Map<UUID, it.unimi.dsi.fastutil.longs.LongSet> loadedUnserved = new HashMap<>();
 
         // Per-player set of generation-outcome positions to skip in probeLoadedChunks
         Map<RequestRegistration, LongOpenHashSet> genReadyPositions = TickSnapshot.groupPositionsByRegistration(generationReady);
@@ -2437,21 +2440,23 @@ public class PaperRequestProcessingService {
                 probes = consumeRegionProbes(player.getUUID(), dimension, skipPositions);
                 holdAndScheduleRegionProbe(state, player, level, skipPositions, probes);
             } else {
-                probes = this.probeLoadedChunks(state, level, skipPositions, globalProbeBudget);
+                var unserved = new LongOpenHashSet();
+                probes = this.probeLoadedChunks(state, level, skipPositions, globalProbeBudget, unserved);
                 globalProbeBudget -= probes.size();   // charge only actual serializations (pump path)
+                if (!unserved.isEmpty()) loadedUnserved.put(player.getUUID(), unserved);
             }
             if (probes != null && !probes.isEmpty()) {
                 loadedChunkProbes.put(player.getUUID(), probes);
             }
         }
 
-        return new LifecycleResult(playerDimensions, loadedChunkProbes, activeCount, toRemove);
+        return new LifecycleResult(playerDimensions, loadedChunkProbes, loadedUnserved, activeCount, toRemove);
     }
 
     private void postSnapshot(LifecycleResult lifecycle,
             List<TickSnapshot.GenerationReadyData> generationReady) {
         var snapshot = new TickSnapshot(
-                lifecycle.playerDimensions, lifecycle.loadedChunkProbes,
+                lifecycle.playerDimensions, lifecycle.loadedChunkProbes, lifecycle.loadedUnserved,
                 this.config.sendQueueLimitPerPlayer(), false);
         this.offThreadProcessor.postSnapshot(snapshot, generationReady);
     }
@@ -2538,19 +2543,16 @@ public class PaperRequestProcessingService {
      */
     private Long2ObjectMap<LoadedColumnData> probeLoadedChunks(
             PaperPlayerRequestState state, ServerLevel level,
-            LongOpenHashSet skipPositions, int globalBudgetRemaining) {
+            LongOpenHashSet skipPositions, int globalBudgetRemaining, LongOpenHashSet unserved) {
         var probes = new Long2ObjectOpenHashMap<LoadedColumnData>();
         int probed = 0;
-        LongOpenHashSet unserved = null;
         boolean outOfTime = false;
 
         var wantSet = state.peekIncomingBatch();
         if (wantSet == null)
             wantSet = state.peekWantSet();
-        if (wantSet == null) {
-            state.publishLoadedUnserved(null);
+        if (wantSet == null)
             return probes;   // nothing pending — converged player, no probe cost
-        }
         for (var req : wantSet.requests()) {
             if (probed >= MAX_PROBES_PER_TICK_PER_PLAYER)
                 break;   // per-player examination cap
@@ -2581,7 +2583,6 @@ public class PaperRequestProcessingService {
                 if (this.loadedChunkCheck.isLoaded(level, req.cx(), req.cz())) {
                     if (!outOfTime) budget.noteCutShort();
                     outOfTime = true;
-                    if (unserved == null) unserved = new LongOpenHashSet();
                     unserved.add(packed);
                 }
                 probed++;
@@ -2601,7 +2602,6 @@ public class PaperRequestProcessingService {
             probed++;
         }
 
-        state.publishLoadedUnserved(unserved);
         return probes;
     }
 

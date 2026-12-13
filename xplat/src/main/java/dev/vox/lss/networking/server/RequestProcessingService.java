@@ -269,7 +269,7 @@ public class RequestProcessingService {
     // around them, so the caps let this pass take most of a tick. The time is bounded by
     // probeBudget, as on Paper: when the server thread has spent its allowance, the pass
     // serializes nothing more. The loaded chunks it did not get to are held for a later
-    // tick (publishLoadedUnserved; the router retains them) and never read from disk: the
+    // tick (TickSnapshot.loadedUnserved; the router retains them), not read from disk: the
     // disk has an older copy of a chunk that changed since its last save and none of one
     // that was never saved. Positions the pass did not examine at all (the count caps)
     // still take the disk-read path, as before.
@@ -1772,14 +1772,15 @@ public class RequestProcessingService {
      */
     record SnapshotBuffers(
             Map<UUID, String> playerDimensions,
-            Map<UUID, Long2ObjectMap<LoadedColumnData>> loadedChunkProbes
+            Map<UUID, Long2ObjectMap<LoadedColumnData>> loadedChunkProbes,
+            Map<UUID, it.unimi.dsi.fastutil.longs.LongSet> loadedUnserved
     ) {
         static SnapshotBuffers newPerTick() {
-            return new SnapshotBuffers(new HashMap<>(), new HashMap<>());
+            return new SnapshotBuffers(new HashMap<>(), new HashMap<>(), new HashMap<>());
         }
 
         TickSnapshot toSnapshot(int maxSendQueueSize) {
-            return new TickSnapshot(this.playerDimensions, this.loadedChunkProbes,
+            return new TickSnapshot(this.playerDimensions, this.loadedChunkProbes, this.loadedUnserved,
                     maxSendQueueSize, false);
         }
     }
@@ -1912,10 +1913,15 @@ public class RequestProcessingService {
 
             var skipPositions = genReadyPositions != null
                     ? genReadyPositions.get(state.registration()) : null;
-            var probes = this.probeLoadedChunks(state, level, skipPositions, globalProbeBudget);
+            var pass = this.probeLoadedChunks(state, level, skipPositions, globalProbeBudget);
+            var probes = pass.probes();
             globalProbeBudget -= probes.size();   // charge only actual serializations
             if (!probes.isEmpty()) {
                 buffers.loadedChunkProbes().put(player.getUUID(), probes);
+            }
+            // The loaded chunks this pass had no time for travel with its probes.
+            if (!pass.unserved().isEmpty()) {
+                buffers.loadedUnserved().put(player.getUUID(), pass.unserved());
             }
         }
 
@@ -2230,14 +2236,14 @@ public class RequestProcessingService {
      *
      * @param skipPositions packed positions already extracted by the generation service (may be null)
      */
-    private Long2ObjectMap<LoadedColumnData> probeLoadedChunks(
+    private ProbePass probeLoadedChunks(
             PlayerRequestState state, ServerLevel level,
             LongOpenHashSet skipPositions, int globalBudgetRemaining) {
         var batch = state.peekIncomingBatch();
         if (batch == null) batch = state.peekWantSet();
         if (batch == null) {
-            state.publishLoadedUnserved(null);
-            return new Long2ObjectOpenHashMap<>();   // nothing pending — converged player, no probe cost
+            // nothing pending — converged player, no probe cost
+            return new ProbePass(new Long2ObjectOpenHashMap<>(), it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET);
         }
         // Served-head filter: a payload in the send pipeline, recently sent, or just
         // answered up_to_date means the router resolves this position without the
@@ -2246,7 +2252,7 @@ public class RequestProcessingService {
         // (review P1: the enqueued-only filter left served/answered heads
         // re-serializing for up to a second). Both structures are any-thread safe
         // (pendingByPosition/diskReadDone are single-threaded and stay unconsulted).
-        var pass = probeLoaded(batch.requests(), globalBudgetRemaining, this.probeBudget,
+        return probeLoaded(batch.requests(), globalBudgetRemaining, this.probeBudget,
                 packed -> (skipPositions != null && skipPositions.contains(packed)) || state.skipProbe(packed),
                 (cx, cz) -> level.getChunkSource().getChunkNow(cx, cz),
                 // Deliberately NOT seeded into the DirtyContentFilter: a probe serve can land
@@ -2257,8 +2263,6 @@ public class RequestProcessingService {
                 (chunk, cx, cz, packed) -> serializeCapturedProbe(
                         () -> this.offThreadProcessor.captureLoadedProbe(level.dimension().identifier().toString(), packed, state.registration()), SectionSerializer::serializeColumn,
                         level, chunk, cx, cz, this.probeFailureWarn));
-        state.publishLoadedUnserved(pass.unserved());
-        return pass.probes();
     }
 
     /** What one pass produced: the columns it serialized, and the positions it found
