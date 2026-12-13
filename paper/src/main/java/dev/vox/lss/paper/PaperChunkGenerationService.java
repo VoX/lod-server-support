@@ -221,7 +221,20 @@ public class PaperChunkGenerationService {
         }
         ExtractionOutcome extracted = null;
         Error rethrow = null;
-        if (chunk != null) {
+        var budget = this.probeBudget;
+        if (chunk != null && budget != null && !budget.hasRemaining()) {
+            // This thread has spent its time for serializing loaded chunks. The chunk
+            // exists now whether or not it is serialized here, so the outcome is the
+            // transient one: nothing is answered, the client asks again within a second,
+            // and by then the chunk is served from memory, from disk (it is saved when
+            // this load's ticket goes), or by a load like this one that finds time. With
+            // x-ray masking a column costs most of a millisecond, and a load of a chunk
+            // that is already in memory completes at once, so without this up to
+            // generation.concurrency.global of them could be serialized in one tick.
+            this.outOfTimeCompletions.incrementAndGet();
+            extracted = new ExtractionOutcome(null, true);
+        } else if (chunk != null) {
+            long started = budget == null ? 0 : budget.now();
             try {
                 extracted = extractColumnData(level, chunk, cx, cz);
             } catch (Error e) {
@@ -229,6 +242,8 @@ public class PaperChunkGenerationService {
                 // scheduled or every callback's generation slot leaks until disconnect.
                 LSSLogger.error("Failed to extract primitives for generated chunk at " + cx + ", " + cz, e);
                 rethrow = e;
+            } finally {
+                if (budget != null) budget.charge(budget.now() - started);
             }
         }
         var columnData = extracted == null ? null : extracted.data();
@@ -436,6 +451,20 @@ public class PaperChunkGenerationService {
     /** Null-chunk (permanent-failure) completions — warn-once logged, counted here. */
     public long getNullChunkFailures() { return this.nullChunkFailures.get(); }
     public long getVanishedFailures() { return this.vanishedFailures.get(); }
+
+    /** The time a game thread may spend serializing loaded chunks, shared with the
+     *  loaded-chunk probe. Null, as in tests that build this service alone, is no limit.
+     *  Read on completion threads. */
+    private volatile dev.vox.lss.common.processing.ProbeBudget probeBudget;
+    private final AtomicLong outOfTimeCompletions = new AtomicLong(0);
+
+    /** Wired by PaperRequestProcessingService, which owns the budget. */
+    public void setProbeBudget(dev.vox.lss.common.processing.ProbeBudget budget) {
+        this.probeBudget = budget;
+    }
+
+    /** Finished loads that found no time on their thread and were left to the next request. */
+    public long getOutOfTimeCompletions() { return this.outOfTimeCompletions.get(); }
 
     public long getTotalCompleted() { return this.totalCompleted; }
 

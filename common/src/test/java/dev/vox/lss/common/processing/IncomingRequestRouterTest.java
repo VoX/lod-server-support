@@ -1332,6 +1332,169 @@ class IncomingRequestRouterTest {
         }
     }
 
+    // ---- Loaded chunks the owning thread had no time for (ProbeBudget) ----
+
+    /** A snapshot whose probe pass left {@code positions} loaded and unserialized for {@code state}. */
+    private static TickSnapshot snapshotLeaving(TestState state, long... positions) {
+        return new TickSnapshot(Map.of(state.getPlayerUUID(), DIM), Map.of(),
+                Map.of(state.getPlayerUUID(), it.unimi.dsi.fastutil.longs.LongSet.of(positions)), 0, false);
+    }
+
+    /** The probe pass saw the chunk loaded and its thread's time was spent. The request is
+     *  held in the backlog, not read from disk: the disk has an older copy of a chunk that
+     *  changed since its last save and none of one that was never saved (with generation
+     *  off, as here, that one would be answered "not generated" for the session). It is
+     *  served from memory when a later pass gets to it. */
+    @Test
+    void aLoadedPositionItsThreadHadNoTimeForIsHeldAndThenServedFromMemory() throws Exception {
+        var players = new ConcurrentHashMap<UUID, TestState>();
+        var p1 = addPlayer(players, 4, 0);
+        var reader = new StubDiskReader();
+        reader.registerPlayer(p1.getPlayerUUID(), p1.registration());
+        var proc = new TestProcessor(players, reader, true, null, 30);
+        try {
+            proc.start();
+            var leaving = snapshotLeaving(p1, packed(9, 0));
+            p1.offerIncomingBatch(new IncomingBatch(new IncomingRequest[]{
+                    new IncomingRequest(9, 0, -1), new IncomingRequest(10, 0, -1)}));
+            proc.postSnapshot(leaving, List.of());
+            waitFor(() -> submitPositions(proc).contains(packed(10, 0)),
+                    "the position that is not loaded reads from disk as always");
+            settleOn(proc, leaving);
+
+            assertFalse(submitPositions(proc).contains(packed(9, 0)), "the loaded one is not read from disk");
+            assertTrue(proc.loadedHeldTotal() >= 1, "it waited: " + proc.loadedHeldTotal());
+            assertEquals(1, p1.getBacklogSize(), "and it is still owed");
+            assertNotNull(p1.peekWantSet(), "so the want-set stays published for the next probe pass");
+            assertTrue(drainSendActions(proc).isEmpty(), "nothing was answered for it");
+
+            // A later tick's pass has time: its snapshot carries the column and leaves nothing.
+            var probes = new Long2ObjectOpenHashMap<LoadedColumnData>();
+            probes.put(packed(9, 0), proc.captureLoadedProbe(DIM, packed(9, 0), p1.registration())
+                    .bind(new LoadedColumnData(9, 0, new byte[]{7, 7}, 32)));
+            proc.postSnapshot(snapshot(Map.of(p1.getPlayerUUID(), probes), 0, p1), List.of());
+            waitFor(() -> proc.payloads.size() == 1, "served from memory");
+
+            assertArrayEquals(new byte[]{7, 7}, proc.payloads.peek().sectionBytes());
+            assertFalse(submitPositions(proc).contains(packed(9, 0)), "and it never went to disk");
+        } finally {
+            proc.shutdown();
+            reader.shutdown();
+        }
+    }
+
+    /** The list is the snapshot's, like the probes: a chunk that unloaded while its request
+     *  waited is not in the next pass's list, and then the request reads from disk like
+     *  any other. By then the chunk has been saved. */
+    @Test
+    void aHeldPositionWhoseChunkUnloadedReadsFromDisk() throws Exception {
+        var players = new ConcurrentHashMap<UUID, TestState>();
+        var p1 = addPlayer(players, 4, 0);
+        var reader = new StubDiskReader();
+        reader.registerPlayer(p1.getPlayerUUID(), p1.registration());
+        var proc = new TestProcessor(players, reader, true, null, 30);
+        try {
+            proc.start();
+            var leaving = snapshotLeaving(p1, packed(9, 0));
+            p1.enqueue(new IncomingRequest(9, 0, -1));
+            proc.postSnapshot(leaving, List.of());
+            waitFor(() -> proc.loadedHeldTotal() >= 1, "held");
+            settleOn(proc, leaving);
+            assertTrue(proc.submits.isEmpty(), "no read while it is listed as loaded");
+
+            proc.postSnapshot(snapshot(p1), List.of());
+            waitFor(() -> submitPositions(proc).contains(packed(9, 0)), "read from disk once it is no longer listed");
+        } finally {
+            proc.shutdown();
+            reader.shutdown();
+        }
+    }
+
+    /** One player's list holds nothing for another: the positions are the same numbers
+     *  in every player's want-set. */
+    @Test
+    void onePlayersHeldPositionsDoNotHoldAnothers() throws Exception {
+        var players = new ConcurrentHashMap<UUID, TestState>();
+        var p1 = addPlayer(players, 4, 0);
+        var p2 = addPlayer(players, 4, 0);
+        var reader = new StubDiskReader();
+        reader.registerPlayer(p1.getPlayerUUID(), p1.registration());
+        reader.registerPlayer(p2.getPlayerUUID(), p2.registration());
+        var proc = new TestProcessor(players, reader, true, null, 30);
+        try {
+            proc.start();
+            var both = new TickSnapshot(Map.of(p1.getPlayerUUID(), DIM, p2.getPlayerUUID(), DIM), Map.of(),
+                    Map.of(p1.getPlayerUUID(), it.unimi.dsi.fastutil.longs.LongSet.of(packed(9, 0))), 0, false);
+            p1.enqueue(new IncomingRequest(9, 0, -1));
+            p2.enqueue(new IncomingRequest(9, 0, -1));
+            proc.postSnapshot(both, List.of());
+            waitFor(() -> proc.submits.size() == 1, "the other player's request reads from disk");
+            settleOn(proc, both);
+
+            assertEquals(p2.getPlayerUUID(), proc.submits.peek().playerUuid());
+            assertEquals(1, proc.submits.size(), "and the first player's is held");
+        } finally {
+            proc.shutdown();
+            reader.shutdown();
+        }
+    }
+
+    /** A held request does not hold up the ones behind it: they are routed in the same pass. */
+    @Test
+    void aHeldPositionDoesNotBlockTheRequestsBehindIt() throws Exception {
+        var players = new ConcurrentHashMap<UUID, TestState>();
+        var p1 = addPlayer(players, 4, 0);
+        var reader = new StubDiskReader();
+        reader.registerPlayer(p1.getPlayerUUID(), p1.registration());
+        var proc = new TestProcessor(players, reader, true, null, 30);
+        try {
+            proc.start();
+            p1.offerIncomingBatch(new IncomingBatch(new IncomingRequest[]{
+                    new IncomingRequest(1, 0, -1), new IncomingRequest(2, 0, -1),
+                    new IncomingRequest(3, 0, -1), new IncomingRequest(4, 0, -1)}));
+            proc.postSnapshot(snapshotLeaving(p1, packed(1, 0), packed(2, 0)), List.of());
+            waitFor(() -> submitPositions(proc).contains(packed(4, 0)), "the last request submitted");
+
+            assertEquals(List.of(packed(3, 0), packed(4, 0)), submitPositions(proc),
+                    "the two behind the held ones are read, in order, in the same pass");
+            assertEquals(2, p1.getBacklogSize(), "and the held ones stay, in order");
+        } finally {
+            proc.shutdown();
+            reader.shutdown();
+        }
+    }
+
+    /** A request whose read is outstanding needs no probe: the router drops a second
+     *  request for it as an in-flight duplicate before it looks at the probes. The probe
+     *  loops ask {@code skipProbe}, so they must hear about it. */
+    @Test
+    void aPositionWithAnOutstandingReadIsSkippedByTheProbe() throws Exception {
+        var players = new ConcurrentHashMap<UUID, TestState>();
+        var p1 = addPlayer(players, 4, 0);
+        var reader = new StubDiskReader();
+        reader.registerPlayer(p1.getPlayerUUID(), p1.registration());
+        var proc = new TestProcessor(players, reader, true, null, 30);
+        try {
+            proc.start();
+            assertFalse(p1.skipProbe(packed(9, 0)), "nothing outstanding yet");
+            p1.enqueue(new IncomingRequest(9, 0, -1));
+            proc.postSnapshot(snapshot(p1), List.of());
+            waitFor(() -> proc.submits.size() == 1, "read submitted");
+            waitFor(() -> p1.skipProbe(packed(9, 0)), "the probe skips it while the read is outstanding");
+            assertTrue(p1.hasOutstandingRequest(packed(9, 0)));
+
+            reader.getPlayerQueue(p1.getPlayerUUID())
+                    .add(ChunkReadResult.notFoundAuthoritative(p1.getPlayerUUID(), 9, 0, DIM, 1L));
+            proc.postSnapshot(snapshot(p1), List.of());
+            waitFor(() -> !p1.hasOutstandingRequest(packed(9, 0)), "the read came back");
+            assertFalse(p1.skipProbe(packed(9, 0)),
+                    "and the probe looks at the position again (the miss enqueued nothing)");
+        } finally {
+            proc.shutdown();
+            reader.shutdown();
+        }
+    }
+
     // ---- Miss memo: ladder-ordering pins (docs/planning/miss-memo-design.md) ----
 
     @Test

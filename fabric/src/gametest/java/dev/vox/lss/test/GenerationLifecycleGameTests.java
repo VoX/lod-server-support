@@ -824,6 +824,72 @@ public class GenerationLifecycleGameTests {
     }
 
     /**
+     * A finished generation is serialized on the server thread, the same work as serving
+     * a loaded chunk, so it waits for that thread's time allowance (#455): with x-ray
+     * masking a column costs most of a millisecond, and every active generation whose
+     * chunk is there used to be serialized in the one tick. The chunk here is the test's
+     * own, loaded from the start. While the allowance is spent the entry is not
+     * serialized, keeps its ticket, and does not time out however long it waits; when
+     * the allowance is back it completes.
+     */
+    @GameTest(template = "fabric-gametest-api-v1:empty", timeoutTicks = 1200)
+    public void aReadyChunkWaitsForTheServerThreadsTimeAndIsNotATimeout(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        var origin = chunkAt(helper.absolutePos(BlockPos.ZERO));
+        int cx = origin.x();
+        int cz = origin.z();
+        helper.assertTrue(level.getChunkSource().getChunkNow(cx, cz) != null, "premise: the test's own chunk is loaded");
+        var tickets = ticketStorage(level);
+        var config = generationConfig(3, 2, 1);
+        int timeoutTicks = config.generationTimeoutTicks();
+        var serialized = new AtomicInteger();
+        var clock = new java.util.concurrent.atomic.AtomicLong(1_000);
+        var budget = new dev.vox.lss.common.processing.ProbeBudget(clock::get, 50, 3);
+        var gen = new ChunkGenerationService(config, (lvl, chunk, x, z) -> {
+            serialized.incrementAndGet();
+            return new dev.vox.lss.common.processing.LoadedColumnData(x, z, new byte[]{1}, 1);
+        });
+        gen.setProbeBudget(budget);
+        // The thread's time is spent, and the test clock stands still, so none comes back.
+        helper.assertTrue(budget.hasRemaining(), "premise: a fresh allowance");
+        long started = budget.now();
+        clock.addAndGet(5);
+        budget.charge(budget.now() - started);
+        var player = UUID.randomUUID();
+        // The test's own chunk carries tickets of its own; only the difference is this entry's.
+        int ticketsBefore = lssTicketCount(tickets, cx, cz);
+        helper.assertTrue(gen.submitGeneration(player, registration(player), level, cx, cz, 7L), "seed the entry");
+        helper.assertTrue(lssTicketCount(tickets, cx, cz) == ticketsBefore + 1, "premise: the entry holds a ticket");
+
+        var waited = new AtomicInteger();
+        helper.succeedWhen(() -> {
+            if (waited.get() <= timeoutTicks + 5) {
+                var ready = gen.tick();
+                helper.assertTrue(ready.isEmpty() && serialized.get() == 0,
+                        "nothing is serialized while the thread has no time, got " + ready.size());
+                waited.incrementAndGet();
+                helper.assertTrue(false, "waiting past the timeout: " + waited.get() + " of " + (timeoutTicks + 5));
+            }
+            if (serialized.get() == 0) {
+                helper.assertTrue(gen.getTotalTimeouts() == 0 && gen.getActiveCount() == 1,
+                        "a chunk that is ready is not a timeout however long it waits (timeouts="
+                                + gen.getTotalTimeouts() + ", active=" + gen.getActiveCount() + ")");
+                helper.assertTrue(lssTicketCount(tickets, cx, cz) == ticketsBefore + 1,
+                        "and it keeps its ticket while it waits");
+                clock.addAndGet(1_000);                 // the allowance is back
+                var ready = gen.tick();
+                helper.assertTrue(ready.size() == 1 && ready.get(0).columnData() != null,
+                        "with time again the entry completes, got " + ready.size());
+            }
+            helper.assertTrue(serialized.get() == 1 && gen.getTotalCompleted() == 1 && gen.getActiveCount() == 0,
+                    "serialized once and completed");
+            helper.assertTrue(lssTicketCount(tickets, cx, cz) == ticketsBefore, "the ticket is released on completion");
+            helper.assertTrue(!budget.hasRemaining() || serialized.get() == 1, "the serialization is booked to the thread");
+            gen.shutdown();
+        });
+    }
+
+    /**
      * FP-033: a Throwable (here an Error) thrown by the column serializer during a
      * generation completion. The catch books removedInFlight and fans a failure outcome to
      * every piggybacked callback; the finally releases the load ticket and drops the
