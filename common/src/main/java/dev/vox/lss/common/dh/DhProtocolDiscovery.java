@@ -10,16 +10,18 @@ public final class DhProtocolDiscovery {
     }
 
     /**
-     * Configs distinguish version 16. A version-15 rejection distinguishes the
-     * official short string prefix from Support's four-byte prefix. ASCII level
-     * keys/configs alone are ambiguous, so they never choose between those families.
+     * Configs distinguish versions 16 and 17 (official DH 3.3.x and 3.4.x; one layout). A
+     * version-15 rejection distinguishes the official short string prefix from Support's
+     * four-byte prefix. ASCII level keys/configs alone are ambiguous, so they never choose
+     * between those families.
      */
     public static DhProfile advertised(byte[] frame) throws DhCodecException {
         int version=version(frame),kind=(frame[2]&255)<<8 | frame[3]&255;
         if(kind!=1 && kind!=2 && kind!=4)return null;
-        if(version==16) {
-            new DhProtocolCodec(DhProfile.OFFICIAL_16,DhLimits.DEFAULT).decode(frame);
-            return DhProfile.OFFICIAL_16;
+        DhProfile modern=DhProfile.modernOfficial(version);
+        if(modern!=null) {
+            new DhProtocolCodec(modern,DhLimits.DEFAULT).decode(frame);
+            return modern;
         }
         if(version!=15)return null;
         DhProfile found=null;
