@@ -531,6 +531,26 @@ class ColumnCacheStoreTest {
         assertTrue(ColumnCacheStore.load("test-clear-all-2", dimB).isEmpty());
     }
 
+    /** Which DH protocol a server speaks is not terrain: clearing the caches keeps it (forgetting it costs a rejoin). */
+    @Test
+    void clearAllKeepsWhatIsKnownAboutEachServersDhProtocol() throws Exception {
+        var map = new Long2LongOpenHashMap();
+        map.defaultReturnValue(-1L);
+        map.put(5L, 500L);
+        ColumnCacheStore.save("test-clear-all-dh", testDimension("clear_all_dh"), map);
+        dev.vox.lss.common.dh.DhServerProtocolMemory.remember(ColumnCacheStore.cacheRoot(), "dh.example.org",
+                dev.vox.lss.common.dh.DhProfile.OFFICIAL_17);
+        Path memory = ColumnCacheStore.cacheRoot().resolve(dev.vox.lss.common.dh.DhServerProtocolMemory.DIRECTORY);
+        long before;
+        try (var files = Files.list(memory)) { before = files.count(); }
+        assertEquals(1, before, "premise: one server is remembered on disk");
+
+        ColumnCacheStore.clearAll();
+
+        assertTrue(ColumnCacheStore.load("test-clear-all-dh", testDimension("clear_all_dh")).isEmpty(), "premise: the caches were cleared");
+        try (var files = Files.list(memory)) { assertEquals(1, files.count(), "the protocol memory is left alone"); }
+    }
+
     @Test
     void clearAllPreservesForeignSourceFilesAndContinuesAfterBucketFailure() throws IOException {
         Path source=ColumnCacheStore.cacheRoot().resolve(dev.vox.lss.common.dh.DhReceiptStore.DIRECTORY);

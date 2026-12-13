@@ -1070,6 +1070,9 @@ public class ColumnCacheStore {
                 for (Path serverDir : servers) {
                     // DH receipts own this namespace and preserve foreign children.
                     if(serverDir.getFileName().toString().equals(dev.vox.lss.common.dh.DhReceiptStore.DIRECTORY))continue;
+                    // Not terrain: which DH protocol each server speaks. Forgetting it would
+                    // only cost a rejoin on the next DH server.
+                    if(serverDir.getFileName().toString().equals(dev.vox.lss.common.dh.DhServerProtocolMemory.DIRECTORY))continue;
                     if (!Files.isDirectory(serverDir, java.nio.file.LinkOption.NOFOLLOW_LINKS)
                             && !Files.isSymbolicLink(serverDir)) continue;
                     try {deleteBucketDir(serverDir);}catch(IOException e) {failure=e;}

@@ -6,7 +6,14 @@ import java.io.*;
 import java.util.*;
 import static dev.vox.lss.common.dh.DhTerrainTile.*;
 
-/** Independent format-1/2 decoder. The plan's wire description is the contract; no upstream linkage. */
+/**
+ * Independent format-1/2/3 decoder. The plan's wire description is the contract; no upstream linkage.
+ *
+ * <p>Format 3 (official DH 3.4.x) is format 2's layout under a new number: 3.4 raised it so that
+ * its own stored format-1 and format-2 data is regenerated with block models (it reads old data
+ * with every finished generation step lowered to SURFACE). Nothing in the blobs moved, so a
+ * format-3 tile is decoded exactly as a format-2 one.
+ */
 public final class DhTerrainDecoder {
     private final DhLimits limits;
     public DhTerrainDecoder(DhLimits limits) { this.limits = Objects.requireNonNull(limits); }
@@ -35,7 +42,7 @@ public final class DhTerrainDecoder {
                 compressed += size;
             }
             int format = in.u8(), mode = in.u8();
-            if (format != 1 && format != 2) throw unsupported("Unknown DH terrain format");
+            if (format != 1 && format != 2 && format != 3) throw unsupported("Unknown DH terrain format");
             if (mode != 0 && mode != 3 && mode != 4) throw unsupported("DH compression mode is unsupported");
             boolean parent = in.bool(), children = in.bool();
             boolean regenerate = profile.regenerationFlag() && in.bool();
@@ -144,7 +151,8 @@ public final class DhTerrainDecoder {
             // Captured Support FullBuilder and official 3.2.0-b/3.3.3 LodDataBuilder start
             // the top AIR run at exclusiveMaxBuildHeight and encode its bottom as y + 1.
             // Discard only their one known AIR voxel outside the world; never fill gaps.
-            if ((profile.support() || profile == DhProfile.OFFICIAL_15 || profile == DhProfile.OFFICIAL_16)
+            // Every profile there is. Written out, so that a new one has to be looked at here.
+            if ((profile.support() || profile == DhProfile.OFFICIAL_15 || profile.modernOfficial())
                     && high == world.height() + 1 && low < world.height() && mappings.get(id).air()) {
                 height--; high--; point = (point & ~(4095L << 32)) | ((long) height << 32);
             }
@@ -153,7 +161,7 @@ public final class DhTerrainDecoder {
             // height-minY (448 in the -64/384 Overworld). Clip only that exact
             // negative-minY AIR band with SURFACE metadata; retain quality5.
             // This never fills a gap or admits solid/water overshoots.
-            if (profile == DhProfile.OFFICIAL_16 && generation == 5 && world.minY() < 0
+            if (profile.modernOfficial() && generation == 5 && world.minY() < 0
                     && low < world.height() && (long) high == (long) world.height() - world.minY()
                     && mappings.get(id).air()) {
                 height = world.height() - low; high = world.height();
@@ -173,7 +181,7 @@ public final class DhTerrainDecoder {
     private static long[] withoutCeilingSentinel(long[] column, List<DhMaterial> materials, WorldShape world,
                                                 DhProfile profile, DhMemoryBudget budget,
                                                 List<DhMemoryBudget.Lease> leases) throws DhCodecException {
-        if (column == null || (profile != DhProfile.OFFICIAL_16 && profile != DhProfile.OFFICIAL_15)) return column;
+        if (column == null || profile.support()) return column;
         // Stock 3.2.0-b and 3.3.3 captured 512-height response can contain an AIR-only run
         // beginning at the exclusive ceiling. It contributes no world coverage.
         // Support and every larger/solid overshoot retain their strict bounds.
