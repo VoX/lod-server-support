@@ -3,6 +3,7 @@ package dev.vox.lss.common.processing;
 import dev.vox.lss.common.PositionUtil;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 
 import java.util.HashMap;
 import java.util.List;
@@ -22,9 +23,28 @@ import java.util.UUID;
 public record TickSnapshot(
         Map<UUID, String> playerDimensions,
         Map<UUID, Long2ObjectMap<LoadedColumnData>> loadedChunkProbes,
+        Map<UUID, LongSet> loadedUnserved,
         int maxSendQueueSize,
         boolean shutdown
 ) {
+    /**
+     * A snapshot in which nothing waits.
+     *
+     * <p>{@code loadedUnserved} is the other half of {@code loadedChunkProbes}: per player,
+     * the positions this tick's probe pass found loaded and did not serialize because
+     * the thread's time for in-memory serves was spent ({@link ProbeBudget}). The router
+     * holds requests for them back for a later tick instead of reading them from disk.
+     * It travels in the snapshot, with the probes of the same pass, and not on the
+     * player's state: a router that is a tick behind would otherwise pair this pass's
+     * probes with the next pass's list, in which a position that was held and has since
+     * been serialized appears in neither, and it would be read from disk after all.
+     */
+    public TickSnapshot(Map<UUID, String> playerDimensions,
+                        Map<UUID, Long2ObjectMap<LoadedColumnData>> loadedChunkProbes,
+                        int maxSendQueueSize, boolean shutdown) {
+        this(playerDimensions, loadedChunkProbes, Map.of(), maxSendQueueSize, shutdown);
+    }
+
     /**
      * A generation outcome for one player. {@code columnData == null} means the chunk was
      * not generated; {@code transientFailure} then picks the disposition: {@code false} is

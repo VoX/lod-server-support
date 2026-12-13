@@ -133,6 +133,7 @@ class PaperPumpRouterAlignmentTest {
                             tracker, new PaperRequestProcessingServiceTest.RecordingBroadcaster(
                                     server, players, tracker, processor)));
             service.setColumnPayloadSender((s, data) -> capturedFrames.add(data.clone())); // no mocked native network
+            service.setProbeBudget(PaperRequestProcessingServiceTest.noTimeLimit());
             service.setRegionizedProbing(true);
             service.setRegionTaskScheduler((p, task) -> ownerTasks.add(task));
             service.setRegionOwnershipCheck((l, x, z) -> true);
