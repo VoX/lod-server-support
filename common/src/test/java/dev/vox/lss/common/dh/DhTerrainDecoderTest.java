@@ -67,6 +67,31 @@ class DhTerrainDecoderTest {
         assertEquals(0,memory.used());
     }
 
+    /** DH 3.4.x sends data format 3: format 2's layout under a new number. */
+    @Test void aFormat3TileDecodesExactlyAsItsFormat2Twin() throws Exception {
+        var shape=new WorldShape(-64,384,true);
+        var cols=new long[4096][];Arrays.fill(cols,new long[]{point(1,0,384,0)});
+        cols[0]=new long[]{point(0,100,284,15),point(2,60,40,7),point(1,0,60,0)};
+        cols[4095]=new long[]{point(0,200,184,15),point(1,0,200,0)};
+        var names=new String[]{"minecraft:plains_DH-BSW_minecraft:air","minecraft:plains_DH-BSW_minecraft:stone","minecraft:plains_DH-BSW_minecraft:water"};
+        var blobs=rawBlobs(2,cols,names);Arrays.fill(blobs[5],(byte)9);
+        var two=budget();var three=budget();
+        try(var a=new DhTerrainDecoder(DhLimits.DEFAULT).decode(dto(2,4,DhProfile.OFFICIAL_16,blobs,false),DhProfile.OFFICIAL_16,NEGATIVE,shape,two);
+            var b=new DhTerrainDecoder(DhLimits.DEFAULT).decode(dto(3,4,DhProfile.OFFICIAL_17,blobs,false),DhProfile.OFFICIAL_17,NEGATIVE,shape,three)) {
+            assertEquals(2,a.format());assertEquals(3,b.format());
+            for(int c:new int[]{0,1,2047,4095}) {
+                assertEquals(a.coverage(c),b.coverage(c));assertEquals(a.generation(c),b.generation(c));
+                assertEquals(a.spanCount(c),b.spanCount(c));
+                for(int i=0;i<a.spanCount(c);i++)assertEquals(a.span(c,i),b.span(c,i),"column "+c+" span "+i);
+            }
+            assertEquals(Coverage.COMPLETE,b.coverage(0));assertEquals(3,b.spanCount(0));assertEquals(9,b.generation(0));
+        }
+        assertEquals(0,two.used());assertEquals(0,three.used());
+        var unknown=budget();
+        assertThrows(DhCodecException.class,()->new DhTerrainDecoder(DhLimits.DEFAULT).decode(
+                dto(4,4,DhProfile.OFFICIAL_17,blobs,false),DhProfile.OFFICIAL_17,NEGATIVE,shape,unknown),"a format this build has not seen stays refused");
+        assertEquals(0,unknown.used());
+    }
     @Test void surfaceAirBandDoesNotRelaxOtherQualityMaterialOrHeightBounds() throws Exception {
         var shape=new WorldShape(-64,384,true);
         for(var profile:DhProfile.values())for(int generation:new int[]{5,6,9})for(int material:new int[]{0,1,2})for(int top:new int[]{448,449}) {
@@ -74,7 +99,7 @@ class DhTerrainDecoderTest {
             cols[0]=new long[]{point(material,100,top-100,15),point(1,0,100,0)};
             var blobs=rawBlobs(2,cols,new String[]{"minecraft:plains_DH-BSW_minecraft:air","minecraft:plains_DH-BSW_minecraft:stone","minecraft:plains_DH-BSW_minecraft:water"});
             Arrays.fill(blobs[5],(byte)generation);var bytes=dto(2,4,profile,blobs,false);var memory=budget();
-            boolean verified=profile==DhProfile.OFFICIAL_16 && generation==5 && material==0 && top==448;
+            boolean verified=profile.modernOfficial() && generation==5 && material==0 && top==448;
             if(verified)try(var tile=new DhTerrainDecoder(DhLimits.DEFAULT).decode(bytes,profile,NEGATIVE,shape,memory)) {
                 assertEquals(Coverage.COMPLETE,tile.coverage(0));assertEquals(5,tile.generation(0));
                 assertEquals(284,tile.span(0,0).height());assertEquals(15,tile.span(0,0).skyLight());
