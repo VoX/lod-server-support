@@ -31,6 +31,21 @@ class FaultCountersTest {
         assertEquals("Recovered errors: store.maintenance=2 permission.check=1", this.counters.diagLine());
     }
 
+    /** A survived failure is logged as one line, with no stack trace. The line has to say
+     *  where the failure came from, or a NullPointerException in it cannot be found. */
+    @Test
+    void aLoggedFailureNamesTheFramesItCameFrom() {
+        this.counters.record(FaultCounters.Site.SAVE_HOOK, new IllegalStateException("store closed"));
+
+        assertEquals(1, this.logged.size());
+        String line = this.logged.get(0);
+        assertTrue(line.contains("IllegalStateException: store closed"), line);
+        assertTrue(line.contains(" at " + FaultCountersTest.class.getName() + ".aLoggedFailureNamesTheFramesItCameFrom("),
+                "the first frame is where it was thrown: " + line);
+        assertTrue(line.contains(" < "), "and the callers follow: " + line);
+        assertTrue(line.split(" < ").length <= 10, "a handful of frames, not the whole stack: " + line);
+    }
+
     @Test
     void theFirstFailureIsLoggedAtOnceAndARepeatingOneAtMostOnceEveryTenMinutesPerSite() {
         this.counters.record(FaultCounters.Site.STORE_MAINTENANCE, "first");

@@ -112,6 +112,15 @@ public class ChunkGenerationService {
         this.dirtyContentFilter = filter;
     }
 
+    /** The server thread's time for serializing loaded chunks, shared with the loaded-chunk
+     *  probe (#455). Null, as in tests that build this service alone, is no limit. */
+    private dev.vox.lss.common.processing.ProbeBudget probeBudget;
+
+    /** Wired by RequestProcessingService after construction (it owns the budget). */
+    public void setProbeBudget(dev.vox.lss.common.processing.ProbeBudget budget) {
+        this.probeBudget = budget;
+    }
+
     /** Runtime cap change (v0.11.0 stage C — the tick-poll pattern): called from the
      *  owning tick thread before admission. Lowering never cancels in-flight
      *  generations — it only gates NEW admissions. */
@@ -177,7 +186,20 @@ public class ChunkGenerationService {
             var gen = entry.getValue();
             gen.ticksWaiting++;
 
-            if (gen.ticksWaiting > gen.timeoutTicks) {
+            LevelChunk chunk = gen.level.getChunkSource().getChunkNow(gen.pos.x, gen.pos.z);
+            var budget = this.probeBudget;
+            if (chunk != null && budget != null && !budget.hasRemaining()) {
+                // The chunk is there. Serializing it is the same work on the same thread
+                // as a loaded serve, and with x-ray masking it costs most of a
+                // millisecond, so it waits for the thread's allowance like one: up to
+                // generation.concurrency.global of these could become ready in one tick.
+                // The entry keeps its ticket and its place (this map is in admission
+                // order, and this method runs before the probe pass, so generation comes
+                // first), and a chunk that is ready is not a timeout however long it waits.
+                continue;
+            }
+
+            if (chunk == null && gen.ticksWaiting > gen.timeoutTicks) {
                 LSSLogger.debug("Generation timeout for chunk " + gen.pos.x + "," + gen.pos.z
                         + " after " + gen.ticksWaiting + " ticks (" + gen.callbacks.size() + " callbacks)");
                 if (ready == null) ready = new ArrayList<>();
@@ -201,9 +223,10 @@ public class ChunkGenerationService {
                 continue;
             }
 
-            LevelChunk chunk = gen.level.getChunkSource().getChunkNow(gen.pos.x, gen.pos.z);
+
             if (chunk != null) {
                 if (ready == null) ready = new ArrayList<>();
+                long started = budget == null ? 0 : budget.now();
                 try {
                     long columnTimestamp = LSSConstants.epochSeconds();
                     LoadedColumnData columnData = this.columnSerializer.serialize(
@@ -237,6 +260,7 @@ public class ChunkGenerationService {
                     // (submitted == completed + timeouts + removed) still balance (soak law A4).
                     this.totalRemovedInFlight++;
                 } finally {
+                    if (budget != null) budget.charge(budget.now() - started);
                     // Always release the force-load ticket and drop the active entry — even on an
                     // Error during serialization — or the chunk stays force-loaded forever and the
                     // entry is retried (and re-throws) every server tick.
