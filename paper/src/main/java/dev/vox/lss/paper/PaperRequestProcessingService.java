@@ -240,11 +240,15 @@ public class PaperRequestProcessingService {
     // region held for 25 s that way after a single teleport). Now the first queued task
     // spends the thread's time and the rest find none left. A task that runs late still
     // does its work when there is time: its result corrects a disk answer already sent.
-    // Gen-disabled corner (accepted): with enableChunkGeneration=false, a LOADED but
-    // never-saved chunk whose probe this cap deferred falls through to a disk read, resolves
-    // not-found, and answers NOT_GENERATED — session-permanent on the client despite the
-    // chunk being live in memory. Heals on its first save (dirty broadcast) or reconnect;
-    // needs disabled generation + an exhausted budget + a never-saved chunk in one tick.
+    // Gen-disabled corner (accepted, COUNT caps only): with enableChunkGeneration=false, a
+    // LOADED but never-saved chunk that the count caps left unexamined falls through to a
+    // disk read, resolves not-found, and answers NOT_GENERATED — session-permanent on the
+    // client despite the chunk being live in memory. Paper marks dirty from block events,
+    // not saves, so it heals at the next block event in the column or on reconnect; it
+    // needs disabled generation + more than 512 wanted positions ahead of it (or 2048
+    // serializations) in one tick + a never-saved chunk. The TIME limit does not open it:
+    // on the pump a loaded chunk it had no time for is held, see above. On Folia a
+    // position the region had no time for can still take this path.
     private static final int MAX_PROBES_PER_TICK_GLOBAL = 2048;
     /** Rotating start index for the lifecycle pass (pump thread only) — see the loop comment. */
     private int probeRotation;
