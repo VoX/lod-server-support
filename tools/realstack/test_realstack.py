@@ -1319,7 +1319,7 @@ class VerdictTest(OfflineCase):
         results = checks.run_checks(row['checks'], material)
         verdict = checks.assemble_verdict(row, results, realstack.verdict_context(row, facts))
         self.assertTrue(verdict['passed'], verdict['failed_checks'])
-        self.assertEqual(verdict['pins']['client'][1], 'sodium mc26.3-0.9.2-fabric')
+        self.assertEqual(verdict['pins']['client'][1], 'sodium mc26.3-0.9.4-fabric')
         (evidence / 'client.png').unlink()   # a recorded screenshot that is gone is not evidence
         material = realstack.load_material(directory, document)
         self.assertFalse(checks.check_screenshot(material['screenshot']).passed)
