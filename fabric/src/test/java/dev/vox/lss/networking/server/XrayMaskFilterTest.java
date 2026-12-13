@@ -581,6 +581,141 @@ class XrayMaskFilterTest {
 
     // ---- golden helpers (same mechanics as NbtSectionSerializerTest) ----
 
+    // ---- the fast mask against the cell-by-cell one ----
+
+    /** Masking as it was written first: every cell read, looked up and written into the
+     *  fresh container, one at a time. The reference the production code is held to. */
+    private static LevelChunkSection referenceMask(LevelChunkSection section, int sectionY,
+                                                   XrayMaskFilter.MaskSet mask, FallbackKind kind, int[] replacedOut) {
+        PalettedContainer<BlockState> states = section.getStates();
+        var best = new Object() {
+            BlockState state;
+            int count;
+            int id;
+        };
+        states.count((state, n) -> {
+            if (state.isAir() || mask.contains(state)) return;
+            int id = Block.BLOCK_STATE_REGISTRY.getId(state);
+            if (best.state == null || n > best.count || (n == best.count && id < best.id)) {
+                best.state = state;
+                best.count = n;
+                best.id = id;
+            }
+        });
+        BlockState replacement = best.state != null ? best.state : switch (kind) {
+            case NETHER -> Blocks.NETHERRACK.defaultBlockState();
+            case END -> Blocks.END_STONE.defaultBlockState();
+            case OVERWORLD -> sectionY < 0 ? Blocks.DEEPSLATE.defaultBlockState() : Blocks.STONE.defaultBlockState();
+        };
+        PalettedContainer<BlockState> fresh = new PalettedContainer<>(replacement, FACTORY.blockStatesStrategy());
+        int yLimit = Math.min(16, mask.maxBlockHeight() - (sectionY << 4));
+        int replaced = 0;
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    BlockState state = states.get(x, y, z);
+                    boolean hide = y < yLimit && mask.contains(state);
+                    if (hide) replaced++;
+                    fresh.set(x, y, z, hide ? replacement : state);
+                }
+            }
+        }
+        replacedOut[0] = replaced;
+        return dev.vox.lss.platform.SectionConstruction.withStates(fresh, dev.vox.lss.platform.SectionConstruction.biomes(section));
+    }
+
+    /** States to build sections from: terrain, air and fluid, hidden ores, and blocks with
+     *  enough states to push a palette past 16 entries and past 256. */
+    private static List<BlockState> statePool(int extraStates) {
+        var pool = new java.util.ArrayList<BlockState>(List.of(
+                Blocks.STONE.defaultBlockState(), Blocks.DEEPSLATE.defaultBlockState(),
+                Blocks.TUFF.defaultBlockState(), Blocks.GRANITE.defaultBlockState(),
+                Blocks.DIRT.defaultBlockState(), Blocks.GRAVEL.defaultBlockState(),
+                Blocks.AIR.defaultBlockState(), Blocks.CAVE_AIR.defaultBlockState(),
+                Blocks.WATER.defaultBlockState(), Blocks.LAVA.defaultBlockState(),
+                Blocks.DIAMOND_ORE.defaultBlockState(), Blocks.DEEPSLATE_DIAMOND_ORE.defaultBlockState(),
+                Blocks.IRON_ORE.defaultBlockState(), Blocks.GOLD_ORE.defaultBlockState(),
+                Blocks.REDSTONE_ORE.defaultBlockState(),
+                Blocks.REDSTONE_ORE.defaultBlockState().setValue(BlockStateProperties.LIT, true)));
+        var many = Blocks.NOTE_BLOCK.getStateDefinition().getPossibleStates();
+        for (int i = 0; i < extraStates && i < many.size(); i++) pool.add(many.get(i));
+        return pool;
+    }
+
+    /**
+     * The mask is not written the way it reads (see {@code maskedStates}): it skips the
+     * cells that end up holding the replacement and asks "hidden?" once per run. Its
+     * output must still be, byte for byte, what writing every cell gives, because stored
+     * columns, the golden fixture and the other loader's twin all hold masked bytes.
+     * Random sections here cover what the fixtures do not: every palette form (one
+     * state, up to 16, up to 256, more), sections that are mostly air or wholly hidden,
+     * palettes with entries nothing refers to any more, ties for the dominant state, and
+     * cutoffs through the middle of a section.
+     */
+    @Test
+    void maskMatchesTheCellByCellReference() {
+        var mask64 = mask(64, "diamond_ore", "deepslate_diamond_ore", "iron_ore", "gold_ore", "redstone_ore");
+        int compared = 0;
+        int masked = 0;
+        for (int round = 0; round < 420; round++) {
+            var random = new java.util.Random(0x455L * 31 + round);
+            // Palette forms: 1-4, around the 16 boundary, some dozens, and past 256.
+            int[] extras = {0, 0, 0, 2, 3, 20, 60, 300};
+            var pool = statePool(extras[round % extras.length]);
+            int distinct = 1 + random.nextInt(Math.min(pool.size(), round % 5 == 0 ? pool.size() : 20));
+            var chosen = new java.util.ArrayList<BlockState>();
+            for (int i = 0; i < distinct; i++) chosen.add(pool.get(random.nextInt(pool.size())));
+            if (round % 7 == 0) chosen.removeIf(s -> !s.isAir() && !mask64.contains(s) && random.nextBoolean());
+            if (chosen.isEmpty()) chosen.add(Blocks.DIAMOND_ORE.defaultBlockState());
+            // One state dominates in most rounds, as stone does underground.
+            BlockState dominant = chosen.get(0);
+            int dominantShare = round % 3 == 0 ? 0 : 50 + random.nextInt(48);
+            var section = newSection();
+            if (round % 11 == 0) {
+                // A palette entry nothing refers to any more: written, then overwritten below.
+                fillAll(section, Blocks.EMERALD_ORE.defaultBlockState());
+                fillAll(section, Blocks.GOLD_ORE.defaultBlockState());
+            }
+            for (int y = 0; y < 16; y++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int x = 0; x < 16; x++) {
+                        BlockState state = random.nextInt(100) < dominantShare
+                                ? dominant : chosen.get(random.nextInt(chosen.size()));
+                        section.setBlockState(x, y, z, state);
+                    }
+                }
+            }
+            int sectionY = round % 4 == 0 ? -3 : random.nextInt(4);
+            // Cutoffs: far above, exactly on a section boundary, and through the section.
+            int cutoff = switch (round % 6) {
+                case 0 -> 64;
+                case 1 -> (sectionY << 4) + 16;
+                case 2 -> (sectionY << 4) + 1 + random.nextInt(15);
+                case 3 -> (sectionY << 4);
+                default -> 2048;
+            };
+            var mask = cutoff == 64 ? mask64
+                    : mask(cutoff, "diamond_ore", "deepslate_diamond_ore", "iron_ore", "gold_ore", "redstone_ore", "emerald_ore");
+            var kind = FallbackKind.values()[round % FallbackKind.values().length];
+
+            int[] replaced = new int[1];
+            var actual = XrayMaskFilter.mask(section, sectionY, mask, kind, FACTORY, replaced);
+            boolean expectMasked = (sectionY << 4) < mask.maxBlockHeight() && !section.hasOnlyAir()
+                    && section.getStates().maybeHas(mask::contains);
+            assertEquals(expectMasked, actual != section, "round " + round + ": whether the section is rebuilt");
+            compared++;
+            if (!expectMasked) continue;
+            masked++;
+            int[] referenceReplaced = new int[1];
+            var reference = referenceMask(section, sectionY, mask, kind, referenceReplaced);
+            assertArrayEquals(sectionBytes(reference), sectionBytes(actual),
+                    "round " + round + ": masked bytes (sectionY " + sectionY + ", cutoff " + cutoff
+                            + ", " + distinct + " states, dominant share " + dominantShare + ")");
+            assertEquals(referenceReplaced[0], replaced[0], "round " + round + ": replaced cells");
+        }
+        assertTrue(masked > 200, "the rounds must mostly exercise the mask, masked " + masked + " of " + compared);
+    }
+
     private static final String GOLDEN_DIR = "src/test/resources/nbt-corpus";
 
     private static boolean regenGoldens() {

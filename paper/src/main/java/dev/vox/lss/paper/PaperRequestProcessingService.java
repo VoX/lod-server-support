@@ -13,6 +13,7 @@ import dev.vox.lss.common.compat.WireDialectTracker;
 import dev.vox.lss.common.processing.IncomingBatch;
 import dev.vox.lss.common.processing.IncomingRequest;
 import dev.vox.lss.common.processing.LoadedColumnData;
+import dev.vox.lss.common.processing.ProbeBudget;
 import dev.vox.lss.common.processing.OffThreadProcessor;
 import dev.vox.lss.common.processing.TickDiagnostics;
 import dev.vox.lss.common.processing.TickSnapshot;
@@ -212,25 +213,67 @@ public class PaperRequestProcessingService {
     private static final int MAX_PROBES_PER_TICK_PER_PLAYER = 512;
     // Global ceiling on in-memory column SERIALIZATIONS across ALL players in one pump tick — the
     // per-player cap bounds one player, but N backfilling players would otherwise cost up to
-    // 512*N serializations on the pump. Counts serializations (the expensive work), not
-    // examinations. Applies to the non-Folia pump probe below; the Folia region-probe path runs
-    // off-pump on owning region threads, so the per-player cap suffices there — with one honest
-    // caveat: "distributed" assumes players in DIFFERENT regions. N players clustered in one
-    // region all probe on that region's single thread (up to 512*N there, uncapped globally);
-    // NOTE the R1 published-want-set arm (2026-08-27) widened this window: the regionized
-    // probe now fires on EVERY tick a player's backlog is non-empty (the whole backfill/
-    // retention phase), not just arrival ticks — the accepted ceiling is the same but its
-    // duty cycle is ~5-20x higher. Acceptable while Folia support is experimental, revisit
-    // if clustered-players soak shows region-tick pressure. Once spent, later players fall through to the disk-read path and
-    // the 1 Hz re-declaration heals it.
-    // Gen-disabled corner (accepted): with enableChunkGeneration=false, a LOADED but
-    // never-saved chunk whose probe this cap deferred falls through to a disk read, resolves
-    // not-found, and answers NOT_GENERATED — session-permanent on the client despite the
-    // chunk being live in memory. Heals on its first save (dirty broadcast) or reconnect;
-    // needs disabled generation + an exhausted budget + a never-saved chunk in one tick.
+    // 512*N serializations on the pump. Counts serializations, not examinations, and applies
+    // to the non-Folia pump probe below. Once spent, later players fall through to the
+    // disk-read path and the 1 Hz re-declaration heals it.
+    //
+    // The count caps do not bound the TIME. A column costs a fraction of a millisecond or
+    // several (x-ray masking rebuilds every section under the cutoff), so 512 of them can
+    // hold a game thread for seconds. The time is bounded by probeBudget, on the pump and on
+    // every Folia region thread alike: a pass that runs out serializes nothing more.
+    //
+    // What it left is treated differently on the two. On the pump (Paper) the loaded
+    // chunks among the rest are HELD for a later tick (TickSnapshot.loadedUnserved; the
+    // router retains them), not read from disk. Paper marks a column dirty from block
+    // events, not from saves, so nothing would correct a disk answer here: an older copy
+    // of a chunk that changed since its last save would stay with the client until the
+    // next block event in it, and a chunk never saved would be answered "not generated"
+    // for the session, or be sent to generation and serialized there. On Folia the region
+    // task answers a tick late, so a position it had no time for takes the disk-read path
+    // like any other probe miss, and a late probe corrects the answer when there is time.
+    //
+    // The budget is the thread's, not the
+    // task's, and that matters on Folia: the pump queues one probe task per player per
+    // tick whether or not the region has run the last one, so a region that fell behind
+    // used to run all of them when it got there, each serializing the same columns again,
+    // and one slow tick made the next one slower (a Canvas server's watchdog showed a
+    // region held for 25 s that way after a single teleport). Now the first queued task
+    // spends the thread's time and the rest find none left. A task that runs late still
+    // does its work when there is time: its result corrects a disk answer already sent.
+    // Gen-disabled corner (accepted, COUNT caps only): with enableChunkGeneration=false, a
+    // LOADED but never-saved chunk that the count caps left unexamined falls through to a
+    // disk read, resolves not-found, and answers NOT_GENERATED — session-permanent on the
+    // client despite the chunk being live in memory. Paper marks dirty from block events,
+    // not saves, so it heals at the next block event in the column or on reconnect; it
+    // needs disabled generation + more than 512 wanted positions ahead of it (or 2048
+    // serializations) in one tick + a never-saved chunk. The TIME limit does not open it:
+    // on the pump a loaded chunk it had no time for is held, see above. On Folia a
+    // position the region had no time for can still take this path.
     private static final int MAX_PROBES_PER_TICK_GLOBAL = 2048;
     /** Rotating start index for the lifecycle pass (pump thread only) — see the loop comment. */
     private int probeRotation;
+
+    /** The time a game thread may spend on in-memory serves; see the caps above. */
+    private volatile ProbeBudget probeBudget = new ProbeBudget();
+
+    /** Test seam: a budget with its own clock and limits. */
+    void setProbeBudget(ProbeBudget budget) {
+        this.probeBudget = budget;
+        if (this.generationService != null) this.generationService.setProbeBudget(budget);
+    }
+
+    /** The diag line for the time limit on in-memory serves: how many passes it stopped,
+     *  how many times a request waited a tick for its loaded chunk because of it, and how
+     *  many finished generations found no time and were left to the next request. Null
+     *  while it has stopped nothing. */
+    public String probeDiagLineOrNull() {
+        long limited = this.probeBudget.cutShortTotal();
+        long generation = this.generationService == null ? 0 : this.generationService.getOutOfTimeCompletions();
+        if (limited == 0 && generation == 0) return null;
+        return "Loaded serves: time_limited=" + limited
+                + ", waited=" + this.offThreadProcessor.loadedHeldTotal()
+                + ", generation_retried=" + generation;
+    }
 
     /** Test seam: puts one encoded voxel-column frame on the wire. Production default is the
      *  raw NMS payload send; tests inject recording/throwing senders. */
@@ -325,6 +368,21 @@ public class PaperRequestProcessingService {
 
     void setLoadedColumnProbe(LoadedColumnProbe probe) {
         this.loadedColumnProbe = probe;
+    }
+
+    /** Test seam: is the chunk at this position loaded? The pump asks only once its time
+     *  for in-memory serves is spent, to hold what is loaded for a later tick instead of
+     *  reading it from disk. */
+    @FunctionalInterface
+    interface LoadedChunkCheck {
+        boolean isLoaded(ServerLevel level, int cx, int cz);
+    }
+
+    private LoadedChunkCheck loadedChunkCheck =
+            (level, cx, cz) -> level.getChunkSource().getChunkNow(cx, cz) != null;
+
+    void setLoadedChunkCheck(LoadedChunkCheck check) {
+        this.loadedChunkCheck = check;
     }
 
     // ---- Regionized loaded-chunk probing (Folia) ----
@@ -495,6 +553,7 @@ public class PaperRequestProcessingService {
         this.players = wiring.players();
         this.diskReader = wiring.diskReader();
         this.generationService = wiring.generationService();
+        if (this.generationService != null) this.generationService.setProbeBudget(this.probeBudget);
         this.bandwidthLimiter = new SharedBandwidthLimiter(config.bytesPerSecondGlobal());
         this.offThreadProcessor = wiring.offThreadProcessor();
         this.dirtyTracker = wiring.dirtyTracker();
@@ -2275,6 +2334,7 @@ public class PaperRequestProcessingService {
     private record LifecycleResult(
             Map<UUID, String> playerDimensions,
             Map<UUID, Long2ObjectMap<LoadedColumnData>> loadedChunkProbes,
+            Map<UUID, it.unimi.dsi.fastutil.longs.LongSet> loadedUnserved,
             int activeCount,
             List<UUID> toRemove) {
     }
@@ -2285,6 +2345,8 @@ public class PaperRequestProcessingService {
         // processing thread can iterate them without racing the next tick's lifecycle pass.
         Map<UUID, String> playerDimensions = new HashMap<>();
         Map<UUID, Long2ObjectMap<LoadedColumnData>> loadedChunkProbes = new HashMap<>();
+        // The loaded chunks the pump had no time for; they travel with the probes.
+        Map<UUID, it.unimi.dsi.fastutil.longs.LongSet> loadedUnserved = new HashMap<>();
 
         // Per-player set of generation-outcome positions to skip in probeLoadedChunks
         Map<RequestRegistration, LongOpenHashSet> genReadyPositions = TickSnapshot.groupPositionsByRegistration(generationReady);
@@ -2386,21 +2448,23 @@ public class PaperRequestProcessingService {
                 probes = consumeRegionProbes(player.getUUID(), dimension, skipPositions);
                 holdAndScheduleRegionProbe(state, player, level, skipPositions, probes);
             } else {
-                probes = this.probeLoadedChunks(state, level, skipPositions, globalProbeBudget);
+                var unserved = new LongOpenHashSet();
+                probes = this.probeLoadedChunks(state, level, skipPositions, globalProbeBudget, unserved);
                 globalProbeBudget -= probes.size();   // charge only actual serializations (pump path)
+                if (!unserved.isEmpty()) loadedUnserved.put(player.getUUID(), unserved);
             }
             if (probes != null && !probes.isEmpty()) {
                 loadedChunkProbes.put(player.getUUID(), probes);
             }
         }
 
-        return new LifecycleResult(playerDimensions, loadedChunkProbes, activeCount, toRemove);
+        return new LifecycleResult(playerDimensions, loadedChunkProbes, loadedUnserved, activeCount, toRemove);
     }
 
     private void postSnapshot(LifecycleResult lifecycle,
             List<TickSnapshot.GenerationReadyData> generationReady) {
         var snapshot = new TickSnapshot(
-                lifecycle.playerDimensions, lifecycle.loadedChunkProbes,
+                lifecycle.playerDimensions, lifecycle.loadedChunkProbes, lifecycle.loadedUnserved,
                 this.config.sendQueueLimitPerPlayer(), false);
         this.offThreadProcessor.postSnapshot(snapshot, generationReady);
     }
@@ -2487,9 +2551,10 @@ public class PaperRequestProcessingService {
      */
     private Long2ObjectMap<LoadedColumnData> probeLoadedChunks(
             PaperPlayerRequestState state, ServerLevel level,
-            LongOpenHashSet skipPositions, int globalBudgetRemaining) {
+            LongOpenHashSet skipPositions, int globalBudgetRemaining, LongOpenHashSet unserved) {
         var probes = new Long2ObjectOpenHashMap<LoadedColumnData>();
         int probed = 0;
+        boolean outOfTime = false;
 
         var wantSet = state.peekIncomingBatch();
         if (wantSet == null)
@@ -2518,8 +2583,27 @@ public class PaperRequestProcessingService {
             if (state.skipProbe(packed))
                 continue;
 
+            // The pump is a game thread. When its time for in-memory serves is spent, the
+            // pass serializes nothing more: it only notes which of the remaining
+            // positions are loaded, and those wait for a later tick (see the caps above).
+            var budget = this.probeBudget;
+            if (outOfTime || !budget.hasRemaining()) {
+                if (this.loadedChunkCheck.isLoaded(level, req.cx(), req.cz())) {
+                    if (!outOfTime) budget.noteCutShort();
+                    outOfTime = true;
+                    unserved.add(packed);
+                }
+                probed++;
+                continue;
+            }
             var capture = this.offThreadProcessor.captureLoadedProbe(level.dimension().identifier().toString(), packed, state.registration());
-            var column = this.loadedColumnProbe.probe(level, req.cx(), req.cz());
+            long started = budget.now();
+            LoadedColumnData column;
+            try {
+                column = this.loadedColumnProbe.probe(level, req.cx(), req.cz());
+            } finally {
+                budget.charge(budget.now() - started);
+            }
             if (column != null) {
                 probes.put(packed, capture.bind(column));
             }
@@ -2588,7 +2672,12 @@ public class PaperRequestProcessingService {
             // no-fresh-batch ticks, so the one-region-task-per-player-per-tick shape
             // holds; a release-success tick returns above and the arm picks up next
             // tick.
-            var late = state.claimLateProbes(MAX_PROBES_PER_TICK_PER_PLAYER);
+            // Corrections of disk answers take at most an eighth of a task. A claim the
+            // region had no time for is handed back and claimed again on the next tick,
+            // so with the whole task open to them a backlog of claims filled it tick
+            // after tick, and the want-set (the positions that can still be served from
+            // memory BEFORE a disk read) got no place until the claims expired.
+            var late = state.claimLateProbes(MAX_LATE_CLAIMS_PER_TASK);
             var positions = new LongOpenHashSet();
             for (var request : late) {
                 if (skipPositions != null && skipPositions.contains(request.position()))
@@ -2622,7 +2711,8 @@ public class PaperRequestProcessingService {
         UUID uuid = player.getUUID();
         try {
             this.regionTaskScheduler.schedule(player,
-                    () -> runRegionProbe(uuid, state, level, positions, heldAtGeneration));
+                    () -> runRegionProbe(uuid, state, level, positions, heldAtGeneration,
+                            NO_LATE_PROBES));
         } catch (Exception e) {
             // A plugin-manager disable from a region thread can land between tick()'s
             // shuttingDown check and this schedule: the EntityScheduler then throws
@@ -2634,6 +2724,12 @@ public class PaperRequestProcessingService {
     }
 
     private static final long[] NO_POSITIONS = new long[0];
+    /** Late probes one want-set-arm task may claim; the rest of its
+     *  {@link #MAX_PROBES_PER_TICK_PER_PLAYER} positions are the want-set's. */
+    static final int MAX_LATE_CLAIMS_PER_TASK = MAX_PROBES_PER_TICK_PER_PLAYER / 8;
+    private static final AbstractPlayerRequestState.LateProbeRequest[] NO_LATE_PROBES =
+            new AbstractPlayerRequestState.LateProbeRequest[0];
+
 
     /** Up to {@link #MAX_PROBES_PER_TICK_PER_PLAYER} distinct positions from the held batch.
      *  Served-head filter mirrors the sync probes (incl. the review-P1 suppress rung): a
@@ -2656,12 +2752,8 @@ public class PaperRequestProcessingService {
 
     /** Region-thread task body. Touches no pump state: reads the level behind the ownership
      *  guard, serializes matches through the shared probe seam, and publishes one batch via
-     *  compute (merge under the bin lock; the pump takes ownership atomically via remove). */
-    private void runRegionProbe(UUID uuid, PaperPlayerRequestState capturedState, ServerLevel level, long[] positions, long heldGeneration) {
-        runRegionProbe(uuid, capturedState, level, positions, heldGeneration,
-                new AbstractPlayerRequestState.LateProbeRequest[0]);
-    }
-
+     *  compute (merge under the bin lock; the pump takes ownership atomically via remove).
+     *  The work stops when this thread has spent its time for in-memory serves. */
     private void runRegionProbe(UUID uuid, PaperPlayerRequestState capturedState, ServerLevel level,
             long[] positions, long heldGeneration, AbstractPlayerRequestState.LateProbeRequest[] late) {
         var claims = new Long2ObjectOpenHashMap<AbstractPlayerRequestState.LateProbeRequest>();
@@ -2669,16 +2761,35 @@ public class PaperRequestProcessingService {
         var registration = capturedState.registration();
         if (this.shuttingDown || registration.isRetired() || this.players.get(uuid) != capturedState) return;
         Long2ObjectOpenHashMap<LoadedColumnData> found = null;
+        var budget = this.probeBudget;
+        boolean outOfTime = false;
         for (long packed : positions) {
             int cx = PositionUtil.unpackX(packed);
             int cz = PositionUtil.unpackZ(packed);
             var claim = claims.get(packed);
+            if (!outOfTime && !budget.hasRemaining()) {
+                outOfTime = true;
+                budget.noteCutShort();
+            }
+            if (outOfTime) {
+                // This thread has spent its time for in-memory serves in this tick. An
+                // unprobed position is an ordinary probe miss and is answered from disk;
+                // a claimed late probe goes back to be claimed again.
+                if (claim != null) capturedState.releaseLateProbe(claim);
+                continue;
+            }
             if (!this.regionOwnershipCheck.ownsChunk(level, cx, cz)) {
                 if (claim != null) capturedState.completeLateProbe(claim, null);
                 continue;
             }
             var capture = this.offThreadProcessor.captureLoadedProbe(level.dimension().identifier().toString(), packed, registration);
-            var column = this.loadedColumnProbe.probe(level, cx, cz);
+            long started = budget.now();
+            LoadedColumnData column;
+            try {
+                column = this.loadedColumnProbe.probe(level, cx, cz);
+            } finally {
+                budget.charge(budget.now() - started);
+            }
             if (column != null) {
                 if (found == null) found = new Long2ObjectOpenHashMap<>();
                 var bound = capture.bind(column);

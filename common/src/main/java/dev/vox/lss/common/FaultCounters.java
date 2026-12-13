@@ -26,7 +26,9 @@ public final class FaultCounters {
         DIRTY_LISTENER("dirty.listener"),
         PERMISSION_CHECK("permission.check"),
         VANISH_CHECK("vanish.check"),
-        CLIENT_CACHE_LOAD("client.cache_load");
+        CLIENT_CACHE_LOAD("client.cache_load"),
+        SAVE_HOOK("save.hook"),
+        LOAD_HOOK("load.hook");
 
         public final String label;
 
@@ -87,10 +89,24 @@ public final class FaultCounters {
         }
     }
 
-    /** A cause in words. Called inside the supplier guard above: a failing {@code toString}
-     *  never escapes a caller that survives everything else. */
-    private static String describe(Throwable cause) {
-        return cause == null ? "no cause given" : cause.toString();
+    /** How many stack frames a logged cause names. */
+    private static final int FRAMES_SHOWN = 8;
+
+    /** A cause in words, with the frames it came from: a survived failure is logged as
+     *  one line (no stack trace reaches the log), and without them a
+     *  {@code NullPointerException} could not be found. Called inside the supplier guard
+     *  above: a failing {@code toString} never escapes a caller that survives everything
+     *  else. */
+    static String describe(Throwable cause) {
+        if (cause == null) return "no cause given";
+        var out = new StringBuilder(String.valueOf(cause));
+        StackTraceElement[] frames = cause.getStackTrace();
+        int shown = Math.min(frames.length, FRAMES_SHOWN);
+        for (int i = 0; i < shown; i++) {
+            out.append(i == 0 ? " at " : " < ").append(frames[i]);
+        }
+        if (frames.length > shown) out.append(" < ...");
+        return out.toString();
     }
 
     public long count(Site site) {

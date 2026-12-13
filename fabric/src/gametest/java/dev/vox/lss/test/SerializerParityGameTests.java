@@ -700,6 +700,96 @@ public class SerializerParityGameTests {
         });
     }
 
+    private static final int UNMASKED_HASH_CHUNK_OFFSET = 312;
+
+    /**
+     * The change detector hashes the chunk's body before x-ray masking (#455). Masking
+     * rebuilds every section under the cutoff, and the detector runs at every chunk load
+     * and save on the server thread; with an anti-xray engine that was most of the
+     * thread's work in a burst of chunk loads, for bytes that were hashed and dropped.
+     *
+     * <p>On an ore chunk with a mask switched on: the serve is masked and counted, the
+     * hash is the one the chunk has with no mask at all and counts nothing, a save of
+     * unchanged content stays quiet, and an edit that swaps one hidden ore for another
+     * marks although the served bytes are the same (the one inexact direction: a
+     * spurious re-send, never a missed one).
+     *
+     * <p>Everything that depends on the mask runs in one tick between activate and
+     * restore, for the reason given at {@link #xrayMaskedDiskReadBytesMatchMaskedLiveBytes}.
+     */
+    @GameTest(structure = "fabric-gametest-api-v1:empty", maxTicks = 200)
+    public void changeDetectorHashIsTakenBeforeXrayMasking(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        var origin = new ChunkPos(helper.absolutePos(BlockPos.ZERO));
+        int cx = origin.x + UNMASKED_HASH_CHUNK_OFFSET;
+        int cz = origin.z + 5;
+        var chunkPos = new ChunkPos(cx, cz);
+        var chunkSource = level.getChunkSource();
+        var dim = LSSConstants.DIM_STR_OVERWORLD;
+
+        var maskedValues = new java.util.LinkedHashMap<>(new LSSServerConfig().snapshot().values());
+        maskedValues.put("privacy.xray.mode", "on");
+        var maskedConfig = new LSSServerConfig(dev.vox.lss.common.config.ServerSettings.fromValues(maskedValues));
+
+        chunkSource.addTicketWithRadius(TicketType.PLAYER_LOADING, chunkPos, 0);
+        level.getChunk(cx, cz);
+        var orePos = new BlockPos(cx * 16 + 4, -61, cz * 16 + 5);
+        for (int i = 0; i < 6; i++) {
+            level.setBlock(orePos.east(i), Blocks.DIAMOND_ORE.defaultBlockState(), 3);
+        }
+
+        helper.runAfterDelay(4, () -> {
+            var chunk = level.getChunk(cx, cz);
+            byte[] plainBody = SectionSerializer.nativeColumn(level, chunk, cx, cz);
+            long plainHash = SectionSerializer.nativeColumnHash(level, chunk, cx, cz, 0L);
+            var detector = new DirtyContentFilter();
+
+            byte[] maskedBody;
+            byte[] maskedBodyAfterSwap;
+            long countedByTheServe;
+            long countedAfterTheHash;
+            long hashUnderTheMask;
+            boolean unchangedSaveMarked;
+            boolean oreSwapMarked;
+            var manager = XrayMaskManager.activate(maskedConfig);
+            try {
+                maskedBody = SectionSerializer.nativeColumn(level, chunk, cx, cz);
+                countedByTheServe = manager.maskedSections();
+                hashUnderTheMask = SectionSerializer.nativeColumnHash(level, chunk, cx, cz, 0L);
+                countedAfterTheHash = manager.maskedSections();
+                detector.seedLoaded(level, chunk, dim);
+                unchangedSaveMarked = detector.observeSave(level, chunk, dim).changed();
+                // One hidden ore for another: nothing a client is sent changes.
+                level.setBlock(orePos, Blocks.REDSTONE_ORE.defaultBlockState(), 3);
+                maskedBodyAfterSwap = SectionSerializer.nativeColumn(level, chunk, cx, cz);
+                oreSwapMarked = detector.observeSave(level, chunk, dim).changed();
+            } finally {
+                XrayMaskManager.activate(LSSServerConfig.CONFIG);
+            }
+
+            helper.assertTrue(plainBody != null && maskedBody != null, "premise: the ore column has content");
+            helper.assertTrue(!Arrays.equals(plainBody, maskedBody) && countedByTheServe > 0,
+                    "premise: the mask is engaged and the serve is masked (counted " + countedByTheServe + ")");
+            helper.assertTrue(plainHash == dev.vox.lss.common.ContentHash64.hash(plainBody),
+                    "premise: with no mask the hash is the hash of the native body");
+            helper.assertTrue(hashUnderTheMask == plainHash,
+                    "the detector's hash must not depend on the mask: it is taken before masking");
+            helper.assertTrue(countedAfterTheHash == countedByTheServe,
+                    "a hash masks nothing and counts nothing, saw " + countedByTheServe + " then " + countedAfterTheHash);
+            helper.assertTrue(!unchangedSaveMarked, "a save of unchanged content must stay quiet under a mask");
+            helper.assertTrue(Arrays.equals(maskedBody, maskedBodyAfterSwap),
+                    "premise: swapping one hidden ore for another leaves the served body unchanged");
+            helper.assertTrue(oreSwapMarked,
+                    "the swap changed the chunk, so the detector marks it: a re-send too many, never one too few");
+
+            for (int i = 0; i < 6; i++) {
+                level.setBlock(orePos.east(i), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+            }
+            chunkSource.removeTicketWithRadius(TicketType.PLAYER_LOADING, chunkPos, 0);
+            helper.succeed();
+        });
+    }
+
     /**
      * What the change detector hashes ({@code SectionSerializer.nativeColumn}) is the body
      * the served bytes are translated from, on a real chunk: translating it gives exactly
