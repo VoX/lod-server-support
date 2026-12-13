@@ -720,10 +720,10 @@ public class SerializerParityGameTests {
     @GameTest(structure = "fabric-gametest-api-v1:empty", maxTicks = 200)
     public void changeDetectorHashIsTakenBeforeXrayMasking(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
-        var origin = chunkAt(helper.absolutePos(BlockPos.ZERO));
-        int cx = origin.x() + UNMASKED_HASH_CHUNK_OFFSET;
-        int cz = origin.z() + 5;
-        var chunkPos = chunkAt(cx, cz);
+        var origin = new ChunkPos(helper.absolutePos(BlockPos.ZERO));
+        int cx = origin.x + UNMASKED_HASH_CHUNK_OFFSET;
+        int cz = origin.z + 5;
+        var chunkPos = new ChunkPos(cx, cz);
         var chunkSource = level.getChunkSource();
         var dim = LSSConstants.DIM_STR_OVERWORLD;
 
@@ -731,7 +731,7 @@ public class SerializerParityGameTests {
         maskedValues.put("privacy.xray.mode", "on");
         var maskedConfig = new LSSServerConfig(dev.vox.lss.common.config.ServerSettings.fromValues(maskedValues));
 
-        holdChunk(chunkSource, chunkPos);
+        chunkSource.addTicketWithRadius(TicketType.PLAYER_LOADING, chunkPos, 0);
         level.getChunk(cx, cz);
         var orePos = new BlockPos(cx * 16 + 4, -61, cz * 16 + 5);
         for (int i = 0; i < 6; i++) {
@@ -785,7 +785,7 @@ public class SerializerParityGameTests {
             for (int i = 0; i < 6; i++) {
                 level.setBlock(orePos.east(i), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
             }
-            releaseChunk(chunkSource, chunkPos);
+            chunkSource.removeTicketWithRadius(TicketType.PLAYER_LOADING, chunkPos, 0);
             helper.succeed();
         });
     }

@@ -814,9 +814,9 @@ public class GenerationLifecycleGameTests {
     @GameTest(structure = "fabric-gametest-api-v1:empty", maxTicks = 1200)
     public void aReadyChunkWaitsForTheServerThreadsTimeAndIsNotATimeout(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
-        var origin = chunkAt(helper.absolutePos(BlockPos.ZERO));
-        int cx = origin.x();
-        int cz = origin.z();
+        var origin = new ChunkPos(helper.absolutePos(BlockPos.ZERO));
+        int cx = origin.x;
+        int cz = origin.z;
         helper.assertTrue(level.getChunkSource().getChunkNow(cx, cz) != null, "premise: the test's own chunk is loaded");
         var tickets = ticketStorage(level);
         var config = generationConfig(3, 2, 1);
