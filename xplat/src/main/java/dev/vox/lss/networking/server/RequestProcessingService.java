@@ -14,6 +14,7 @@ import dev.vox.lss.common.processing.IncomingBatch;
 import dev.vox.lss.common.processing.IncomingRequest;
 import dev.vox.lss.common.processing.LoadedColumnData;
 import dev.vox.lss.common.processing.OffThreadProcessor;
+import dev.vox.lss.common.processing.ProbeBudget;
 import dev.vox.lss.common.processing.TickDiagnostics;
 import dev.vox.lss.common.processing.TickSnapshot;
 import dev.vox.lss.common.tracking.DirtyColumnTracker;
@@ -261,9 +262,31 @@ public class RequestProcessingService {
     // not-found, and answers NOT_GENERATED — session-permanent on the client despite the
     // chunk being live in memory. Heals on its first save (dirty broadcast) or reconnect;
     // needs disabled generation + an exhausted budget + a never-saved chunk in one tick.
+    //
+    // The count caps do not bound the TIME (#455). A column costs a fraction of a
+    // millisecond or several (x-ray masking rebuilds every section under the cutoff), and
+    // a player flying through fresh terrain wants every chunk the server has just loaded
+    // around them, so the caps let this pass take most of a tick. The time is bounded by
+    // probeBudget, as on Paper: when the server thread has spent its allowance, the pass
+    // stops, and what it left takes the disk-read path like any other probe miss.
     private static final int MAX_PROBES_PER_TICK_GLOBAL = 2048;
     /** Rotating start index for the lifecycle pass (main thread only) — see the loop comment. */
     private int probeRotation;
+
+    /** The time the server thread may spend on in-memory serves; see the caps above. */
+    private volatile ProbeBudget probeBudget = new ProbeBudget();
+
+    /** Test seam: a budget with its own clock and limits. */
+    void setProbeBudget(ProbeBudget budget) {
+        this.probeBudget = budget;
+    }
+
+    /** The diag line for the time limit on in-memory serves: how many passes it stopped.
+     *  Null while it has stopped none. */
+    public String probeDiagLineOrNull() {
+        long limited = this.probeBudget.cutShortTotal();
+        return limited == 0 ? null : "Loaded serves: time_limited=" + limited;
+    }
     /** Throttle for {@link #serializeProbeContained}'s warn — same 60 s aggregation style as
      *  the disk-timeout warn (a broken foreign mixin fails EVERY probe; per-column lines
      *  would flood the console). */
@@ -2202,39 +2225,82 @@ public class RequestProcessingService {
     private Long2ObjectMap<LoadedColumnData> probeLoadedChunks(
             PlayerRequestState state, ServerLevel level,
             LongOpenHashSet skipPositions, int globalBudgetRemaining) {
-        var probes = new Long2ObjectOpenHashMap<LoadedColumnData>();
-        int probed = 0;
-
         var batch = state.peekIncomingBatch();
         if (batch == null) batch = state.peekWantSet();
-        if (batch == null) return probes;   // nothing pending — converged player, no probe cost
-        for (var req : batch.requests()) {
+        if (batch == null) return new Long2ObjectOpenHashMap<>();   // nothing pending — converged player, no probe cost
+        // Served-head filter: a payload in the send pipeline, recently sent, or just
+        // answered up_to_date means the router resolves this position without the
+        // probe — the serialization is guaranteed-unused, and under backlog retention
+        // the published want-set re-lists it every tick until the next declaration
+        // (review P1: the enqueued-only filter left served/answered heads
+        // re-serializing for up to a second). Both structures are any-thread safe
+        // (pendingByPosition/diskReadDone are single-threaded and stay unconsulted).
+        return probeLoaded(batch.requests(), globalBudgetRemaining, this.probeBudget,
+                packed -> (skipPositions != null && skipPositions.contains(packed)) || state.skipProbe(packed),
+                (cx, cz) -> level.getChunkSource().getChunkNow(cx, cz),
+                // Deliberately NOT seeded into the DirtyContentFilter: a probe serve can land
+                // between another player's edit and the chunk's cooldown save, and a seed here
+                // would make that save hash equal — silencing the dirty broadcast every OTHER
+                // client holding the old column needs. Only generation serves seed (freshly
+                // generated content cannot be stale-held by anyone).
+                (chunk, cx, cz, packed) -> serializeCapturedProbe(
+                        () -> this.offThreadProcessor.captureLoadedProbe(level.dimension().identifier().toString(), packed, state.registration()), SectionSerializer::serializeColumn,
+                        level, chunk, cx, cz, this.probeFailureWarn));
+    }
+
+    /** Seam for {@link #probeLoaded}: the loaded chunk at a position, or null. */
+    @FunctionalInterface
+    interface LoadedChunkLookup {
+        LevelChunk loaded(int cx, int cz);
+    }
+
+    /** Seam for {@link #probeLoaded}: serializes one loaded chunk; null when it could not. */
+    @FunctionalInterface
+    interface LoadedChunkSerializer {
+        LoadedColumnData serialize(LevelChunk chunk, int cx, int cz, long packed);
+    }
+
+    /**
+     * One player's pass over its wanted positions: every loaded chunk among them is
+     * serialized, until a cap or the server thread's time allowance ends the pass.
+     *
+     * <p>Three limits, checked in this order for each position. The per-player cap counts
+     * positions examined, loaded or not. The global ceiling counts serializations in the
+     * tick. The time allowance ({@link ProbeBudget}) is asked only when there is a loaded
+     * chunk to serialize, so a pass that finds nothing loaded is never counted as cut
+     * short; the time each serialization takes is charged to it whether or not it
+     * produced a column.
+     */
+    static Long2ObjectMap<LoadedColumnData> probeLoaded(
+            IncomingRequest[] requests, int globalBudgetRemaining, ProbeBudget budget,
+            java.util.function.LongPredicate skip, LoadedChunkLookup chunks,
+            LoadedChunkSerializer serializer) {
+        var probes = new Long2ObjectOpenHashMap<LoadedColumnData>();
+        int probed = 0;
+        for (var req : requests) {
             if (probed >= MAX_PROBES_PER_TICK_PER_PLAYER) break;   // per-player examination cap
             // Global serialization ceiling: probes.size() counts columns actually serialized this
             // call, so this stops the moment this player would exceed the tick's remaining budget.
             if (probes.size() >= globalBudgetRemaining) break;
             long packed = PositionUtil.packPosition(req.cx(), req.cz());
             if (probes.containsKey(packed)) continue;
-            if (skipPositions != null && skipPositions.contains(packed)) continue;
-            // Served-head filter: a payload in the send pipeline, recently sent, or just
-            // answered up_to_date means the router resolves this position without the
-            // probe — the serialization is guaranteed-unused, and under backlog retention
-            // the published want-set re-lists it every tick until the next declaration
-            // (review P1: the enqueued-only filter left served/answered heads
-            // re-serializing for up to a second). Both structures are any-thread safe
-            // (pendingByPosition/diskReadDone are single-threaded and stay unconsulted).
-            if (state.skipProbe(packed)) continue;
+            if (skip.test(packed)) continue;
 
-            LevelChunk chunk = level.getChunkSource().getChunkNow(req.cx(), req.cz());
+            LevelChunk chunk = chunks.loaded(req.cx(), req.cz());
             if (chunk != null) {
-                // Deliberately NOT seeded into the DirtyContentFilter: a probe serve can land
-                // between another player's edit and the chunk's cooldown save, and a seed here
-                // would make that save hash equal — silencing the dirty broadcast every OTHER
-                // client holding the old column needs. Only generation serves seed (freshly
-                // generated content cannot be stale-held by anyone).
-                var data = serializeCapturedProbe(
-                        () -> this.offThreadProcessor.captureLoadedProbe(level.dimension().identifier().toString(), packed, state.registration()), SectionSerializer::serializeColumn,
-                        level, chunk, req.cx(), req.cz(), this.probeFailureWarn);
+                // The server thread's time for in-memory serves in this tick is spent:
+                // the rest of the want-set takes the disk-read path.
+                if (!budget.hasRemaining()) {
+                    budget.noteCutShort();
+                    break;
+                }
+                long started = budget.now();
+                LoadedColumnData data;
+                try {
+                    data = serializer.serialize(chunk, req.cx(), req.cz(), packed);
+                } finally {
+                    budget.charge(budget.now() - started);
+                }
                 if (data != null) {
                     probes.put(packed, data);
                 }
