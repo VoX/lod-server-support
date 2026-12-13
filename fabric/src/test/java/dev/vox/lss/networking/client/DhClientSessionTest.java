@@ -1382,6 +1382,9 @@ class DhClientSessionTest {
     @SuppressWarnings("unchecked") private static Map<DhPosition,DhReceiptStore.Entry> stored(Object s) {
         return (Map<DhPosition,DhReceiptStore.Entry>)read(s,SESSION,"stored");
     }
+    private byte[] officialRejection(DhProfile profile) throws Exception {
+        return new DhProtocolCodec(profile,DhLimits.DEFAULT).encode(new DhMessage.CloseReason("Incompatible protocol version"));
+    }
     private byte[] official15Rejection() throws Exception {
         return new DhProtocolCodec(DhProfile.OFFICIAL_15,DhLimits.DEFAULT).encode(new DhMessage.CloseReason("Incompatible protocol version"));
     }
@@ -1631,6 +1634,54 @@ class DhClientSessionTest {
         assertSame(connection,minecraft.getConnection(),"Minecraft stays connected; there is no reconnect machinery");
         assertEquals(1,notices.size());assertTrue(notices.getFirst().getString().contains("lss.status.dh.notice.stopped")
                 || notices.getFirst().getContents().toString().contains("notice.stopped"));
+    }
+    /**
+     * DH 3.4.x: the server answers the protocol-16 opening in protocol 17 and then ignores this
+     * connection, so the session cannot move. It stops, remembers 17 for this server, and the
+     * player is told to rejoin once; the next session opens in 17.
+     */
+    @Test void aProtocol17AnswerIsRememberedAndThePlayerIsAskedToRejoinOnce() throws Exception {
+        var s=session();
+        assertEquals(DhProfile.OFFICIAL_16,read(s,SESSION,"profile"),"premise: a server never seen is opened in 16, as before DH 3.4");
+        capture(officialRejection(DhProfile.OFFICIAL_17),System.nanoTime()).receive();
+        pumpUntil(()->!active(s),"the protocol-17 answer did not stop the session");pumpUntil(()->!notices.isEmpty(),"no notice");
+        assertEquals(DhStatusSnapshot.Reason.REJOIN_REQUIRED,read(s,SESSION,"reason"));
+        assertEquals(1,notices.size());assertSame(connection,minecraft.getConnection(),"nothing reconnects by itself");
+        assertNull(((Map<?,?>)read(null,DhClientSession.class,"discoveredProfiles")).get(connection),
+                "nothing is tried again on this connection: the server has stopped listening to it");
+        assertEquals(DhProfile.OFFICIAL_17,dev.vox.lss.common.dh.DhServerProtocolMemory.known(ColumnCacheStore.cacheRoot(),minecraft.server.ip));
+        assertTrue(Files.isRegularFile(ColumnCacheStore.cacheRoot().resolve(dev.vox.lss.common.dh.DhServerProtocolMemory.DIRECTORY)
+                .resolve(Files.list(ColumnCacheStore.cacheRoot().resolve(dev.vox.lss.common.dh.DhServerProtocolMemory.DIRECTORY)).findFirst().orElseThrow().getFileName())),
+                "it is on disk, so the next start of the game knows it too");
+        var next=session();
+        assertEquals(DhProfile.OFFICIAL_17,read(next,SESSION,"profile"),"the next join opens in what the server speaks");
+    }
+    /** And the other way round: a server remembered as 17 that now answers in 16 (it was downgraded). */
+    @Test void aRememberedProtocolThatNoLongerHoldsIsReplacedTheSameWay() throws Exception {
+        dev.vox.lss.common.dh.DhServerProtocolMemory.remember(ColumnCacheStore.cacheRoot(),minecraft.server.ip,DhProfile.OFFICIAL_17);
+        var s=session();assertEquals(DhProfile.OFFICIAL_17,read(s,SESSION,"profile"));
+        capture(officialRejection(DhProfile.OFFICIAL_16),System.nanoTime()).receive();
+        pumpUntil(()->!active(s),"the protocol-16 answer did not stop the session");
+        assertEquals(DhStatusSnapshot.Reason.REJOIN_REQUIRED,read(s,SESSION,"reason"));
+        assertEquals(DhProfile.OFFICIAL_16,dev.vox.lss.common.dh.DhServerProtocolMemory.known(ColumnCacheStore.cacheRoot(),minecraft.server.ip));
+    }
+    /** A session that gets its config has proof of the server's protocol: it is remembered without a failure first. */
+    @Test void aSessionThatGetsItsConfigRemembersTheProtocolItSpoke() throws Exception {
+        var s=session();
+        assertNull(dev.vox.lss.common.dh.DhServerProtocolMemory.known(ColumnCacheStore.cacheRoot(),minecraft.server.ip),"premise: nothing known yet");
+        capture(codec(s).encode(new DhMessage.SessionConfig(DhMessage.GeneratorPlan.DISABLED,0,0,0,0,0,false,0,true,32,10,500)),System.nanoTime()).receive();
+        pumpUntil(()->read(s,SESSION,"config")!=null,"the config was not taken");
+        assertTrue(active(s));
+        assertEquals(DhProfile.OFFICIAL_16,dev.vox.lss.common.dh.DhServerProtocolMemory.known(ColumnCacheStore.cacheRoot(),minecraft.server.ip));
+        assertTrue(notices.isEmpty());
+    }
+    @Test void aProtocolNewerThanThisBuildKnowsStopsAndSaysTheModIsTheOneToUpdate() throws Exception {
+        var s=session();
+        capture(new byte[]{0,18,0,1,0,0},System.nanoTime()).receive();     // protocol 18, a close reason with an empty text
+        pumpUntil(()->!active(s),"an unknown newer protocol was not handled");pumpUntil(()->!notices.isEmpty(),"no stop notice");
+        assertEquals(DhStatusSnapshot.Reason.NEW_DH_PROTOCOL,read(s,SESSION,"reason"));
+        assertSame(connection,minecraft.getConnection());
+        assertNull(dev.vox.lss.common.dh.DhServerProtocolMemory.known(ColumnCacheStore.cacheRoot(),minecraft.server.ip),"nothing this build can speak was learned");
     }
     @Test void aDhSupportAdvertisementSwitchesFamiliesOnTheSameConnection() throws Exception {
         var s=session();
