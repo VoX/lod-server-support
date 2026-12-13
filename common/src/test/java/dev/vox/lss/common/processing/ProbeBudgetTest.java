@@ -28,7 +28,8 @@ class ProbeBudgetTest {
     /** Serves columns of {@code cost} for as long as the budget allows; returns how many. */
     private int serveWhileAllowed(long cost) {
         int served = 0;
-        while (this.budget.hasRemaining()) {
+        // The bound is for a budget that is broken: the test then fails instead of hanging.
+        while (this.budget.hasRemaining() && served < 100_000) {
             serve(cost);
             served++;
         }
