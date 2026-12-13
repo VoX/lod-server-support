@@ -1364,8 +1364,10 @@ class IncomingRequestRouterTest {
 
             assertFalse(submitPositions(proc).contains(packed(9, 0)), "the loaded one is not read from disk");
             assertTrue(proc.loadedHeldTotal() >= 1, "it waited: " + proc.loadedHeldTotal());
-            assertEquals(1, p1.getBacklogSize(), "and it is still owed");
-            assertNotNull(p1.peekWantSet(), "so the want-set stays published for the next probe pass");
+            // A pass takes every entry out of the backlog and puts the held ones back at its
+            // end, so between the two the size reads 0 and the want-set null: wait, don't sample.
+            waitFor(() -> p1.getBacklogSize() == 1 && p1.peekWantSet() != null,
+                    "it is still owed, so the want-set stays published for the next probe pass");
             assertTrue(drainSendActions(proc).isEmpty(), "nothing was answered for it");
 
             // A later tick's pass has time: its snapshot carries the column and leaves nothing.
@@ -1457,7 +1459,12 @@ class IncomingRequestRouterTest {
 
             assertEquals(List.of(packed(3, 0), packed(4, 0)), submitPositions(proc),
                     "the two behind the held ones are read, in order, in the same pass");
-            assertEquals(2, p1.getBacklogSize(), "and the held ones stay, in order");
+            // The held ones go back into the backlog at the end of the pass that submitted
+            // the other two: wait for it, a sample can land before.
+            waitFor(() -> p1.getBacklogSize() == 2, "the held ones stay");
+            settleOn(proc, snapshotLeaving(p1, packed(1, 0), packed(2, 0)));
+            assertEquals(List.of(packed(3, 0), packed(4, 0)), submitPositions(proc),
+                    "and later passes still read neither of them");
         } finally {
             proc.shutdown();
             reader.shutdown();
