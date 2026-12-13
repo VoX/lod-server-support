@@ -105,7 +105,24 @@ public final class ServerReceiverGlue {
         try {
             observeChunkSave(level, chunk, service);
         } catch (Throwable failure) {
+            forgetBaselineAfterFailure(level, chunk, service);
             surviveHookFailure(FaultCounters.Site.SAVE_HOOK, failure);
+        }
+    }
+
+    /** The save hook failed somewhere between reading the chunk and telling anyone. If
+     *  that was after the change detector stored the new hash and before the dirty mark,
+     *  the edit would now count as already seen and no client would ever be told. So the
+     *  chunk's baseline is dropped: its next save reads as changed and marks it. Best
+     *  effort, and silent like the count: nothing here may reach the save either. */
+    private static void forgetBaselineAfterFailure(ServerLevel level, ChunkAccess chunk,
+                                                   RequestProcessingService service) {
+        try {
+            if (service == null || level == null || chunk == null) return;
+            service.getDirtyContentFilter().forget(level.dimension().identifier().toString(),
+                    chunk.getPos().x(), chunk.getPos().z());
+        } catch (Throwable ignored) {
+            // Whatever broke the hook may break this too.
         }
     }
 
