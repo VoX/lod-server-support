@@ -182,30 +182,105 @@ final class PaperXrayMaskFilter {
                 masked, PaperSectionConstruction.biomes(section));
     }
 
-    /** One pass, one allocation: reads the source container, writes same-or-replacement
-     *  into a fresh replacement-seeded container whose palette ends minimal — never the
-     *  source's entry-0 seed that {@code recreate()} would smuggle in. */
+    /**
+     * What {@link #maskedStates} keeps per thread: the section's 4096 states, read out
+     * once, and how often each occurs. The threads are whichever serialize sections (the
+     * server thread, Folia region threads, the disk readers). {@code busy} guards
+     * re-entry on one thread, which nothing does today: an inner call would get its own.
+     */
+    private static final class Scratch {
+        final BlockState[] cells = new BlockState[4096];
+        final it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap<BlockState> counts =
+                new it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap<>();
+        boolean busy;
+    }
+
+    private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
+
+    /** Reads the source container and returns a fresh replacement-seeded container with
+     *  same-or-replacement in every cell, whose palette ends minimal — never the source's
+     *  entry-0 seed that {@code recreate()} would smuggle in. */
     private static PalettedContainer<BlockState> maskedStates(PalettedContainer<BlockState> states,
                                                               int sectionY, MaskSet mask, FallbackKind kind,
                                                               PalettedContainerFactory factory,
                                                               int[] replacedCellsOut) {
-        BlockState replacement = chooseReplacement(states, sectionY, mask, kind);
+        Scratch scratch = SCRATCH.get();
+        if (scratch.busy) scratch = new Scratch();
+        scratch.busy = true;
+        try {
+            return maskedStates(states, sectionY, mask, kind, factory, replacedCellsOut, scratch);
+        } finally {
+            scratch.busy = false;
+        }
+    }
+
+    /**
+     * The result is, bit for bit, what writing all 4096 cells into the fresh container
+     * one by one gives (the golden fixture and {@code maskMatchesTheCellByCellReference}
+     * hold it to that); the work is not. Masking is most of what a column costs on a
+     * server that masks (#455), so each cell is read once, "is it hidden" is asked once
+     * per run of equal states and not once per cell (a registry lookup each), the tally
+     * for the replacement comes from the same read, and a cell that ends up holding the
+     * replacement is not written: the fresh container starts out full of it, and writing
+     * a value into a cell that already holds it changes neither palette nor storage. In
+     * a section of stone with ores that is nine cells in ten.
+     *
+     * <p>One difference in the choice of replacement, on data vanilla does not produce:
+     * a palette that lists the same state twice. The first version took the counts per
+     * palette entry and so saw that state as two smaller ones; this one counts per state.
+     */
+    private static PalettedContainer<BlockState> maskedStates(PalettedContainer<BlockState> states,
+                                                              int sectionY, MaskSet mask, FallbackKind kind,
+                                                              PalettedContainerFactory factory,
+                                                              int[] replacedCellsOut, Scratch scratch) {
+        BlockState[] cells = scratch.cells;
+        var counts = scratch.counts;
+        counts.clear();
+        BlockState run = null;
+        int runLength = 0;
+        int i = 0;
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    BlockState state = states.get(x, y, z);
+                    cells[i++] = state;
+                    if (state == run) {
+                        runLength++;
+                    } else {
+                        if (runLength > 0) counts.addTo(run, runLength);
+                        run = state;
+                        runLength = 1;
+                    }
+                }
+            }
+        }
+        counts.addTo(run, runLength);
+
+        BlockState replacement = chooseReplacement(counts, sectionY, mask, kind);
         PalettedContainer<BlockState> fresh =
                 new PalettedContainer<>(replacement, factory.blockStatesStrategy());
         int bottomY = sectionY << 4;
         // A section STRADDLING the cutoff keeps cells at/above it real — vanilla packets
         // already reveal them, masking would only mismatch near terrain.
         int yLimit = Math.min(16, mask.maxBlockHeight - bottomY);
+        // Cells are indexed y-major (the order of the loop above), so the cells under
+        // the cutoff are the first yLimit layers.
+        int cellsUnderCutoff = yLimit << 8;
         int replaced = 0;
-        for (int y = 0; y < 16; y++) {
-            for (int z = 0; z < 16; z++) {
-                for (int x = 0; x < 16; x++) {
-                    BlockState state = states.get(x, y, z);
-                    boolean hide = y < yLimit && mask.contains(state);
-                    if (hide) replaced++;
-                    fresh.set(x, y, z, hide ? replacement : state);
-                }
+        BlockState last = null;
+        boolean lastHidden = false;
+        for (i = 0; i < 4096; i++) {
+            BlockState state = cells[i];
+            if (state != last) {
+                last = state;
+                lastHidden = mask.contains(state);
             }
+            if (lastHidden && i < cellsUnderCutoff) {
+                replaced++;
+                continue;
+            }
+            if (state == replacement) continue;
+            fresh.set(i & 15, i >> 8, (i >> 4) & 15, state);
         }
         replacedCellsOut[0] = replaced;
         return fresh;
@@ -229,23 +304,24 @@ final class PaperXrayMaskFilter {
      * never entered by masking. Ties break on the lowest global state id, NOT palette order:
      * live and NBT-parsed palettes order entries differently for identical content.
      */
-    private static BlockState chooseReplacement(PalettedContainer<BlockState> states, int sectionY,
-                                                MaskSet mask, FallbackKind kind) {
-        var best = new Object() {
-            BlockState state;
-            int count;
-            int id;
-        };
-        states.count((state, n) -> {
-            if (state.isAir() || mask.contains(state)) return;
+    private static BlockState chooseReplacement(
+            it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap<BlockState> counts, int sectionY,
+            MaskSet mask, FallbackKind kind) {
+        BlockState best = null;
+        int bestCount = 0;
+        int bestId = 0;
+        for (var entry : counts.reference2IntEntrySet()) {
+            BlockState state = entry.getKey();
+            int n = entry.getIntValue();
+            if (state.isAir() || mask.contains(state)) continue;
             int id = Block.BLOCK_STATE_REGISTRY.getId(state);
-            if (best.state == null || n > best.count || (n == best.count && id < best.id)) {
-                best.state = state;
-                best.count = n;
-                best.id = id;
+            if (best == null || n > bestCount || (n == bestCount && id < bestId)) {
+                best = state;
+                bestCount = n;
+                bestId = id;
             }
-        });
-        if (best.state != null) return best.state;
+        }
+        if (best != null) return best;
         return switch (kind) {
             case NETHER -> Blocks.NETHERRACK.defaultBlockState();
             case END -> Blocks.END_STONE.defaultBlockState();

@@ -391,6 +391,58 @@ class PaperChunkGenerationServiceTest {
         assertTrue(svc.submitGeneration(a, registration(a), level, 5, 4, 2L));
     }
 
+    /** A finished load is serialized on the thread that owns the chunk, the same work as
+     *  a loaded serve, so it shares that thread's time allowance. With none left the
+     *  outcome is the transient one: the chunk exists now, and the client's next request
+     *  finds it in memory or on disk. */
+    @Test
+    void aLoadThatCompletesWhenItsThreadHasNoTimeLeftIsTRANSIENT() {
+        var svc = new CapturingGenService(config(32, 1, 60));
+        var clock = new java.util.concurrent.atomic.AtomicLong(1_000);
+        var budget = new dev.vox.lss.common.processing.ProbeBudget(clock::get, 50, 3);
+        svc.setProbeBudget(budget);
+        long started = budget.now();
+        clock.addAndGet(5);
+        budget.charge(budget.now() - started);     // the thread's time is spent
+        var level = overworldLevel();
+        UUID a = UUID.randomUUID();
+
+        assertTrue(svc.submitGeneration(a, registration(a), level, 4, 4, 1L));
+        svc.completeAsyncLoad(svc.launches.get(0).key(), level, nmsChunk(), 4, 4, svc.launches.get(0).token());
+
+        var ready = svc.tick();
+        assertEquals(1, ready.size());
+        assertNull(ready.get(0).columnData());
+        assertTrue(ready.get(0).transientFailure(),
+                "no time is never NOT_GENERATED: the chunk exists and the next request finds it");
+        assertEquals(1L, svc.getOutOfTimeCompletions());
+        assertEquals(0L, svc.getVanishedFailures(), "not the vanished flavour: nothing was looked up");
+        assertEquals(0L, svc.getNullChunkFailures());
+        assertTrue(svc.submitGeneration(a, registration(a), level, 5, 4, 2L), "the slot is free again");
+    }
+
+    @Test
+    void theTimeAFinishedLoadTakesToSerializeIsBookedToItsThread() {
+        var svc = new CapturingGenService(config(32, 1, 60));
+        var clock = new java.util.concurrent.atomic.AtomicLong(1_000);
+        var budget = new dev.vox.lss.common.processing.ProbeBudget(clock::get, 50, 3);
+        svc.setProbeBudget(budget);
+        var level = overworldLevel();
+        // The extraction's first step takes 5 on the test clock.
+        when(level.getChunkSource()).thenAnswer(invocation -> {
+            clock.addAndGet(5);
+            return mock(ServerChunkCache.class);
+        });
+        UUID a = UUID.randomUUID();
+        assertTrue(budget.hasRemaining());
+
+        assertTrue(svc.submitGeneration(a, registration(a), level, 4, 4, 1L));
+        svc.completeAsyncLoad(svc.launches.get(0).key(), level, nmsChunk(), 4, 4, svc.launches.get(0).token());
+
+        assertFalse(budget.hasRemaining(), "the extraction ran, and its time is the thread's");
+        assertEquals(0L, svc.getOutOfTimeCompletions());
+    }
+
     @Test
     void extractionExceptionEmitsFailureAndFreesSlot() {
         var svc = new CapturingGenService(config(32, 1, 60));
