@@ -146,7 +146,24 @@ public final class DhClientSession {
     private static DhProfile probeProfile() {
         var mc = Minecraft.getInstance();
         var known = discoveredProfiles.get(mc == null ? null : mc.getConnection());
-        return known != null ? known : DhProfile.OFFICIAL_16;
+        if (known != null) return known;
+        // What this server answered in last time (DhServerProtocolMemory); for a server never
+        // seen, protocol 16, as before DH 3.4 existed. An official server hears one protocol
+        // per connection, so this choice is the session's only one (see receive).
+        var remembered = rememberedProfile(mc == null ? null : mc.getCurrentServer());
+        return remembered != null ? remembered : DhProfile.OFFICIAL_16;
+    }
+    private static DhProfile rememberedProfile(net.minecraft.client.multiplayer.ServerData server) {
+        try {
+            return server == null || server.ip == null ? null
+                    : dev.vox.lss.common.dh.DhServerProtocolMemory.known(ColumnCacheStore.cacheRoot(), server.ip);
+        } catch (Throwable unavailable) { return null; }
+    }
+    private static void rememberProfile(net.minecraft.client.multiplayer.ServerData server, DhProfile profile) {
+        try {
+            if (server != null && server.ip != null)
+                dev.vox.lss.common.dh.DhServerProtocolMemory.remember(ColumnCacheStore.cacheRoot(), server.ip, profile);
+        } catch (Throwable unavailable) { /* costs one more rejoin, nothing else */ }
     }
 
     /** Client-owner capture; immutable allowlisted export never retains the live session. */
@@ -174,6 +191,7 @@ public final class DhClientSession {
             case WORLD_CHANGED -> Reason.WORLD_CHANGED;
             case VANILLA_LIMIT -> Reason.VANILLA_LIMIT;
             case DIMENSION_LIMIT -> Reason.DIMENSION_LIMIT;
+            case REJOIN_REQUIRED -> Reason.REJOIN_REQUIRED;
         };
     }
     public static void disconnect() { disconnect(true); }
@@ -693,7 +711,7 @@ public final class DhClientSession {
             send(preferences(sentSync, sentUpdates, sentBandwidth));
         }
         DhMessage.SessionConfig preferences(boolean synchronize, boolean updates, int bandwidth) {
-            return new DhMessage.SessionConfig(profile == DhProfile.OFFICIAL_16
+            return new DhMessage.SessionConfig(profile.modernOfficial()
                     ? DhMessage.GeneratorPlan.SURFACE_THEN_CHUNKS : DhMessage.GeneratorPlan.CHUNKS_ONLY,
                     2048, 0, 0, 0, 20, updates, requestedUpdateDistance(), synchronize, 2048, 50, bandwidth);
         }
@@ -1150,11 +1168,34 @@ public final class DhClientSession {
                     return;
                 }
                 if (advertised == DhProfile.OFFICIAL_15 || DhProtocolDiscovery.version(bytes) == 15 && profile.version() != 15) {
-                    fail("Server runs Distant Horizons protocol 15 (3.2.x); ask the admin to update to DH 3.3.x", Reason.OLD_DH_PROTOCOL);
+                    fail("Server runs Distant Horizons protocol 15 (3.2.x); ask the admin to update to DH 3.3 or newer", Reason.OLD_DH_PROTOCOL);
                     return;
                 }
-                if (DhProtocolDiscovery.version(bytes) != profile.version()) {
-                    fail("Unsupported DH protocol advertisement; ordinary Minecraft remains connected", Reason.OLD_DH_PROTOCOL);
+                int theirs = DhProtocolDiscovery.version(bytes);
+                DhProfile other = DhProfile.modernOfficial(theirs);
+                if (other != null && other != profile && !profile.support()) {
+                    // The other modern official protocol (DH 3.3.x speaks 16, 3.4.x speaks 17).
+                    // The server has answered in its own, closed this player's DH session and
+                    // will ignore the rest of this connection, so nothing can be said again
+                    // here. Remember what it speaks: the next join opens in it.
+                    rememberProfile(remote, other);
+                    // The whole connection, not this dimension: a session opened after a
+                    // dimension change would talk to a server that no longer listens, and
+                    // wait as if the server had no DH.
+                    Minecraft.getInstance().execute(() -> {
+                        if (Minecraft.getInstance().getConnection() == connection)
+                            connectionState.blockConnection(DhConnectionState.Block.REJOIN_REQUIRED);
+                    });
+                    fail("Server speaks Distant Horizons protocol " + theirs + "; rejoin once to receive its terrain", Reason.REJOIN_REQUIRED);
+                    return;
+                }
+                if (theirs != profile.version()) {
+                    // Above the newest protocol this build knows: the mod is the one to update.
+                    if (theirs > DhProfile.OFFICIAL_17.version()) {
+                        fail("Server runs Distant Horizons protocol " + theirs + ", newer than this version of the mod knows", Reason.NEW_DH_PROTOCOL);
+                    } else {
+                        fail("Unsupported DH protocol advertisement; ordinary Minecraft remains connected", Reason.OLD_DH_PROTOCOL);
+                    }
                     return;
                 }
             }
@@ -1165,6 +1206,7 @@ public final class DhClientSession {
                 if (message instanceof DhMessage.CloseReason close) { fail(close.reason(), Reason.SOURCE_STOPPED); return; }
                 if (message instanceof DhMessage.SessionConfig cfg) {
                     boolean priorSync = syncAvailable(); config = cfg; assembly.allowPush(updatesAllowed());
+                    if (profile.modernOfficial()) rememberProfile(remote, profile);
                     if (!priorSync && syncAvailable()) main(() -> { connectionState.forgetLoads(dimension); visibleCenter = null; visible = new HashSet<>(); });
                     main(() -> nextScanAt = 0); problem = "acquiring terrain"; return;
                 }
