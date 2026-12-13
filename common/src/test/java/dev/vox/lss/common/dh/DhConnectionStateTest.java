@@ -47,4 +47,19 @@ class DhConnectionStateTest {
         connection.forgetLoads("a");assertTrue(connection.loadedAt("a").isEmpty());
         connection.loadedAt("a").put(p,5L);connection.resetReceipts();assertTrue(connection.loadedAt("a").isEmpty());
     }
+
+    /** A block on the connection holds in every dimension, known or not, until the next connection. */
+    @org.junit.jupiter.api.Test void aConnectionBlockHoldsInEveryDimensionUntilTheNextConnection() {
+        var connection = new DhConnectionState();
+        assertFalse(connection.blocked("minecraft:overworld"));
+        connection.blockConnection(DhConnectionState.Block.REJOIN_REQUIRED);
+        connection.blockConnection(DhConnectionState.Block.WORLD_CHANGED);
+        for (String dimension : new String[]{"minecraft:overworld", "minecraft:the_nether", "never:seen"}) {
+            assertTrue(connection.blocked(dimension));
+            assertEquals(DhConnectionState.Block.REJOIN_REQUIRED, connection.blockReason(dimension), "the first reason stands");
+        }
+        connection.disconnect();
+        assertFalse(connection.blocked("minecraft:overworld"));
+        assertNull(connection.blockReason("minecraft:overworld"));
+    }
 }
