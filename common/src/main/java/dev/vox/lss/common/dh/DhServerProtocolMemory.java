@@ -25,6 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class DhServerProtocolMemory {
     public static final String DIRECTORY = "!dh-protocol-v1";
     private static final String SUFFIX = ".txt";
+    static final int MAX_SERVERS = 256;
     private static final Map<Path, DhProfile> SEEN = new ConcurrentHashMap<>();
     private DhServerProtocolMemory() {}
 
@@ -41,8 +42,10 @@ public final class DhServerProtocolMemory {
         try {
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > 8) return null;
             DhProfile read = DhProfile.modernOfficial(Integer.parseInt(Files.readString(file, StandardCharsets.US_ASCII).trim()));
-            if (read != null) SEEN.put(file, read);
-            return read;
+            if (read == null) return null;
+            // An answer learned while this file was being read is newer than the file.
+            DhProfile raced = SEEN.putIfAbsent(file, read);
+            return raced != null ? raced : read;
         } catch (IOException | RuntimeException unreadable) {
             return null;
         }
@@ -58,8 +61,27 @@ public final class DhServerProtocolMemory {
             Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
             Files.writeString(temporary, Integer.toString(profile.version()), StandardCharsets.US_ASCII);
             Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            prune(file.getParent());
         } catch (IOException | RuntimeException unwritable) {
             // Remembered for this run of the game; the next run asks the server once more.
+        }
+    }
+
+    /** One small file per server address ever answered; a LAN host is a new address at every port. Keep the newest. */
+    private static void prune(Path directory) throws IOException {
+        java.util.List<Path> files;
+        try (var listing = Files.list(directory)) {
+            files = listing.filter(p -> p.getFileName().toString().endsWith(SUFFIX)
+                    && Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)).collect(java.util.stream.Collectors.toList());
+        }
+        if (files.size() <= MAX_SERVERS) return;
+        files.sort(java.util.Comparator.comparingLong(p -> {
+            try { return Files.getLastModifiedTime(p, LinkOption.NOFOLLOW_LINKS).toMillis(); }
+            catch (IOException e) { return 0L; }
+        }));
+        for (Path old : files.subList(0, files.size() - MAX_SERVERS)) {
+            Files.deleteIfExists(old);
+            SEEN.remove(old.toAbsolutePath().normalize());
         }
     }
 

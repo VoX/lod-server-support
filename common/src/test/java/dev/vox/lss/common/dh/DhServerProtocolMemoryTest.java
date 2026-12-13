@@ -61,4 +61,24 @@ class DhServerProtocolMemoryTest {
         assertEquals(DhProfile.OFFICIAL_16, DhServerProtocolMemory.known(root, "play.example.org"),
                 "a write that cannot land is still remembered for this run of the game");
     }
+
+    @Test void onlyTheNewestServersAreKept() throws Exception {
+        int extra = 5;
+        for (int i = 0; i < DhServerProtocolMemory.MAX_SERVERS + extra; i++) {
+            DhServerProtocolMemory.remember(root, "lan-host:" + (30000 + i), DhProfile.OFFICIAL_17);
+            Path newest;
+            try (var files = Files.list(root.resolve(DhServerProtocolMemory.DIRECTORY))) {
+                newest = files.max(java.util.Comparator.comparing(p -> p.toFile().lastModified())).orElseThrow();
+            }
+            // File times can be coarser than this loop: make the order unambiguous.
+            Files.setLastModifiedTime(root.resolve(DhServerProtocolMemory.DIRECTORY).resolve(
+                    DhReceiptStore.addressHash("lan-host:" + (30000 + i)) + ".txt"), java.nio.file.attribute.FileTime.fromMillis(1_000_000L + i * 1000L));
+        }
+        try (var files = Files.list(root.resolve(DhServerProtocolMemory.DIRECTORY))) {
+            assertEquals(DhServerProtocolMemory.MAX_SERVERS, files.count());
+        }
+        DhServerProtocolMemory.forgetSeen();
+        assertNull(DhServerProtocolMemory.known(root, "lan-host:30000"), "the oldest went");
+        assertEquals(DhProfile.OFFICIAL_17, DhServerProtocolMemory.known(root, "lan-host:" + (30000 + DhServerProtocolMemory.MAX_SERVERS + extra - 1)), "the newest stayed");
+    }
 }

@@ -191,7 +191,7 @@
   "lss.status.dh.reason.transport_unavailable": "DH transport unavailable",
   "lss.status.dh.reason.restart_required": "restart the game to register the DH channel",
   "lss.status.dh.reason.no_dh_channel": "the server does not advertise Distant Horizons",
-  "lss.status.dh.reason.no_dh_reply": "the server's DH channel did not answer protocol 16; it may run DH 3.2.x or have DH networking disabled",
+  "lss.status.dh.reason.no_dh_reply": "the server's DH channel did not answer; it may run DH 3.2.x or have DH networking disabled",
   "lss.status.dh.reason.old_dh_protocol": "the server runs an older DH protocol; ask the admin to update to DH 3.3 or newer",
   "lss.status.dh.reason.new_dh_protocol": "the server runs a newer Distant Horizons than this version of the mod supports; update the mod",
   "lss.status.dh.reason.rejoin_required": "this server's Distant Horizons version was just learned; rejoin the server once to receive its terrain",

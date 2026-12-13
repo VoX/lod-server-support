@@ -191,7 +191,7 @@
   "lss.status.dh.reason.transport_unavailable": "DH 傳輸不可用",
   "lss.status.dh.reason.restart_required": "請重新啟動遊戲以註冊 DH 頻道",
   "lss.status.dh.reason.no_dh_channel": "伺服器未公布 Distant Horizons",
-  "lss.status.dh.reason.no_dh_reply": "伺服器的 DH 頻道未回應協定 16；可能執行 DH 3.2.x 或已停用 DH 網路",
+  "lss.status.dh.reason.no_dh_reply": "伺服器的 DH 頻道未回應；可能執行 DH 3.2.x 或已停用 DH 網路",
   "lss.status.dh.reason.old_dh_protocol": "伺服器執行舊版 DH 協定；請管理員更新到 DH 3.3 或更新版本",
   "lss.status.dh.reason.new_dh_protocol": "伺服器執行的 Distant Horizons 比此模組版本支援的更新；請更新模組",
   "lss.status.dh.reason.rejoin_required": "剛剛識別出此伺服器的 Distant Horizons 版本；重新加入伺服器一次即可接收其地形",

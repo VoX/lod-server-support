@@ -191,6 +191,7 @@ public final class DhClientSession {
             case WORLD_CHANGED -> Reason.WORLD_CHANGED;
             case VANILLA_LIMIT -> Reason.VANILLA_LIMIT;
             case DIMENSION_LIMIT -> Reason.DIMENSION_LIMIT;
+            case REJOIN_REQUIRED -> Reason.REJOIN_REQUIRED;
         };
     }
     public static void disconnect() { disconnect(true); }
@@ -1178,6 +1179,13 @@ public final class DhClientSession {
                     // will ignore the rest of this connection, so nothing can be said again
                     // here. Remember what it speaks: the next join opens in it.
                     rememberProfile(remote, other);
+                    // The whole connection, not this dimension: a session opened after a
+                    // dimension change would talk to a server that no longer listens, and
+                    // wait as if the server had no DH.
+                    Minecraft.getInstance().execute(() -> {
+                        if (Minecraft.getInstance().getConnection() == connection)
+                            connectionState.blockConnection(DhConnectionState.Block.REJOIN_REQUIRED);
+                    });
                     fail("Server speaks Distant Horizons protocol " + theirs + "; rejoin once to receive its terrain", Reason.REJOIN_REQUIRED);
                     return;
                 }

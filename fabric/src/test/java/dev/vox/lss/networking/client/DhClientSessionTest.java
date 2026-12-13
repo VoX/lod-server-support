@@ -1653,8 +1653,39 @@ class DhClientSessionTest {
         assertTrue(Files.isRegularFile(ColumnCacheStore.cacheRoot().resolve(dev.vox.lss.common.dh.DhServerProtocolMemory.DIRECTORY)
                 .resolve(Files.list(ColumnCacheStore.cacheRoot().resolve(dev.vox.lss.common.dh.DhServerProtocolMemory.DIRECTORY)).findFirst().orElseThrow().getFileName())),
                 "it is on disk, so the next start of the game knows it too");
+        // Until the player rejoins, nothing is opened on this connection again, in any dimension:
+        // the server has stopped listening, and a session would wait as if there were no DH.
+        var state=(DhConnectionState)read(null,DhClientSession.class,"connectionState");
+        pumpUntil(()->state.blocked("minecraft:the_nether"),"the connection was not blocked");
+        assertEquals(DhConnectionState.Block.REJOIN_REQUIRED,state.blockReason("minecraft:the_nether"));
+        assertEquals(DhStatusSnapshot.Reason.REJOIN_REQUIRED,DhClientSession.diagnostics().reason());
+        // The rejoin: a new connection. It opens in what the server speaks.
+        DhClientSession.onJoin();
+        assertFalse(state.blocked("minecraft:the_nether"),"a new connection starts unblocked");
         var next=session();
         assertEquals(DhProfile.OFFICIAL_17,read(next,SESSION,"profile"),"the next join opens in what the server speaks");
+    }
+    /** DH Support is the family that tolerates a second try on one connection: an official frame never sends it down the rejoin path. */
+    @Test void aDhSupportSessionIsNeverAskedToRejoin() throws Exception {
+        @SuppressWarnings("unchecked") var known=(Map<Object,DhProfile>)read(null,DhClientSession.class,"discoveredProfiles");
+        known.put(connection,DhProfile.SUPPORT_15);
+        var s=session();assertEquals(DhProfile.SUPPORT_15,read(s,SESSION,"profile"));
+        capture(officialRejection(DhProfile.OFFICIAL_17),System.nanoTime()).receive();
+        pumpUntil(()->!active(s),"the official frame was not handled");
+        assertEquals(DhStatusSnapshot.Reason.OLD_DH_PROTOCOL,read(s,SESSION,"reason"),"as before this protocol existed");
+        assertNull(dev.vox.lss.common.dh.DhServerProtocolMemory.known(ColumnCacheStore.cacheRoot(),minecraft.server.ip));
+        assertFalse(((DhConnectionState)read(null,DhClientSession.class,"connectionState")).blocked("minecraft:overworld"));
+    }
+    /** Single-player and a LAN host have no server address: nothing is remembered and nothing throws. */
+    @Test void withoutAServerAddressNothingIsRemembered() throws Exception {
+        var address=minecraft.server;minecraft.server=null;
+        try {
+            var s=session();assertEquals(DhProfile.OFFICIAL_16,read(s,SESSION,"profile"));
+            capture(officialRejection(DhProfile.OFFICIAL_17),System.nanoTime()).receive();
+            pumpUntil(()->!active(s),"the answer was not handled");
+            assertEquals(DhStatusSnapshot.Reason.REJOIN_REQUIRED,read(s,SESSION,"reason"));
+            assertFalse(Files.exists(ColumnCacheStore.cacheRoot().resolve(dev.vox.lss.common.dh.DhServerProtocolMemory.DIRECTORY)));
+        } finally { minecraft.server=address; }
     }
     /** And the other way round: a server remembered as 17 that now answers in 16 (it was downgraded). */
     @Test void aRememberedProtocolThatNoLongerHoldsIsReplacedTheSameWay() throws Exception {

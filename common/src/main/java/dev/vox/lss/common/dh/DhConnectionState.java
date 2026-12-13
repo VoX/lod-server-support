@@ -7,12 +7,14 @@ import java.util.Map;
 /** Main-thread authority for a single connection, retained across dimension visits. */
 public final class DhConnectionState {
     /** Why a dimension stopped acquiring for the rest of this connection. */
-    public enum Block { WORLD_CHANGED, VANILLA_LIMIT, DIMENSION_LIMIT }
+    public enum Block { WORLD_CHANGED, VANILLA_LIMIT, DIMENSION_LIMIT, REJOIN_REQUIRED }
     /** 65,536 regions x 1,024 chunks: far beyond any realistic session, bounded in memory (~13 MiB). */
     static final int MAX_VANILLA_REGIONS = 65_536;
     static final int MAX_DIMENSIONS = 16;
     private final Map<String, DhSessionPolicy> policies = new HashMap<>();
     private final Map<String, Block> blocked = new HashMap<>();
+    /** A block on the whole connection, whatever the dimension (the server has stopped listening to it). */
+    private Block connectionBlock;
     private final Map<String, String> worldKeys = new HashMap<>();
     private final Map<String, LinkedHashMap<DhPosition, Long>> loadedAt = new HashMap<>();
     private int vanillaRegions;
@@ -35,8 +37,10 @@ public final class DhConnectionState {
         if (policy.vanilla(x, z)) vanillaRegions++;
     }
 
-    public boolean blocked(String dimension) { return blocked.containsKey(dimension); }
-    public Block blockReason(String dimension) { return blocked.get(dimension); }
+    public boolean blocked(String dimension) { return connectionBlock != null || blocked.containsKey(dimension); }
+    public Block blockReason(String dimension) { return connectionBlock != null ? connectionBlock : blocked.get(dimension); }
+    /** Stop acquiring in every dimension until the next connection. The first reason stands. */
+    public void blockConnection(Block why) { if (connectionBlock == null) connectionBlock = why; }
 
     /** A changed logical world on one connection cannot reuse receipts or authority. */
     public boolean bindWorld(String dimension, String key) {
@@ -59,6 +63,6 @@ public final class DhConnectionState {
 
     public void resetReceipts() { policies.values().forEach(DhSessionPolicy::clearReceipts); loadedAt.clear(); }
     public void disconnect() {
-        policies.clear(); blocked.clear(); worldKeys.clear(); loadedAt.clear(); vanillaRegions = 0;
+        policies.clear(); blocked.clear(); worldKeys.clear(); loadedAt.clear(); vanillaRegions = 0; connectionBlock = null;
     }
 }
