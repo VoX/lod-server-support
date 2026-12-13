@@ -1406,6 +1406,38 @@ class IncomingRequestRouterTest {
         }
     }
 
+    /** A probe pass publishes a new list on every tick it runs. If the passes stop for a
+     *  player, nothing replaces the last list; it is believed for two seconds and then
+     *  not at all, so a request can never wait for ever on a list nobody refreshes. */
+    @Test
+    void aListThatIsNoLongerRefreshedStopsHoldingRequests() throws Exception {
+        var players = new ConcurrentHashMap<UUID, TestState>();
+        var p1 = addPlayer(players, 4, 0);
+        var clock = new java.util.concurrent.atomic.AtomicLong(1_000_000L);
+        p1.setDepartureGraceForTest(0, clock::get);
+        var reader = new StubDiskReader();
+        reader.registerPlayer(p1.getPlayerUUID(), p1.registration());
+        var proc = new TestProcessor(players, reader, true, null, 30);
+        try {
+            proc.start();
+            p1.publishLoadedUnserved(it.unimi.dsi.fastutil.longs.LongSet.of(packed(9, 0)));
+            p1.enqueue(new IncomingRequest(9, 0, -1));
+            proc.postSnapshot(snapshot(p1), List.of());
+            waitFor(() -> proc.loadedHeldTotal() >= 1, "held while the list is fresh");
+            clock.addAndGet(AbstractPlayerRequestState.LOADED_UNSERVED_TTL_NANOS);
+            settleOn(proc, snapshot(p1));
+            assertTrue(proc.submits.isEmpty(), "still held at exactly two seconds");
+
+            clock.addAndGet(1);
+            proc.postSnapshot(snapshot(p1), List.of());
+            waitFor(() -> submitPositions(proc).contains(packed(9, 0)),
+                    "read from disk once the list is older than two seconds");
+        } finally {
+            proc.shutdown();
+            reader.shutdown();
+        }
+    }
+
     /** A held request does not hold up the ones behind it: they are routed in the same pass. */
     @Test
     void aHeldPositionDoesNotBlockTheRequestsBehindIt() throws Exception {

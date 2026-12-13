@@ -839,7 +839,10 @@ public class GenerationLifecycleGameTests {
         clock.addAndGet(5);
         budget.charge(budget.now() - started);
         var player = UUID.randomUUID();
+        // The test's own chunk carries tickets of its own; only the difference is this entry's.
+        int ticketsBefore = lssTicketCount(tickets, cx, cz);
         helper.assertTrue(gen.submitGeneration(player, registration(player), level, cx, cz, 7L), "seed the entry");
+        helper.assertTrue(lssTicketCount(tickets, cx, cz) == ticketsBefore + 1, "premise: the entry holds a ticket");
 
         var waited = new AtomicInteger();
         helper.succeedWhen(() -> {
@@ -854,7 +857,8 @@ public class GenerationLifecycleGameTests {
                 helper.assertTrue(gen.getTotalTimeouts() == 0 && gen.getActiveCount() == 1,
                         "a chunk that is ready is not a timeout however long it waits (timeouts="
                                 + gen.getTotalTimeouts() + ", active=" + gen.getActiveCount() + ")");
-                helper.assertTrue(lssTicketCount(tickets, cx, cz) == 1, "and it keeps its ticket while it waits");
+                helper.assertTrue(lssTicketCount(tickets, cx, cz) == ticketsBefore + 1,
+                        "and it keeps its ticket while it waits");
                 clock.addAndGet(1_000);                 // the allowance is back
                 var ready = gen.tick();
                 helper.assertTrue(ready.size() == 1 && ready.get(0).columnData() != null,
@@ -862,7 +866,7 @@ public class GenerationLifecycleGameTests {
             }
             helper.assertTrue(serialized.get() == 1 && gen.getTotalCompleted() == 1 && gen.getActiveCount() == 0,
                     "serialized once and completed");
-            helper.assertTrue(lssTicketCount(tickets, cx, cz) == 0, "the ticket is released on completion");
+            helper.assertTrue(lssTicketCount(tickets, cx, cz) == ticketsBefore, "the ticket is released on completion");
             helper.assertTrue(!budget.hasRemaining() || serialized.get() == 1, "the serialization is booked to the thread");
             gen.shutdown();
         });
