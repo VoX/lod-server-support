@@ -179,6 +179,22 @@ class IncomingRequestRouter<PS extends AbstractPlayerRequestState<?>> {
                     continue;
                 }
 
+                if (state.isLoadedUnserved(packed)) {
+                    // The chunk is loaded, and the thread that owns it had no time left to
+                    // serialize it this tick (ProbeBudget). It is held, not read from disk:
+                    // the disk has an older copy of a chunk that changed since its last
+                    // save, and none at all of one that was never saved, which would be
+                    // answered "not generated" or sent to generation to be serialized on
+                    // the same thread with no limit. Retained like a full slot: the
+                    // backlog stays non-empty, the want-set stays published, and the next
+                    // tick's pass reaches it. No frontier stamp: generation cannot serve
+                    // it and must not wait for it.
+                    if (retained == null) retained = new ArrayList<>();
+                    retained.add(req);
+                    this.processor.recordLoadedHeld();
+                    continue;
+                }
+
                 // First entry needing real work this pass: the live frontier (see the
                 // duplicate branch above — ts<=0 in-flight entries stamp it too).
                 frontierPass.observe(state, req);

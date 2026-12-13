@@ -268,7 +268,11 @@ public class RequestProcessingService {
     // a player flying through fresh terrain wants every chunk the server has just loaded
     // around them, so the caps let this pass take most of a tick. The time is bounded by
     // probeBudget, as on Paper: when the server thread has spent its allowance, the pass
-    // stops, and what it left takes the disk-read path like any other probe miss.
+    // serializes nothing more. The loaded chunks it did not get to are held for a later
+    // tick (publishLoadedUnserved; the router retains them) and never read from disk: the
+    // disk has an older copy of a chunk that changed since its last save and none of one
+    // that was never saved. Positions the pass did not examine at all (the count caps)
+    // still take the disk-read path, as before.
     private static final int MAX_PROBES_PER_TICK_GLOBAL = 2048;
     /** Rotating start index for the lifecycle pass (main thread only) — see the loop comment. */
     private int probeRotation;
@@ -279,13 +283,16 @@ public class RequestProcessingService {
     /** Test seam: a budget with its own clock and limits. */
     void setProbeBudget(ProbeBudget budget) {
         this.probeBudget = budget;
+        if (this.generationService != null) this.generationService.setProbeBudget(budget);
     }
 
-    /** The diag line for the time limit on in-memory serves: how many passes it stopped.
+    /** The diag line for the time limit on in-memory serves: how many passes it stopped,
+     *  and how many times a request waited a tick for its loaded chunk because of it.
      *  Null while it has stopped none. */
     public String probeDiagLineOrNull() {
         long limited = this.probeBudget.cutShortTotal();
-        return limited == 0 ? null : "Loaded serves: time_limited=" + limited;
+        return limited == 0 ? null : "Loaded serves: time_limited=" + limited
+                + ", waited=" + this.offThreadProcessor.loadedHeldTotal();
     }
     /** Throttle for {@link #serializeProbeContained}'s warn — same 60 s aggregation style as
      *  the disk-timeout warn (a broken foreign mixin fails EVERY probe; per-column lines
@@ -369,6 +376,7 @@ public class RequestProcessingService {
                 config.useBackgroundReadSplit(), config.useSelectiveNbtParse());
         this.generationService = new ChunkGenerationService(config);
         this.generationService.setDirtyContentFilter(this.dirtyContentFilter);
+        this.generationService.setProbeBudget(this.probeBudget);
         this.bandwidthLimiter = new SharedBandwidthLimiter(config.bytesPerSecondGlobal());
 
         var dataDir = server.getWorldPath(LevelResource.ROOT).resolve("data");
@@ -2227,7 +2235,10 @@ public class RequestProcessingService {
             LongOpenHashSet skipPositions, int globalBudgetRemaining) {
         var batch = state.peekIncomingBatch();
         if (batch == null) batch = state.peekWantSet();
-        if (batch == null) return new Long2ObjectOpenHashMap<>();   // nothing pending — converged player, no probe cost
+        if (batch == null) {
+            state.publishLoadedUnserved(null);
+            return new Long2ObjectOpenHashMap<>();   // nothing pending — converged player, no probe cost
+        }
         // Served-head filter: a payload in the send pipeline, recently sent, or just
         // answered up_to_date means the router resolves this position without the
         // probe — the serialization is guaranteed-unused, and under backlog retention
@@ -2235,7 +2246,7 @@ public class RequestProcessingService {
         // (review P1: the enqueued-only filter left served/answered heads
         // re-serializing for up to a second). Both structures are any-thread safe
         // (pendingByPosition/diskReadDone are single-threaded and stay unconsulted).
-        return probeLoaded(batch.requests(), globalBudgetRemaining, this.probeBudget,
+        var pass = probeLoaded(batch.requests(), globalBudgetRemaining, this.probeBudget,
                 packed -> (skipPositions != null && skipPositions.contains(packed)) || state.skipProbe(packed),
                 (cx, cz) -> level.getChunkSource().getChunkNow(cx, cz),
                 // Deliberately NOT seeded into the DirtyContentFilter: a probe serve can land
@@ -2246,7 +2257,13 @@ public class RequestProcessingService {
                 (chunk, cx, cz, packed) -> serializeCapturedProbe(
                         () -> this.offThreadProcessor.captureLoadedProbe(level.dimension().identifier().toString(), packed, state.registration()), SectionSerializer::serializeColumn,
                         level, chunk, cx, cz, this.probeFailureWarn));
+        state.publishLoadedUnserved(pass.unserved());
+        return pass.probes();
     }
+
+    /** What one pass produced: the columns it serialized, and the positions it found
+     *  loaded after the thread's time was spent. */
+    record ProbePass(Long2ObjectMap<LoadedColumnData> probes, it.unimi.dsi.fastutil.longs.LongSet unserved) {}
 
     /** Seam for {@link #probeLoaded}: the loaded chunk at a position, or null. */
     @FunctionalInterface
@@ -2270,12 +2287,19 @@ public class RequestProcessingService {
      * chunk to serialize, so a pass that finds nothing loaded is never counted as cut
      * short; the time each serialization takes is charged to it whether or not it
      * produced a column.
+     *
+     * <p>When the time is spent the pass goes on, without serializing: it only looks up
+     * which of the remaining positions are loaded (a map lookup each, bounded by the
+     * per-player cap) and returns them as {@code unserved}, so that the router holds
+     * them for a later tick and does not read them from disk.
      */
-    static Long2ObjectMap<LoadedColumnData> probeLoaded(
+    static ProbePass probeLoaded(
             IncomingRequest[] requests, int globalBudgetRemaining, ProbeBudget budget,
             java.util.function.LongPredicate skip, LoadedChunkLookup chunks,
             LoadedChunkSerializer serializer) {
         var probes = new Long2ObjectOpenHashMap<LoadedColumnData>();
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet unserved = null;
+        boolean outOfTime = false;
         int probed = 0;
         for (var req : requests) {
             if (probed >= MAX_PROBES_PER_TICK_PER_PLAYER) break;   // per-player examination cap
@@ -2289,10 +2313,16 @@ public class RequestProcessingService {
             LevelChunk chunk = chunks.loaded(req.cx(), req.cz());
             if (chunk != null) {
                 // The server thread's time for in-memory serves in this tick is spent:
-                // the rest of the want-set takes the disk-read path.
-                if (!budget.hasRemaining()) {
+                // what is loaded among the rest waits for a later tick.
+                if (!outOfTime && !budget.hasRemaining()) {
+                    outOfTime = true;
                     budget.noteCutShort();
-                    break;
+                }
+                if (outOfTime) {
+                    if (unserved == null) unserved = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+                    unserved.add(packed);
+                    probed++;
+                    continue;
                 }
                 long started = budget.now();
                 LoadedColumnData data;
@@ -2308,7 +2338,7 @@ public class RequestProcessingService {
             probed++;
         }
 
-        return probes;
+        return new ProbePass(probes, unserved == null ? it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET : unserved);
     }
 
     /** Serializer seam for {@link #serializeProbeContained} — production passes

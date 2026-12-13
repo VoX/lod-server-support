@@ -62,11 +62,17 @@ class LoadedProbeTimeLimitTest {
         };
     }
 
-    private Long2ObjectMap<LoadedColumnData> pass(IncomingRequest[] requests,
+    private RequestProcessingService.ProbePass fullPass(IncomingRequest[] requests,
             RequestProcessingService.LoadedChunkLookup chunks,
             RequestProcessingService.LoadedChunkSerializer serializer) {
         return RequestProcessingService.probeLoaded(requests, NO_COUNT_LIMIT, this.budget,
                 SKIP_NOTHING, chunks, serializer);
+    }
+
+    private Long2ObjectMap<LoadedColumnData> pass(IncomingRequest[] requests,
+            RequestProcessingService.LoadedChunkLookup chunks,
+            RequestProcessingService.LoadedChunkSerializer serializer) {
+        return fullPass(requests, chunks, serializer).probes();
     }
 
     @Test
@@ -81,14 +87,44 @@ class LoadedProbeTimeLimitTest {
         assertEquals(1, this.budget.cutShortTotal());
     }
 
+    /** What the pass had no time for is not sent to disk. The disk has an older copy of a
+     *  chunk that changed since its last save, and none of one that was never saved; the
+     *  pass names the loaded positions it left, and the router holds them for a tick. */
+    @Test
+    void loadedChunksThePassHadNoTimeForAreNamedSoThatTheyWait() {
+        // Position 3 is not loaded: it is a probe miss like any other, and reads from disk.
+        var pass = fullPass(wanted(6), (cx, cz) -> cx == 3 ? null : LOADED, columnsThatCost(2));
+
+        assertEquals(2, pass.probes().size());
+        assertEquals(3, pass.unserved().size(), "2, 4 and 5 are loaded and wait");
+        assertTrue(pass.unserved().contains(PositionUtil.packPosition(2, 0)));
+        assertTrue(pass.unserved().contains(PositionUtil.packPosition(4, 0)));
+        assertTrue(pass.unserved().contains(PositionUtil.packPosition(5, 0)));
+        assertFalse(pass.unserved().contains(PositionUtil.packPosition(3, 0)));
+        assertEquals(2, this.serialized.get(), "looking up what is loaded serializes nothing");
+        assertEquals(1, this.budget.cutShortTotal(), "one pass was stopped, however many positions wait");
+    }
+
+    @Test
+    void aSkippedPositionIsNotHeld() {
+        // Position 4's column is already on its way to the client: nothing to wait for.
+        var pass = RequestProcessingService.probeLoaded(wanted(6), NO_COUNT_LIMIT, this.budget,
+                packed -> packed == PositionUtil.packPosition(4, 0),
+                (cx, cz) -> LOADED, columnsThatCost(2));
+
+        assertFalse(pass.unserved().contains(PositionUtil.packPosition(4, 0)));
+        assertEquals(3, pass.unserved().size(), "2, 3 and 5");
+    }
+
     @Test
     void cheapColumnsAreAllServed() {
         // A thousandth of the budget each: the count caps are what bound a pass like this.
         var cheap = new ProbeBudget(this.clock::get, 50_000, 3_000);
-        var probes = RequestProcessingService.probeLoaded(wanted(400), NO_COUNT_LIMIT, cheap,
+        var pass = RequestProcessingService.probeLoaded(wanted(400), NO_COUNT_LIMIT, cheap,
                 SKIP_NOTHING, (cx, cz) -> LOADED, columnsThatCost(3));
 
-        assertEquals(400, probes.size());
+        assertEquals(400, pass.probes().size());
+        assertTrue(pass.unserved().isEmpty(), "nothing waits when there was time for everything");
         assertEquals(0, cheap.cutShortTotal());
     }
 
@@ -132,7 +168,7 @@ class LoadedProbeTimeLimitTest {
         // Positions 0 and 1 are skipped, 2 is not loaded: only 3 and 4 reach the serializer.
         var probes = RequestProcessingService.probeLoaded(wanted(5), NO_COUNT_LIMIT, this.budget,
                 packed -> packed == PositionUtil.packPosition(0, 0) || packed == PositionUtil.packPosition(1, 0),
-                (cx, cz) -> cx == 2 ? null : LOADED, columnsThatCost(1));
+                (cx, cz) -> cx == 2 ? null : LOADED, columnsThatCost(1)).probes();
 
         assertEquals(2, probes.size());
         assertTrue(probes.containsKey(PositionUtil.packPosition(3, 0)));
@@ -172,10 +208,12 @@ class LoadedProbeTimeLimitTest {
     void theSerializationCeilingStillApplies() {
         var roomy = new ProbeBudget(this.clock::get, 50_000, 3_000);
 
-        var probes = RequestProcessingService.probeLoaded(wanted(10), 4, roomy,
+        var pass = RequestProcessingService.probeLoaded(wanted(10), 4, roomy,
                 SKIP_NOTHING, (cx, cz) -> LOADED, columnsThatCost(1));
 
-        assertEquals(4, probes.size(), "the tick's remaining serialization count still ends a pass");
+        assertEquals(4, pass.probes().size(), "the tick's remaining serialization count still ends a pass");
         assertEquals(0, roomy.cutShortTotal(), "and that is not the time limit acting");
+        assertTrue(pass.unserved().isEmpty(),
+                "positions a count cap left unexamined are not held: they take the disk-read path, as before");
     }
 }

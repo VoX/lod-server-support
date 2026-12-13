@@ -261,7 +261,7 @@ class ReadFreshnessRungTest {
 
     private static final class TestState extends AbstractPlayerRequestState<Object> {
         final ConcurrentHashMap<Long, Long> admittedOrders = new ConcurrentHashMap<>();
-        @Override synchronized void noteLateProbeDiskSubmission(long packed, long order) {
+        @Override public synchronized void noteLateProbeDiskSubmission(long packed, long order) {
             super.noteLateProbeDiskSubmission(packed, order);
             admittedOrders.put(packed, order); // actual router hook, including dedup attachment
         }

@@ -254,8 +254,9 @@ public abstract class AbstractPlayerRequestState<T> {
     }
 
     /** Worker, after admission/headroom checks and BEFORE external submit: the owner
-     * callback can finish during submit. Refusal rolls back this exact order below. */
-    synchronized void noteLateProbeDiskSubmission(long packed, long order) {
+     * callback can finish during submit. Refusal rolls back this exact order below.
+     * Public for the platform modules' tests, which need a late probe to exist. */
+    public synchronized void noteLateProbeDiskSubmission(long packed, long order) {
         if (!this.probeHandoffRequired || this.registration.isRetired()) return;
         var old = this.lateProbes.get(packed);
         if (old != null && old.diskOrder == order) return;
@@ -1373,9 +1374,18 @@ public abstract class AbstractPlayerRequestState<T> {
      * be reverted individually with every tier green): a position whose payload is in
      * the send pipeline, recently sent, or just answered up_to_date resolves at the
      * router without the probe, so serializing it is guaranteed-unused work. Any thread.
+     *
+     * <p>So does a position whose disk read or generation is outstanding: the router
+     * drops a request for it as an in-flight duplicate before it ever looks at the
+     * probes. The published want-set lists such a position on every tick until the
+     * client declares again, and while the count caps were the only limit that was work
+     * thrown away; under the time limit it also took the allowance from positions that
+     * could still be served from memory. (Folia's correction of a disk answer does not
+     * come through here: it claims its positions itself, see {@code claimLateProbes}.)
      */
     public boolean skipProbe(long packed) {
-        return hasEnqueuedColumn(packed) || isProbeSuppressed(packed);
+        return hasEnqueuedColumn(packed) || isProbeSuppressed(packed)
+                || this.outstandingPositions.contains(packed);
     }
 
     int probeSuppressCountForTest() {
@@ -1472,6 +1482,7 @@ public abstract class AbstractPlayerRequestState<T> {
 
     private void addPendingRequest(PendingRequest pending) {
         long packed = PositionUtil.packPosition(pending.cx(), pending.cz());
+        this.outstandingPositions.add(packed);
         var replaced = this.pendingByPosition.put(packed, pending);
         if (replaced != null) {
             adjustSlot(replaced.heldSlot(), -1);
@@ -1482,10 +1493,44 @@ public abstract class AbstractPlayerRequestState<T> {
     public PendingRequest removePendingByPosition(int cx, int cz) {
         long packed = PositionUtil.packPosition(cx, cz);
         var pending = this.pendingByPosition.remove(packed);
+        this.outstandingPositions.remove(packed);
         if (pending != null) {
             adjustSlot(pending.heldSlot(), -1);
         }
         return pending;
+    }
+
+    // The positions in pendingByPosition, for the threads that probe loaded chunks: the
+    // map itself is the processing thread's alone. Written at the two places above.
+    private final java.util.Set<Long> outstandingPositions = ConcurrentHashMap.newKeySet();
+
+    /** Any thread: a disk read or a generation for this position is outstanding. */
+    public boolean hasOutstandingRequest(long packed) {
+        return this.outstandingPositions.contains(packed);
+    }
+
+    // ---- Loaded chunks the owning thread had no time for (ProbeBudget) ----
+
+    private volatile it.unimi.dsi.fastutil.longs.LongSet loadedUnserved =
+            it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET;
+
+    /**
+     * Game thread, once per probe pass: the positions the pass found loaded and did not
+     * serialize because the thread's time for in-memory serves was spent. The router
+     * holds these back instead of reading them from disk
+     * ({@link #isLoadedUnserved}). The set must not change after it is published; an
+     * empty or null set clears the last one.
+     */
+    public void publishLoadedUnserved(it.unimi.dsi.fastutil.longs.LongSet positions) {
+        this.loadedUnserved = positions == null || positions.isEmpty()
+                ? it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET : positions;
+    }
+
+    /** Processing thread: the last probe pass saw this chunk loaded and had no time for
+     *  it. A hint one tick old at most: if the chunk has unloaded since, the next pass
+     *  no longer lists it and the request is read from disk a cycle later. */
+    public boolean isLoadedUnserved(long packed) {
+        return this.loadedUnserved.contains(packed);
     }
 
     public boolean hasPendingRequest(int cx, int cz) {

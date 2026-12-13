@@ -761,6 +761,19 @@ public abstract class OffThreadProcessor<PlayerState extends AbstractPlayerReque
 
     /** Books one gate-stopped router pass on the reader's diagnostics (no-op with no
      *  reader — unreachable in practice, since {@link #gateSaturated} gates the call). */
+    private final java.util.concurrent.atomic.LongAdder loadedHeld = new java.util.concurrent.atomic.LongAdder();
+
+    /** Router: one request held back for a tick because its chunk is loaded and the
+     *  owning thread had no time to serialize it ({@code isLoadedUnserved}). */
+    void recordLoadedHeld() {
+        this.loadedHeld.increment();
+    }
+
+    /** How many times a request waited a tick for a loaded chunk; any thread. */
+    public long loadedHeldTotal() {
+        return this.loadedHeld.sum();
+    }
+
     void recordGateStop() {
         if (this.diskReader != null) this.diskReader.recordGateStop();
     }

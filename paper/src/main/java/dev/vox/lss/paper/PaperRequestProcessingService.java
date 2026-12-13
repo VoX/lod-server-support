@@ -220,8 +220,19 @@ public class PaperRequestProcessingService {
     // The count caps do not bound the TIME. A column costs a fraction of a millisecond or
     // several (x-ray masking rebuilds every section under the cutoff), so 512 of them can
     // hold a game thread for seconds. The time is bounded by probeBudget, on the pump and on
-    // every Folia region thread alike: a pass that runs out stops, and what it left takes
-    // the disk-read path like any other probe miss. The budget is the thread's, not the
+    // every Folia region thread alike: a pass that runs out serializes nothing more.
+    //
+    // What it left is treated differently on the two. On the pump (Paper) the loaded
+    // chunks among the rest are HELD for a later tick (publishLoadedUnserved; the router
+    // retains them) and never read from disk. Paper marks a column dirty from block
+    // events, not from saves, so nothing would correct a disk answer here: an older copy
+    // of a chunk that changed since its last save would stay with the client until the
+    // next block event in it, and a chunk never saved would be answered "not generated"
+    // for the session, or be sent to generation and serialized there. On Folia the region
+    // task answers a tick late, so a position it had no time for takes the disk-read path
+    // like any other probe miss, and a late probe corrects the answer when there is time.
+    //
+    // The budget is the thread's, not the
     // task's, and that matters on Folia: the pump queues one probe task per player per
     // tick whether or not the region has run the last one, so a region that fell behind
     // used to run all of them when it got there, each serializing the same columns again,
@@ -244,13 +255,20 @@ public class PaperRequestProcessingService {
     /** Test seam: a budget with its own clock and limits. */
     void setProbeBudget(ProbeBudget budget) {
         this.probeBudget = budget;
+        if (this.generationService != null) this.generationService.setProbeBudget(budget);
     }
 
-    /** The diag line for the time limit on in-memory serves: how many passes it stopped.
-     *  Null while it has stopped none. */
+    /** The diag line for the time limit on in-memory serves: how many passes it stopped,
+     *  how many times a request waited a tick for its loaded chunk because of it, and how
+     *  many finished generations found no time and were left to the next request. Null
+     *  while it has stopped nothing. */
     public String probeDiagLineOrNull() {
         long limited = this.probeBudget.cutShortTotal();
-        return limited == 0 ? null : "Loaded serves: time_limited=" + limited;
+        long generation = this.generationService == null ? 0 : this.generationService.getOutOfTimeCompletions();
+        if (limited == 0 && generation == 0) return null;
+        return "Loaded serves: time_limited=" + limited
+                + ", waited=" + this.offThreadProcessor.loadedHeldTotal()
+                + ", generation_retried=" + generation;
     }
 
     /** Test seam: puts one encoded voxel-column frame on the wire. Production default is the
@@ -346,6 +364,21 @@ public class PaperRequestProcessingService {
 
     void setLoadedColumnProbe(LoadedColumnProbe probe) {
         this.loadedColumnProbe = probe;
+    }
+
+    /** Test seam: is the chunk at this position loaded? The pump asks only once its time
+     *  for in-memory serves is spent, to hold what is loaded for a later tick instead of
+     *  reading it from disk. */
+    @FunctionalInterface
+    interface LoadedChunkCheck {
+        boolean isLoaded(ServerLevel level, int cx, int cz);
+    }
+
+    private LoadedChunkCheck loadedChunkCheck =
+            (level, cx, cz) -> level.getChunkSource().getChunkNow(cx, cz) != null;
+
+    void setLoadedChunkCheck(LoadedChunkCheck check) {
+        this.loadedChunkCheck = check;
     }
 
     // ---- Regionized loaded-chunk probing (Folia) ----
@@ -516,6 +549,7 @@ public class PaperRequestProcessingService {
         this.players = wiring.players();
         this.diskReader = wiring.diskReader();
         this.generationService = wiring.generationService();
+        if (this.generationService != null) this.generationService.setProbeBudget(this.probeBudget);
         this.bandwidthLimiter = new SharedBandwidthLimiter(config.bytesPerSecondGlobal());
         this.offThreadProcessor = wiring.offThreadProcessor();
         this.dirtyTracker = wiring.dirtyTracker();
@@ -2503,12 +2537,16 @@ public class PaperRequestProcessingService {
             LongOpenHashSet skipPositions, int globalBudgetRemaining) {
         var probes = new Long2ObjectOpenHashMap<LoadedColumnData>();
         int probed = 0;
+        LongOpenHashSet unserved = null;
+        boolean outOfTime = false;
 
         var wantSet = state.peekIncomingBatch();
         if (wantSet == null)
             wantSet = state.peekWantSet();
-        if (wantSet == null)
+        if (wantSet == null) {
+            state.publishLoadedUnserved(null);
             return probes;   // nothing pending — converged player, no probe cost
+        }
         for (var req : wantSet.requests()) {
             if (probed >= MAX_PROBES_PER_TICK_PER_PLAYER)
                 break;   // per-player examination cap
@@ -2531,12 +2569,19 @@ public class PaperRequestProcessingService {
             if (state.skipProbe(packed))
                 continue;
 
-            // The pump is a game thread. When this tick's time for in-memory serves is
-            // spent, the rest of the want-set takes the disk-read path.
+            // The pump is a game thread. When its time for in-memory serves is spent, the
+            // pass serializes nothing more: it only notes which of the remaining
+            // positions are loaded, and those wait for a later tick (see the caps above).
             var budget = this.probeBudget;
-            if (!budget.hasRemaining()) {
-                budget.noteCutShort();
-                break;
+            if (outOfTime || !budget.hasRemaining()) {
+                if (this.loadedChunkCheck.isLoaded(level, req.cx(), req.cz())) {
+                    if (!outOfTime) budget.noteCutShort();
+                    outOfTime = true;
+                    if (unserved == null) unserved = new LongOpenHashSet();
+                    unserved.add(packed);
+                }
+                probed++;
+                continue;
             }
             var capture = this.offThreadProcessor.captureLoadedProbe(level.dimension().identifier().toString(), packed, state.registration());
             long started = budget.now();
@@ -2552,6 +2597,7 @@ public class PaperRequestProcessingService {
             probed++;
         }
 
+        state.publishLoadedUnserved(unserved);
         return probes;
     }
 
@@ -2614,7 +2660,12 @@ public class PaperRequestProcessingService {
             // no-fresh-batch ticks, so the one-region-task-per-player-per-tick shape
             // holds; a release-success tick returns above and the arm picks up next
             // tick.
-            var late = state.claimLateProbes(MAX_PROBES_PER_TICK_PER_PLAYER);
+            // Corrections of disk answers take at most an eighth of a task. A claim the
+            // region had no time for is handed back and claimed again on the next tick,
+            // so with the whole task open to them a backlog of claims filled it tick
+            // after tick, and the want-set (the positions that can still be served from
+            // memory BEFORE a disk read) got no place until the claims expired.
+            var late = state.claimLateProbes(MAX_LATE_CLAIMS_PER_TASK);
             var positions = new LongOpenHashSet();
             for (var request : late) {
                 if (skipPositions != null && skipPositions.contains(request.position()))
@@ -2661,6 +2712,9 @@ public class PaperRequestProcessingService {
     }
 
     private static final long[] NO_POSITIONS = new long[0];
+    /** Late probes one want-set-arm task may claim; the rest of its
+     *  {@link #MAX_PROBES_PER_TICK_PER_PLAYER} positions are the want-set's. */
+    static final int MAX_LATE_CLAIMS_PER_TASK = MAX_PROBES_PER_TICK_PER_PLAYER / 8;
     private static final AbstractPlayerRequestState.LateProbeRequest[] NO_LATE_PROBES =
             new AbstractPlayerRequestState.LateProbeRequest[0];
 
