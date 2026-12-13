@@ -21,6 +21,11 @@ import java.util.Map;
  * served form is translated from) and lets a save mark dirty only when that content
  * actually changed.
  *
+ * <p>The hash is taken before x-ray masking (#455): masking is the expensive part of a
+ * serve, and a chunk that did not change masks to the same bytes. So an unchanged chunk
+ * never marks. An edit that swaps one hidden block for another does mark, although the
+ * served bytes stay the same: one spurious re-send, the fail-open direction.
+ *
  * <p>Fail-open: serialization errors fall back to "changed" — a spurious re-send is
  * harmless, a missed update is not. Paper needs no twin: its dirty detection is
  * Bukkit-event-driven (block changes), not save-driven.
@@ -78,8 +83,8 @@ public class DirtyContentFilter {
     private long totalSeededLoads;
 
     /** Serializes a column's LOD-visible content (the hash input): the MC-native body the
-     *  served bytes are translated from, so equal here means equal as served
-     *  ({@link SectionSerializer#nativeColumn}). Every baseline and every comparison goes
+     *  served bytes are translated from, before x-ray masking, so equal here means equal
+     *  as served ({@link SectionSerializer#nativeColumnHash}). Every baseline and every comparison goes
      *  through this one seam, which is what keeps them comparable. Injectable for tests
      *  only — lets the exception fail-open path run without MC level/chunk objects. */
     @FunctionalInterface
@@ -94,8 +99,9 @@ public class DirtyContentFilter {
     }
 
     /** Production: {@link SectionSerializer#nativeColumnHash} writes the native body into
-     *  a reused buffer and hashes it there — the same bytes {@link SectionSerializer#nativeColumn}
-     *  returns, without the array (the parity gametest holds the two together). */
+     *  a reused buffer and hashes it there — on a server that masks nothing, the same bytes
+     *  {@link SectionSerializer#nativeColumn} returns, without the array (the parity
+     *  gametest holds the two together, and holds the hash still when a mask is switched on). */
     public DirtyContentFilter() {
         this.hasher = (level, chunk, cx, cz) -> remapAbsentSentinel(
                 SectionSerializer.nativeColumnHash(level, chunk, cx, cz, ALL_AIR_HASH));

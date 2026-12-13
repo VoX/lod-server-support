@@ -60,29 +60,43 @@ public final class SectionSerializer {
 
     /**
      * The column's LOD-visible content in the MC-native layout, before the v20
-     * translation; null when there is nothing to serve. This is what the save-time change
-     * detector hashes ({@link DirtyContentFilter}): the translation is a function of
-     * these bytes (it rewrites palette values and nothing else), so two columns have
-     * equal native bodies exactly when they have equal served bytes, and the detector
-     * does not pay for a translation on the server thread at every chunk load and save.
-     * {@link #serializeColumn} is this plus the translation, by construction.
+     * translation; null when there is nothing to serve. {@link #serializeColumn} is this
+     * plus the translation, by construction: the translation is a function of these bytes
+     * (it rewrites palette values and nothing else), so two columns have equal native
+     * bodies exactly when they have equal served bytes.
+     *
+     * <p>X-ray masking is part of this body. The save-time change detector
+     * ({@link DirtyContentFilter}) hashes the same layout without it
+     * ({@link #nativeColumnHash}); on a server that masks nothing the two are the same
+     * bytes.
      */
     public static byte[] nativeColumn(ServerLevel level, LevelChunk chunk, int cx, int cz) {
         return AntiXrayCompat.callSerializing(() -> nativeColumnInner(level, chunk, cx, cz));
     }
 
     /**
-     * The content hash of {@link #nativeColumn}'s bytes ({@link ContentHash64}), or
-     * {@code emptyHash} when the column has nothing to serve. Same bytes, but written into
-     * this thread's scratch buffer and hashed there: nothing is allocated or copied out.
-     * This is the save-time change detector's path, which runs for every chunk load and
-     * save on the server thread.
+     * The content hash ({@link ContentHash64}) of the column's native body as the chunk
+     * holds it, or {@code emptyHash} when the column has nothing to serve. The bytes are
+     * written into this thread's scratch buffer and hashed there: nothing is allocated or
+     * copied out. This is the save-time change detector's path, which runs for every chunk
+     * load and save on the server thread.
+     *
+     * <p>The body is hashed WITHOUT x-ray masking (#455). Masking rebuilds every section
+     * under the cutoff, cell by cell, and on a server with an anti-xray engine it was four
+     * fifths of the server thread's work during a burst of chunk loads, to produce bytes
+     * that were hashed and thrown away. The detector does not need it: masking is a
+     * function of the section's content and of the mask, and the mask is settled once
+     * an anti-xray engine has started, so two bodies that are equal before masking are
+     * equal after it, and an unchanged chunk still reads as unchanged. The other direction is not exact, and
+     * errs towards a re-send: an edit that only swaps one hidden block for another changes
+     * this hash and not the served bytes. Without a mask this is the hash of
+     * {@link #nativeColumn}'s bytes.
      */
     public static long nativeColumnHash(ServerLevel level, LevelChunk chunk, int cx, int cz, long emptyHash) {
         return AntiXrayCompat.callSerializing(() -> {
             var scratch = Scratch.acquire();
             try {
-                // A hash is not a serve: sections masked here are not counted as served.
+                // A hash is not a serve: nothing is masked and nothing is counted.
                 if (!writeNativeBody(level, chunk, cx, cz, scratch.sink, false)) {
                     return emptyHash;
                 }
@@ -213,9 +227,12 @@ public final class SectionSerializer {
     }
 
     /** Writes the native body into {@code buf}; false (nothing written that counts) when
-     *  the column has no content to serve. */
+     *  the column has no content to serve. {@code forServe} is false on the change
+     *  detector's path, which gets the body without x-ray masking (see
+     *  {@link #nativeColumnHash}). Which sections are included does not depend on it:
+     *  masking never turns a section into air or air into a section. */
     private static boolean writeNativeBody(ServerLevel level, LevelChunk chunk, int cx, int cz,
-                                           FriendlyByteBuf buf, boolean countMasked) {
+                                           FriendlyByteBuf buf, boolean forServe) {
         int minSectionY = level.getMinSectionY();
         var sections = chunk.getSections();
         var lightEngine = level.getLightEngine();
@@ -269,15 +286,15 @@ public final class SectionSerializer {
         }
 
         // Second pass: serialize using cached results
-        var maskEntry = XrayMaskManager.entryForActive(level);
+        var maskEntry = forServe ? XrayMaskManager.entryForActive(level) : null;
         var maskFactory = maskEntry != null ? NbtSectionSerializer.factoryFor(level.registryAccess()) : null;
         buf.writeVarInt(includedSections.size());
 
         for (var info : includedSections) {
             var section = sections[info.index];
             if (maskEntry != null) {
-                // Masking INSIDE the choke point: probe, generation, and the
-                // DirtyContentFilter hash all see identical masked content by construction.
+                // Masking INSIDE the choke point: every serve of a loaded chunk (probe and
+                // generation) sees identical masked content by construction.
                 int[] replacedCells = new int[1];
                 var masked = XrayMaskFilter.mask(section, info.sectionY,
                         maskEntry.mask(), maskEntry.kind(), maskFactory, replacedCells);
@@ -285,7 +302,7 @@ public final class SectionSerializer {
                     section = masked;
                     // Count only when cells were actually hidden — a stale-palette
                     // rebuild (mined-out ore still listed) swaps for the prune only.
-                    if (countMasked && replacedCells[0] > 0) {
+                    if (replacedCells[0] > 0) {
                         var manager = XrayMaskManager.current();
                         if (manager != null) manager.countMaskedSection();
                     }
