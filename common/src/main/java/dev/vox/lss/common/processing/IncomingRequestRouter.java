@@ -120,6 +120,8 @@ class IncomingRequestRouter<PS extends AbstractPlayerRequestState<?>> {
         }
 
         var loadedProbes = snapshot.loadedChunkProbes().getOrDefault(playerUuid, Long2ObjectMaps.emptyMap());
+        var loadedUnserved = snapshot.loadedUnserved().getOrDefault(playerUuid,
+                it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET);
         ArrayList<IncomingRequest> retained = null;
         boolean stopPass = false;
 
@@ -176,6 +178,23 @@ class IncomingRequestRouter<PS extends AbstractPlayerRequestState<?>> {
                 // Check loaded probes before admission — in-memory hits don't need a disk/gen slot
                 if (resolvedFromLoadedProbe(state, playerUuid, req, packed, loadedProbes, dimension)) {
                     this.ctx.diagnostics().incrementRequestRouted();
+                    continue;
+                }
+
+                if (loadedUnserved.contains(packed)) {
+                    // The chunk is loaded, and the thread that owns it had no time left to
+                    // serialize it in this snapshot's tick (ProbeBudget). It is held, not
+                    // read from disk:
+                    // the disk has an older copy of a chunk that changed since its last
+                    // save, and none at all of one that was never saved, which would be
+                    // answered "not generated" or sent to generation to be serialized on
+                    // the same thread with no limit. Retained like a full slot: the
+                    // backlog stays non-empty, the want-set stays published, and the next
+                    // tick's pass reaches it. No frontier stamp: generation cannot serve
+                    // it and must not wait for it.
+                    if (retained == null) retained = new ArrayList<>();
+                    retained.add(req);
+                    this.processor.recordLoadedHeld();
                     continue;
                 }
 

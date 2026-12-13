@@ -339,6 +339,9 @@ public class LSSServerCommands {
         }
         String offLine = config.unservedWorldsDiagLineOrNull();
         if (offLine != null) source.sendSuccess(() -> Component.literal(offLine), false);
+        // The time limit on serving loaded chunks from memory. Absent until it has acted.
+        String loadedServes = service.probeDiagLineOrNull();
+        if (loadedServes != null) source.sendSuccess(() -> Component.literal(loadedServes), false);
         // Column packets that skipped Minecraft's own compression. Absent until one did.
         String passthrough = ColumnPacketPassthrough.diagLineOrNull();
         if (passthrough != null) source.sendSuccess(() -> Component.literal(passthrough), false);
