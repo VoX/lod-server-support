@@ -1,0 +1,13 @@
+### Bug Fixes
+
+- **Server lag with anti-xray** — Sending terrain that is loaded around players no longer stalls servers that hide ores: Paper, Folia and their forks with anti-xray on, and Fabric or NeoForge with an anti-xray mod. A Folia region could freeze for seconds after one teleport.
+- **Chunk saves are never skipped** — If anything inside the mod fails while the server saves a chunk, the save still goes through (Fabric, NeoForge).
+
+### Changed
+
+- **A time limit on sending loaded chunks** — Terrain that is loaded on the server is sent within 3 ms per tick, shared by all players. When many players arrive at once it can fill in a little later around players, more so with anti-xray; nothing is left out. `/lsslod diag` shows `Loaded serves: time_limited=` when the limit acts, and the JVM flag `-Dlss.loadedServeBudgetMicros` changes it (`0` turns it off).
+
+### Support
+
+- **Beta** — A test build for Minecraft 26.3 and 1.21.1. The full 0.24.1 release for all supported versions follows after a few days of testing.
+- **Platforms** — Fabric, Paper/Purpur and NeoForge for Minecraft 1.21.1.
