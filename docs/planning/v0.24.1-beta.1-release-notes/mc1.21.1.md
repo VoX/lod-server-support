@@ -2,6 +2,7 @@
 
 - **Server lag with anti-xray** — Sending terrain that is loaded around players no longer stalls servers that hide ores: Paper and its forks with anti-xray on, and Fabric or NeoForge with an anti-xray mod.
 - **Chunk saves are never skipped** — If anything inside the mod fails while the server saves a chunk, the save still goes through (Fabric, NeoForge).
+- **Distant Horizons 3.4 servers** — With Voxy on a server that runs Distant Horizons 3.4 (and not this mod), distant terrain arrives again. The first time you join such a server the mod asks you to rejoin once.
 
 ### Changed
 
