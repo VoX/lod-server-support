@@ -6,24 +6,24 @@
   "status": "prepared, not published",
   "lines": {
     "26.3": {
-      "gated_head": "6729d4865",
+      "gated_head": "b894e7b3a",
       "gate_steps": 18,
       "red_steps": [],
       "junit": {
         "common": {
-          "tests": 1468,
+          "tests": 1509,
           "failures": 0,
           "errors": 0,
           "skipped": 0
         },
         "fabric": {
-          "tests": 2468,
+          "tests": 2471,
           "failures": 0,
           "errors": 0,
           "skipped": 5
         },
         "paper": {
-          "tests": 635,
+          "tests": 646,
           "failures": 0,
           "errors": 0,
           "skipped": 0
@@ -46,38 +46,38 @@
         103
       ],
       "jars": {
-        "lod-server-support-fabric-0.24.1-beta.1+26.3.jar": "4ae663cdfad72ab078f22d9490c3a8dd602d4f6346875a202a2ab93b86148363",
-        "voxy-server-side-fabric-0.24.1-beta.1+26.3.jar": "89686c554506bdcf93374edaba9abe8209d90f43e608de79d1ded03aff91375d",
-        "lod-server-support-paper-0.24.1-beta.1+26.3.jar": "23445198844a5b2f209aa78d575c93978ae934efc3fb1a9f77c608eba56cf385",
-        "paper-0.24.1-beta.1.jar": "df8f34703d94a908e09fec68c160e47941ff3b106a2663366ab2c9ce78c4ddc7",
-        "voxy-server-side-paper-0.24.1-beta.1+26.3.jar": "daeb9767a493f493952099716c3fedbcc034db1bb4a9ea8e8b91ca26180c73a7",
-        "lod-server-support-neoforge-0.24.1-beta.1+26.3.jar": "9b3b8de6fed00b6fd641c32413a9845a4e1d886416c13869acb05ce1aeabcd2e",
-        "voxy-server-side-neoforge-0.24.1-beta.1+26.3.jar": "a121e02002368b86ed1f53b9ed57bf0cd0d0e9a521dc702fc40129f7d80e4f62",
-        "lod-server-support-sponge-0.24.1-beta.1+26.3.jar": "06eb96ba30b2b9ccb22505daffcbf4b0ad5c59e861404f8b3ab4b08eaa6be56b",
-        "voxy-server-side-sponge-0.24.1-beta.1+26.3.jar": "a2519e003bb912a34d0bad433c8bd6cddb89afa54a85ee0716cace5d8fd429eb"
+        "lod-server-support-fabric-0.24.1-beta.1+26.3.jar": "efd5c65f969d06d5a190b61d5b36ac164d02d375932a39e084fc63adfc72d8cb",
+        "voxy-server-side-fabric-0.24.1-beta.1+26.3.jar": "a6e01ad8b44ab789c96cd7e50d8aecaf3c4f90525135d7789c492d794abcda04",
+        "lod-server-support-paper-0.24.1-beta.1+26.3.jar": "01dd89923f625d558c5038a22c27df2e612c6f5f7c92d201f7e9f1c6705393aa",
+        "paper-0.24.1-beta.1.jar": "32b2c3e3fc1ba354e626ec010a9248e246e123897e293dcf74022f296179a67c",
+        "voxy-server-side-paper-0.24.1-beta.1+26.3.jar": "78ee85b077b3353d403f7357662fbbc8441973737478d326b54f126595db60dd",
+        "lod-server-support-neoforge-0.24.1-beta.1+26.3.jar": "b2a0a140841054f553bd71d5144e94a627713ae01153cd601d79536ce8980ec2",
+        "voxy-server-side-neoforge-0.24.1-beta.1+26.3.jar": "7cd7699f680d89acc735480d196ce04ff6c756b9080c0bfc891ab0c6b817f7de",
+        "lod-server-support-sponge-0.24.1-beta.1+26.3.jar": "733c2961df1db8c42e41f32336027728fef6b9ac71a1c2ac84dd8b8eebda1509",
+        "voxy-server-side-sponge-0.24.1-beta.1+26.3.jar": "88fe2e050e9e61be5a785d42a57ba4e4d1847dd77fc7522db21a0e0f7ad3cfb0"
       }
     },
     "1.21.1": {
-      "gated_head": "68bff50f8",
+      "gated_head": "d2c8d0642",
       "gate_steps": 18,
       "red_steps": [
         "compat-ci"
       ],
       "junit": {
         "common": {
-          "tests": 1468,
+          "tests": 1509,
           "failures": 0,
           "errors": 0,
           "skipped": 0
         },
         "fabric": {
-          "tests": 2469,
+          "tests": 2472,
           "failures": 0,
           "errors": 0,
           "skipped": 5
         },
         "paper": {
-          "tests": 631,
+          "tests": 642,
           "failures": 0,
           "errors": 0,
           "skipped": 0
@@ -100,15 +100,15 @@
         102
       ],
       "jars": {
-        "lod-server-support-fabric-0.24.1-beta.1+1.21.1.jar": "5a02d0a07078ba263abe8f48028f719c13bf2c1fc4c5ccaa4ee6203763753e33",
-        "voxy-server-side-fabric-0.24.1-beta.1+1.21.1.jar": "c7da2876410c2773f289970aa166e085b6dfe95ddf4dd638de5599ce171aaafd",
-        "lod-server-support-paper-0.24.1-beta.1+1.21.1.jar": "0fc86770e7fcb642cea6d09ef4a1cd77bf82147047f256ad3852983ee212cbe3",
-        "paper-0.24.1-beta.1.jar": "2e6259b4462f1f085073dd8f41ea73a006c3fc1d616846e65359f6c8d917d1fe",
-        "voxy-server-side-paper-0.24.1-beta.1+1.21.1.jar": "695a904e013da9f274c0024d0eda9bf4e4e754ee372cf8482698c20dc84e6676",
-        "lod-server-support-neoforge-0.24.1-beta.1+1.21.1.jar": "fc89928e077d982abb612fc49e93819f6ace59f47581ded967e616a20064f3ad",
-        "voxy-server-side-neoforge-0.24.1-beta.1+1.21.1.jar": "563f59baed9415d228d26b1b3f430dd23afe996dcd876624d78fe5073ca4ea55",
-        "lod-server-support-sponge-0.24.1-beta.1+1.21.1.jar": "e802d2a4d26e23e6f2f7becfcac2d6b89fc03428b6db50a7d8661d1ff7357406",
-        "voxy-server-side-sponge-0.24.1-beta.1+1.21.1.jar": "5a7346bb93b6a6bdd78da02800df0f7e6af492afd3cf3e1a7f59690e75a38696"
+        "lod-server-support-fabric-0.24.1-beta.1+1.21.1.jar": "164486e5c5e514710078d340222dd290b0725f42b85bfb7236bcbabc42522124",
+        "voxy-server-side-fabric-0.24.1-beta.1+1.21.1.jar": "1c193694b33e71843088f4dee5c7fa07d723771d4446096074778ff331a7a3e7",
+        "lod-server-support-paper-0.24.1-beta.1+1.21.1.jar": "35d0c59534e9139df27e2728e4654fa14f79dce427a2c5b6a843fe5c09f6afb8",
+        "paper-0.24.1-beta.1.jar": "af38d93666bc0fdbdc8a72ce2c914d3b82bd04cbf11a67f0d7b6df77fabd7476",
+        "voxy-server-side-paper-0.24.1-beta.1+1.21.1.jar": "11d988198654adfbeee41c97e82afec694a5c5ee8c9a752de18717a3593adad2",
+        "lod-server-support-neoforge-0.24.1-beta.1+1.21.1.jar": "a1c02fd05ad1e96e9a5de8539e218a16da97c664fca20e5a81e5b137f78542b5",
+        "voxy-server-side-neoforge-0.24.1-beta.1+1.21.1.jar": "3614ab6dcf0eb6202ea628e7e28bf8155c607428f8ee21a49553747c0d322f62",
+        "lod-server-support-sponge-0.24.1-beta.1+1.21.1.jar": "6fd1c4336a0663132399250aaeb897fdc4a92c7ffda8efe91c850acb70841c38",
+        "voxy-server-side-sponge-0.24.1-beta.1+1.21.1.jar": "98b4e9856a46b876024ddeeb0800fc7bfe41ab706e5eab4fa1cf4d1ee328cf41"
       }
     }
   },
@@ -123,14 +123,25 @@
     "main (compatibility review: newest pins, two test rows)": "95887c84f (#465)",
     "support/mc1.21.1 (port of #464 and #465)": "f1cffde95 (#466)",
     "support/mc26.2 (port of #464 and #465)": "3ff1b1ce6 (#467)",
-    "support/mc1.21.11-v0.14 (port of #464 and #465)": "6fae31f28 (#468)"
+    "support/mc1.21.11-v0.14 (port of #464 and #465)": "6fae31f28 (#468)",
+    "main (release review, second fold)": "90b9feef5 (#469)",
+    "main (Paper: a finished generation that finds no time waits on the server)": "29f7d50ba (#473)",
+    "main (far players: a helmet has a face again)": "5dd60d1e1 (#477)",
+    "main (far players: depth order, mounts, boats; nothing lifted where depth is 0..1)": "f25b80a3b (#481)",
+    "support/mc1.21.1 (ports of #469, #473, #477, #481; the boat rule)": "4500c4e1a (#470), 61652f04d (#474), 70edb6656 (#478), 00e674e6f (#484), 887ea2f20 (#485)",
+    "support/mc26.2 (ports of #477, #481)": "b030292d2 (#479), c740bc385 (#482)",
+    "support/mc1.21.11-v0.14 (ports of #477, #481)": "7962ee7f8 (#480), fa9c11045 (#483)"
   },
   "reds_explained": {
     "RegionFaultGameTests (26.3 trial gate 1 at 9519f1ab6; CI run 49076660094 on #461)": "the tick-vs-wall race family: the first successful disk read of a JVM takes 90 to 130 ms while the game-test server ticks every half millisecond; fixed in #462 (the wait is in wall time); the first explanation, a slow unload, was wrong",
     "26.3 trial gate 1": "the new generation game test counted tickets that were not its own (fixed before #456 merged)",
     "26.2 and 1.21.11 trial gates": "IncomingRequestRouterTest.aHeldPositionDoesNotBlockTheRequestsBehindIt sampled the backlog mid-pass (a race in a new test, fixed in #460)",
     "1.21.11 trial gate": "two new game tests used helpers this line does not have (re-spelled in the port)",
-    "catalog on #466, #467 and #468 (first push)": "not-ported: gradle.properties: main bumped its map-mod reference jars and the lines had left theirs alone. The lines' own newest builds were looked up, tested and pinned (1.21.1: JourneyMap 6.0.11; 26.2: JourneyMap 6.0.12 and Xaero's World Map 1.47.3; 1.21.11: Xaero's World Map 1.47.2)"
+    "catalog on #466, #467 and #468 (first push)": "not-ported: gradle.properties: main bumped its map-mod reference jars and the lines had left theirs alone. The lines' own newest builds were looked up, tested and pinned (1.21.1: JourneyMap 6.0.11; 26.2: JourneyMap 6.0.12 and Xaero's World Map 1.47.3; 1.21.11: Xaero's World Map 1.47.2)",
+    "CI settings on #483": "Maven Central HTTP 429 (catalogued); first-attempt log kept in evidence/pr483-settings; green on the next push",
+    "CI build on #481": "DhClientSessionTest.aSessionThatGetsItsConfigRemembersTheProtocolItSpoke raced (the session takes its config, then remembers the protocol; the test read the memory at once); the test waits for the memory now; evidence/pr481-build",
+    "CI catalog on the far-player ports": "red until main had merged #481 and each line's sync point had moved to it, as designed",
+    "local: -x test": "drops every task named test, the ones named in the same command too; two builds reported green over hours-old results; found by the XML timestamps; one real failure behind it (a pin broken by a rewrite), fixed"
   },
   "measured": {
     "fabric_masked_flight": {
@@ -299,13 +310,39 @@
         "tool_checks": "pass",
         "join": "Working, OFFICIAL_16 ready; tiles requested 445, enqueued 126; columns enqueued 2205, failed 0"
       }
-    ]
+    ],
+    "second_round": {
+      "results": "~/projects/lss-0.24.1/visual-results/2026-12-13b/RESULTS.md",
+      "jars": "the gate at 01d4e8b10",
+      "rows_passed": "all",
+      "paper_anti_xray_columns": {
+        "before #473": 2168,
+        "after": 6349,
+        "limit off": 6495
+      },
+      "fill_map_first_delivery_s": 14.1,
+      "fabric_1_21_1_masked_columns": 5405
+    },
+    "final_jars_2026_12_14": {
+      "results": "~/projects/lss-0.24.1/visual-results/2026-12-14/RESULTS.md",
+      "rows": {
+        "F1 fabric 26.3": 4639,
+        "F1v fabric 26.3 from height": "pass",
+        "F2 paper 26.3": 3782,
+        "F3 sponge 26.3": 4539,
+        "F5 fabric 1.21.1": 4460,
+        "F6 neoforge 1.21.1": 5347
+      },
+      "jar_difference_from_second_round": "far-player classes only (Fabric 26.3: 12 entries of 1245; Paper 26.3: 5)"
+    }
   },
   "mutation_checks": {
     "new_behaviour": 24,
     "killed": 24,
     "distant_horizons_3_4": 20,
-    "distant_horizons_3_4_killed": 20
+    "distant_horizons_3_4_killed": 20,
+    "far_player_server_change": 5,
+    "far_player_server_change_killed": 5
   },
   "reviews": [
     "two reads of the handover branch (Paper/Folia time limit; chunk hooks and decisions)",
@@ -313,7 +350,11 @@
     "release-wide read of the whole change and the three ports",
     "final quick read of the notes and the late changes (one error: the 1.21.1 notes spoke of Folia; fixed)",
     "a second judge of the visual-pass screenshots",
-    "a read of the Distant Horizons 3.4 change, with a bytecode comparison of DH 3.3.3 and 3.4.1 (format 3 is format 2's layout; findings folded in d1ec9ccd9, two declined with reasons)"
+    "a read of the Distant Horizons 3.4 change, with a bytecode comparison of DH 3.3.3 and 3.4.1 (format 3 is format 2's layout; findings folded in d1ec9ccd9, two declined with reasons)",
+    "four reads of the far-player change (server change; ports; the 26.3 renderer; the decisions): no blocker, two MAJORs folded (a lifted mount covered bare skin; 26.x needs no lift at all)",
+    "one read of the response to those: no blocker; the game's own 1/4096 pull on armor folded, a three-way corner rule on 1.21.1 taken back",
+    "a second judge of the far-player pictures, two rounds (26.3 83 of 84, 26.2 32 of 32; 1.21.1 against 0.24.0: 58 better, 72 the same, 2 worse and explained)",
+    "a second judge of the terrain pictures of the second round and of the final jars"
   ],
   "port_gates": {
     "26.2": {
@@ -400,7 +441,7 @@
     }
   },
   "red_steps_explained": {
-    "compat-ci (1.21.1)": "the trial sync point 6729d4865 is not on main until the release PR merges; the line then syncs to the merge commit"
+    "compat-ci (1.21.1)": "the trial sync point b894e7b3a is not on main until the release PR merges; the line then syncs to the merge commit"
   },
   "clock_step_artifact": "the 8.6 s snapshot windows about every 35 s in every Paper and Folia soak of the day (0.24.0 too) are wall-clock steps of +3.6 s: mspt_avg_window stays 50.0 ms in them",
   "dh_3_4": {
@@ -411,5 +452,44 @@
   },
   "port_checks_dh": {
     "what": "the ports of #464 and #465 to 26.2 and 1.21.11 were not gated in full: CI green, and locally the Distant Horizons, cache-store and map-mod binding and parity tests (common 132, fabric 215, 0 failures on each line). Their full gates run when 0.24.1 itself is prepared. The 1.21.1 port is inside the gated 1.21.1 release branch."
+  },
+  "rebuilt": "2026-12-14, on top of the far-player picture pass",
+  "far_players": {
+    "asked_by": "VoX, after the trailer showed a far player in a helmet without a face: \"do a lot of visual testing on all versions to confirm no other similar far players rendering bugs\"",
+    "matrix": "~/projects/lss-0.24.1/FAR-PLAYER-PASS.md",
+    "results": "~/projects/lss-0.24.1/farplayers/results/RESULTS.md",
+    "second_judge": "~/projects/lss-0.24.1/farplayers/results/SECOND-JUDGE.md",
+    "review_record": "~/.local/state/lss-release-prep-v0.24.1-beta.1/review-2026-12-13b/far-players-review.md",
+    "default_26x": "nothing is lifted where RenderSystem.getDevice().getDeviceInfo().isZZeroToOne(); -Dlss.farPlayerLift=on|off overrides",
+    "runs": {
+      "final-26.3": 420,
+      "veryfar-26.3": 66,
+      "lifton-26.3": 138,
+      "final-26.2": 192,
+      "final-1.21.11": 192,
+      "final-1.21.1-fabric": 420,
+      "final-1.21.1-neoforge": 420,
+      "base-1.21.1-fabric (0.24.0)": 200,
+      "boats-1.21.1-fabric": 24,
+      "rim-1.21.1-fabric": 100,
+      "rim-1.21.1-neoforge": 24
+    },
+    "photographed_jars_equal_gated_jars": {
+      "fabric 26.3": "efd5c65f969d06d5",
+      "fabric 1.21.1": "164486e5c5e51471",
+      "neoforge 1.21.1": "a1c02fd05ad1e96e"
+    },
+    "second_judge_26_3": "83 of 84 PASS (the one: an armor shell face seen edge-on); 1200 blocks 5 of 5",
+    "second_judge_26_2": "32 of 32 PASS",
+    "second_judge_1_21_1_against_0_24_0": {
+      "better": 58,
+      "same": 72,
+      "worse": 2,
+      "the_two": "a slim arm at the reach of the lifted chestplate at 100 blocks; comes and goes with the arm's idle sway in both versions"
+    },
+    "open": "on 1.21.11 and the lifted path of 26.x, leg armor of a boat rider who is not in full armor is drawn before the hull (fixed on 1.21.1 by #485)"
+  },
+  "port_checks_far_players": {
+    "what": "the far-player ports to 26.2 and 1.21.11 (#479, #480, #482, #483) were not gated in full: CI green, both lines in the picture pass. Their full gates run when 0.24.1 itself is prepared."
   }
 }
