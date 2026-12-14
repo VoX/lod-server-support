@@ -1647,6 +1647,8 @@ class DhClientSessionTest {
         pumpUntil(()->!active(s),"the protocol-17 answer did not stop the session");pumpUntil(()->!notices.isEmpty(),"no notice");
         assertEquals(DhStatusSnapshot.Reason.REJOIN_REQUIRED,read(s,SESSION,"reason"));
         assertEquals(1,notices.size());assertSame(connection,minecraft.getConnection(),"nothing reconnects by itself");
+        // One plain request, not "terrain stopped": nothing went wrong, and the player has one thing to do.
+        assertTrue(notices.getFirst().getContents().toString().contains("lss.status.dh.notice.rejoin"),()->notices.getFirst().getContents().toString());
         assertNull(((Map<?,?>)read(null,DhClientSession.class,"discoveredProfiles")).get(connection),
                 "nothing is tried again on this connection: the server has stopped listening to it");
         assertEquals(DhProfile.OFFICIAL_17,dev.vox.lss.common.dh.DhServerProtocolMemory.known(ColumnCacheStore.cacheRoot(),minecraft.server.ip));
@@ -1676,7 +1678,9 @@ class DhClientSessionTest {
         assertNull(dev.vox.lss.common.dh.DhServerProtocolMemory.known(ColumnCacheStore.cacheRoot(),minecraft.server.ip));
         assertFalse(((DhConnectionState)read(null,DhClientSession.class,"connectionState")).blocked("minecraft:overworld"));
     }
-    /** Single-player and a LAN host have no server address: nothing is remembered and nothing throws. */
+    /** A connection with no server entry (a connect path that is not the game's own; single-player
+     *  and a LAN host never select Distant Horizons): nothing is remembered and nothing throws.
+     *  The player is still asked to rejoin, and without an address the next join asks again. */
     @Test void withoutAServerAddressNothingIsRemembered() throws Exception {
         var address=minecraft.server;minecraft.server=null;
         try {

@@ -17,6 +17,7 @@ import java.util.function.LongPredicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -126,6 +127,34 @@ class LoadedProbeTimeLimitTest {
         assertEquals(400, pass.probes().size());
         assertTrue(pass.unserved().isEmpty(), "nothing waits when there was time for everything");
         assertEquals(0, cheap.cutShortTotal());
+    }
+
+    /** Who goes first in the next tick depends on whether a pass spent the thread's time
+     *  ({@code ProbeRotation}), and a column that fails to serialize spends it like any other:
+     *  a player whose chunks all fail has had its turn, and must not keep the front. */
+    @Test
+    void aPassSaysWhetherItSpentTheThreadsTime() {
+        var failed = RequestProcessingService.probeLoaded(wanted(5), NO_COUNT_LIMIT, this.budget,
+                SKIP_NOTHING, (cx, cz) -> LOADED, (chunk, cx, cz, packed) -> { this.clock.addAndGet(2); return null; });
+        assertTrue(failed.probes().isEmpty() && !failed.unserved().isEmpty(), "premise: nothing served, the rest waits");
+        assertTrue(failed.spentTime(), "two columns were tried and charged");
+
+        var nothingLoaded = RequestProcessingService.probeLoaded(wanted(5), NO_COUNT_LIMIT, this.budget,
+                SKIP_NOTHING, (cx, cz) -> null, columnsThatCost(2));
+        assertFalse(nothingLoaded.spentTime(), "lookups are not the thread's time");
+
+        var noTimeLeft = RequestProcessingService.probeLoaded(wanted(5), NO_COUNT_LIMIT, this.budget,
+                SKIP_NOTHING, (cx, cz) -> LOADED, columnsThatCost(2));
+        assertTrue(!noTimeLeft.unserved().isEmpty() && !noTimeLeft.spentTime(), "a pass that found the time gone got none of it");
+    }
+
+    @Test
+    void theDiagLineAppearsOnceTheLimitHasDoneSomething() {
+        assertNull(RequestProcessingService.loadedServesLine(0, 0, 0), "nothing happened: no line");
+        assertEquals("Loaded serves: time_limited=3, waited=7, generation_waited=0",
+                RequestProcessingService.loadedServesLine(3, 7, 0));
+        assertEquals("Loaded serves: time_limited=0, waited=0, generation_waited=5",
+                RequestProcessingService.loadedServesLine(0, 0, 5), "a finished generation that waited shows too");
     }
 
     @Test
