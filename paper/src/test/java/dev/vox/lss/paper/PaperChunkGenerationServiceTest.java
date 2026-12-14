@@ -457,7 +457,7 @@ class PaperChunkGenerationServiceTest {
         assertEquals(first.key(), again.key());
         assertEquals(first.token(), again.token(), "the same entry, so the same token");
         assertSame(level, again.level());
-        assertEquals(Priority.LOW, again.priority());
+        assertEquals(PrioritisedExecutor.Priority.LOW, again.priority());
 
         svc.completeAsyncLoad(again.key(), level, nmsChunk(), 0, 0, again.token());
         var ready = pumpTick(svc);

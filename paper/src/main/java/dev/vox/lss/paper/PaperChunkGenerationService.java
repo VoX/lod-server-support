@@ -395,7 +395,7 @@ public class PaperChunkGenerationService {
             var gen = this.active.get(key);
             if (gen == null || !gen.waitingForTime) continue;     // a stale key
             gen.waitingForTime = false;
-            launchAsyncLoad(key, gen.level, key.cx(), key.cz(), gen.token, Priority.LOW);
+            launchAsyncLoad(key, gen.level, key.cx(), key.cz(), gen.token, PrioritisedExecutor.Priority.LOW);
             launched++;
         }
     }
