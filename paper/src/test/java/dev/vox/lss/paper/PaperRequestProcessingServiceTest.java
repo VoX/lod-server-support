@@ -168,6 +168,13 @@ class PaperRequestProcessingServiceTest {
         List<TickSnapshot.GenerationReadyData> nextTick = List.of();
         boolean accept = true;
         boolean shutdownCalled = false;
+        /** Runs when the pump asks for the waiting loads to be launched. */
+        Runnable onLaunchWaiting = () -> {};
+
+        @Override
+        public void launchWaiting() {
+            onLaunchWaiting.run();
+        }
 
         RecordingGenService(PaperConfig config) {
             super(config, null); // plugin only used by the (never-invoked) real launchAsyncLoad
