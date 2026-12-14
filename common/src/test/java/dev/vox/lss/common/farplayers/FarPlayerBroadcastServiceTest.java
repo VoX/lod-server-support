@@ -165,6 +165,35 @@ class FarPlayerBroadcastServiceTest {
         assertEquals(0, r.get(2).removedIndices()[0], "A held index 0");
     }
 
+    /** A mount can turn or shift while its rider's own position and angles stay as they are (a
+     *  boat in a current, a llama, anything moved by something else). The viewer draws the mount
+     *  from what was last sent, so that is a change too: seen in the far-player visual pass of
+     *  2026-12-13, where a horse turned on the spot and its far copy stood still. */
+    @Test
+    void aMountThatTurnsUnderAStillRiderIsSent() {
+        var svc = subscribed();
+        var viewer = snap(VIEWER, "Viewer", 0, 0);
+        var horse = new FarPlayerWire.Vehicle("minecraft:horse", new UUID(9, 9),
+                FarPlayerWire.quantizePos(500), FarPlayerWire.quantizePos(64),
+                FarPlayerWire.quantizePos(0), (byte) 0, (byte) 0);
+        var mounted = snapFull(T1, "T", "minecraft:overworld", 500, 64, 0,
+                false, false, true, 0L, null, null, horse);
+        svc.tick(10_000, List.of(viewer, mounted), settings("on"), sender());
+        svc.tick(10_500, List.of(viewer, mounted), settings("on"), sender());
+        assertEquals(1, updates().size(), "premise: nothing changed, nothing sent");
+
+        var turned = new FarPlayerWire.Vehicle("minecraft:horse", new UUID(9, 9),
+                horse.quantX(), horse.quantY(), horse.quantZ(), (byte) 64, (byte) 0);
+        var sameRider = snapFull(T1, "T", "minecraft:overworld", 500, 64, 0,
+                false, false, true, 0L, null, null, turned);
+        svc.tick(11_000, List.of(viewer, sameRider), settings("on"), sender());
+
+        assertEquals(2, updates().size(), "the mount turned: the rider's row is sent again");
+        assertEquals((byte) 64, updates().get(1).entries().get(0).vehicle().yaw());
+        svc.tick(11_500, List.of(viewer, sameRider), settings("on"), sender());
+        assertEquals(2, updates().size(), "and once it is sent, it is unchanged again");
+    }
+
     @Test
     void wholeSnapshotDeltaSuppressionAndTheR10DismountForce() {
         var svc = subscribed();
