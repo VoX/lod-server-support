@@ -634,7 +634,8 @@ public final class FarPlayerRenderer {
         // The mount's own layers are not separated from each other (a uniform lift cannot, and
         // their shells are thicker). The whole mount is lifted with its rider's armor, so that
         // a boat's side still hides the legs in it (LiftedSubmitCollector's comment).
-        float mountLift = mountLiftBlocks(armorLiftBlocks(Math.sqrt(mx * mx + my * my + mz * mz)), mount.entity, proxy);
+        float mountLift = mountLiftBlocks(armorLiftBlocks(Math.sqrt(mx * mx + my * my + mz * mz)),
+                wireVehicle.typeIdentity(), mount.entity, proxy);
         dispatcher.submit(vState, cameraState, mx, my, mz, poseStack,
                 mountLift > 0.0f ? LiftedSubmitCollector.uniform(collector, mountLift) : collector);
         return true;
@@ -1120,7 +1121,10 @@ public final class FarPlayerRenderer {
      *  under riders in full armor, every one of them; as far as leggings when they sit on it
      *  (every living mount), as far as outer armor when they sit in it. The tier factors are
      *  the lift's own: leggings tier 0, outer armor tier 1. */
-    private static float mountLiftBlocks(float lift, Entity mount, Proxy rider) {
+    private static float mountLiftBlocks(float lift, String mountType, Entity mount, Proxy rider) {
+        // The game's own mounts only: one from a mod may be drawn by a renderer that expects
+        // the game's own collector or buffers, and it drew unlifted in every release before.
+        if (!mountType.startsWith("minecraft:")) return 0.0f;
         boolean everyRiderInFullArmor = rider.inFullArmor();
         for (Entity passenger : mount.getPassengers()) {
             everyRiderInFullArmor &= passenger instanceof Proxy other && other.inFullArmor();

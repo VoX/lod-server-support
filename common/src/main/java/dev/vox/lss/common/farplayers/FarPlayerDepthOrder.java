@@ -28,6 +28,10 @@ public final class FarPlayerDepthOrder {
      *  is a shell, and a shell goes nearer. A hand is 0.3 blocks from the axis at the least. */
     public static final double ON_AXIS_BLOCKS = 0.2;
 
+    /** Half the depth of an arm, a leg or a chest: a corner nearer than the axis by less than
+     *  this is not in front of the body but within it. */
+    public static final double BODY_HALF_DEPTH_BLOCKS = 0.125;
+
     /** The most a boat's rider can look to either side of the boat. */
     public static final float BOAT_LOOK_DEGREES = 105.0f;
 
@@ -58,20 +62,56 @@ public final class FarPlayerDepthOrder {
     }
 
     /**
-     * The direction a gliding body lies along, feet to head, as {@code {x, y, z}}. The game
-     * tips a glider forward from upright by {@code progress} of (90 degrees and its pitch), so
-     * a glider in full flight lies along its line of sight.
+     * Where one corner of a thing is, seen from the camera, against a body: {@code -1} in front
+     * of it (nearer than the axis by more than half the body's depth), {@code 1} behind it
+     * (further than the axis by more than the margin), {@code 0} within its depth. For a
+     * renderer that sees corners and not things: a corner in front is lifted, one behind is
+     * drawn a step further, and one within the body's depth stays where it is, where the body
+     * itself decides what is seen of it. A shield's grip in a fist is such a corner: lifted, it
+     * was drawn across the arm that holds it.
+     */
+    public static int cornerSide(double x, double y, double z,
+                                 double ax, double ay, double az,
+                                 double dx, double dy, double dz) {
+        double along = (x - ax) * dx + (y - ay) * dy + (z - az) * dz;
+        double further = length(x, y, z) - length(ax + along * dx, ay + along * dy, az + along * dz);
+        return further > BEHIND_MARGIN_BLOCKS ? 1 : further < -BODY_HALF_DEPTH_BLOCKS ? -1 : 0;
+    }
+
+    /**
+     * How far the game has tipped a body forward from upright, in degrees: a glider by
+     * {@code progress} of (90 degrees and its pitch), so that in full flight it lies along its
+     * line of sight.
+     *
+     * @param pitchDegrees the game's pitch: positive looks down
+     * @param progress     0 upright to 1 in full flight (the game: the square of the ticks in
+     *                     flight over 100, at most 1)
+     */
+    public static float tippedDegrees(float pitchDegrees, float progress) {
+        return Math.max(0.0f, Math.min(1.0f, progress)) * (90.0f + pitchDegrees);
+    }
+
+    /**
+     * The direction a gliding body lies along, feet to head, as {@code {x, y, z}}.
      *
      * @param bodyYawDegrees the game's yaw: 0 faces +Z, 90 faces -X
-     * @param pitchDegrees   the game's pitch: positive looks down
-     * @param progress       0 upright to 1 in full flight (the game: the square of the ticks
-     *                       in flight over 100, at most 1)
      */
     public static double[] glideAxis(float bodyYawDegrees, float pitchDegrees, float progress) {
         double yaw = Math.toRadians(bodyYawDegrees);
-        double tipped = Math.toRadians(Math.max(0.0f, Math.min(1.0f, progress)) * (90.0f + pitchDegrees));
+        double tipped = Math.toRadians(tippedDegrees(pitchDegrees, progress));
         double level = Math.sin(tipped);
         return new double[] {-Math.sin(yaw) * level, Math.cos(tipped), Math.cos(yaw) * level};
+    }
+
+    /**
+     * The direction the back of a body faces, as {@code {x, y, z}}: level and opposite to
+     * where it faces when upright, turned up as the body tips forward ({@link #tippedDegrees}).
+     * For a renderer that has no pose to read it from.
+     */
+    public static double[] backDirection(float bodyYawDegrees, float tippedDegrees) {
+        double yaw = Math.toRadians(bodyYawDegrees), tipped = Math.toRadians(tippedDegrees);
+        double level = Math.cos(tipped);
+        return new double[] {Math.sin(yaw) * level, Math.sin(tipped), -Math.cos(yaw) * level};
     }
 
     /** Whether a surface at {@code p} that faces the direction {@code n} is turned toward the

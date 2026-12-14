@@ -177,7 +177,9 @@ class FarPlayerRenderSourceContractTest {
                         && src.contains("proxy.bodyAxis()));"),
                 tree + ": wings and held things must go behind the body when they are on its far side");
         assertTrue(src.contains("mountLift > 0.0f ? LiftedSubmitCollector.uniform(collector, mountLift) : collector);")
-                        && src.contains("float mountLift = mountLiftBlocks(armorLiftBlocks(Math.sqrt(mx * mx + my * my + mz * mz)), mount.entity, proxy);")
+                        && src.contains("float mountLift = mountLiftBlocks(armorLiftBlocks(Math.sqrt(mx * mx + my * my + mz * mz)),")
+                        && src.contains("wireVehicle.typeIdentity(), mount.entity, proxy);")
+                        && src.contains("if (!mountType.startsWith(\"minecraft:\")) return 0.0f;")
                         && src.contains("return FarPlayerDepthOrder.mountLiftBlocks(lift, lift * (1.0f + 0.8f * 1),")
                         && src.contains("!(mount instanceof net.minecraft.world.entity.LivingEntity), everyRiderInFullArmor);")
                         && src.contains("boolean everyRiderInFullArmor = rider.inFullArmor();")
