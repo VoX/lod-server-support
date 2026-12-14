@@ -27,7 +27,12 @@ import java.util.Map;
  * served bytes stay the same: one spurious re-send, the fail-open direction. A mask that
  * changes while the server runs (the config fallback gives way to an anti-xray engine's
  * own list once the engine is readable, shortly after start) marks nothing here; while
- * the hash was taken after masking, chunks saved after such a change were sent again.
+ * the hash was taken after masking, loaded chunks saved after such a change were sent
+ * again, and their store rows dropped. That was a side effect, and it never covered what
+ * was served from disk in that window. Columns served under the fallback before the
+ * engine was readable now keep it until they change or the server restarts (the store
+ * drops such a dimension at the next start: {@code XrayMaskManager.isTerminalForActive}).
+ * With the AntiXray mod of today the engine is readable when the server has started.
  *
  * <p>Fail-open: serialization errors fall back to "changed" — a spurious re-send is
  * harmless, a missed update is not. Paper needs no twin: its dirty detection is

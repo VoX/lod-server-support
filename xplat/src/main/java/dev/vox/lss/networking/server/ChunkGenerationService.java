@@ -90,6 +90,9 @@ public class ChunkGenerationService {
     private volatile long totalSubmitted = 0;
     private volatile long totalCompleted = 0;
     private volatile long totalTimeouts = 0;
+    /** Ticks in which a chunk that was ready was left for the server thread's time allowance
+     *  (written on the server thread, read by diag). */
+    private volatile long waitedForTime = 0;
     private volatile long totalRemovedInFlight = 0;
 
     public ChunkGenerationService(LSSServerConfig config) {
@@ -196,6 +199,7 @@ public class ChunkGenerationService {
                 // The entry keeps its ticket and its place (this map is in admission
                 // order, and this method runs before the probe pass, so generation comes
                 // first), and a chunk that is ready is not a timeout however long it waits.
+                this.waitedForTime++;
                 continue;
             }
 
@@ -331,6 +335,7 @@ public class ChunkGenerationService {
     public long getTotalSubmitted() { return totalSubmitted; }
     public long getTotalCompleted() { return totalCompleted; }
     public long getTotalTimeouts() { return totalTimeouts; }
+    public long getWaitedForTime() { return waitedForTime; }
     public long getTotalRemovedInFlight() { return totalRemovedInFlight; }
     public int getActiveCount() { return active.size(); }
 

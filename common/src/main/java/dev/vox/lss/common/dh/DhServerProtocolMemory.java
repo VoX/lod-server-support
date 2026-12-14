@@ -27,6 +27,8 @@ public final class DhServerProtocolMemory {
     private static final String SUFFIX = ".txt";
     static final int MAX_SERVERS = 256;
     private static final Map<Path, DhProfile> SEEN = new ConcurrentHashMap<>();
+    /** The files this run of the game has written, so that each is refreshed once a run. */
+    private static final java.util.Set<Path> WRITTEN = ConcurrentHashMap.newKeySet();
     private DhServerProtocolMemory() {}
 
     private static Path file(Path cacheRoot, String address) {
@@ -55,20 +57,47 @@ public final class DhServerProtocolMemory {
     public static void remember(Path cacheRoot, String address, DhProfile profile) {
         if (cacheRoot == null || address == null || profile == null || !profile.modernOfficial()) return;
         Path file = file(cacheRoot, address);
-        if (SEEN.put(file, profile) == profile) return;
+        boolean unchanged = SEEN.put(file, profile) == profile;
+        // An unchanged answer is still written once in each run of the game: the file's time
+        // is then when the server was last used, not when it was first met, and that is the
+        // order the limit below drops servers in.
+        if (!WRITTEN.add(file) && unchanged) return;
         try {
-            Files.createDirectories(file.getParent());
-            Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
-            Files.writeString(temporary, Integer.toString(profile.version()), StandardCharsets.US_ASCII);
-            Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            prune(file.getParent());
+            Path directory = file.getParent();
+            Files.createDirectories(directory);
+            // As for receipts: a temporary file of its own name (nothing planted at a known
+            // name is written through), and never over something that is not a plain file.
+            Path temporary = Files.createTempFile(directory, ".protocol-", ".tmp");
+            try {
+                Files.writeString(temporary, Integer.toString(profile.version()), StandardCharsets.US_ASCII);
+                if (Files.exists(file, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Unsafe DH protocol file");
+                }
+                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                Files.deleteIfExists(temporary);
+            }
+            prune(directory);
         } catch (IOException | RuntimeException unwritable) {
             // Remembered for this run of the game; the next run asks the server once more.
         }
     }
 
-    /** One small file per server address ever answered; a LAN host is a new address at every port. Keep the newest. */
+    /** One small file per server address ever answered; a LAN host is a new address at every port. Keep the ones used last. */
     private static void prune(Path directory) throws IOException {
+        // A game that died between creating a temporary file and moving it left the file
+        // behind, under a name nothing reuses. Anything of that kind older than a minute
+        // belongs to no write that is still under way.
+        long stale = System.currentTimeMillis() - 60_000L;
+        try (var listing = Files.list(directory)) {
+            for (Path p : (Iterable<Path>) listing::iterator) {
+                String name = p.getFileName().toString();
+                if (name.startsWith(".protocol-") && name.endsWith(".tmp") && Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)
+                        && Files.getLastModifiedTime(p, LinkOption.NOFOLLOW_LINKS).toMillis() < stale) {
+                    Files.deleteIfExists(p);
+                }
+            }
+        }
         java.util.List<Path> files;
         try (var listing = Files.list(directory)) {
             files = listing.filter(p -> p.getFileName().toString().endsWith(SUFFIX)
@@ -82,9 +111,10 @@ public final class DhServerProtocolMemory {
         for (Path old : files.subList(0, files.size() - MAX_SERVERS)) {
             Files.deleteIfExists(old);
             SEEN.remove(old.toAbsolutePath().normalize());
+            WRITTEN.remove(old.toAbsolutePath().normalize());
         }
     }
 
     /** Tests only: forget what this process has seen, so the files are what counts. */
-    static void forgetSeen() { SEEN.clear(); }
+    static void forgetSeen() { SEEN.clear(); WRITTEN.clear(); }
 }

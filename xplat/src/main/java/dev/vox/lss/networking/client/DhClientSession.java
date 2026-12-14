@@ -522,6 +522,12 @@ public final class DhClientSession {
         void notifyStopped(Reason why) {
             var mc = Minecraft.getInstance();
             if (mc.getConnection() != connection || notified.putIfAbsent(connection, Boolean.TRUE) != null) return;
+            if (why == Reason.REJOIN_REQUIRED) {
+                // Not a fault, and "terrain stopped: ... was just learned" read like one. The
+                // player has one thing to do, so the line says that and nothing else.
+                notice.accept(Component.translatable("lss.status.dh.notice.rejoin"));
+                return;
+            }
             // The command root is an argument: the VSS jar rewrites "LSS" in lang values but
             // not a lowercase command, so a literal there told VSS players to run /lss.
             notice.accept(Component.translatable("lss.status.dh.notice.stopped",
