@@ -167,8 +167,12 @@ class FarPlayerBroadcastServiceTest {
 
     /** A horse 500 blocks out, as the snapshot producers build it: a new record every tick. */
     private static FarPlayerWire.Vehicle horse(int yaw, int pitch, int raisedBySteps) {
+        return horseAt(500, yaw, pitch, raisedBySteps);
+    }
+
+    private static FarPlayerWire.Vehicle horseAt(double x, int yaw, int pitch, int raisedBySteps) {
         return new FarPlayerWire.Vehicle("minecraft:horse", new UUID(9, 9),
-                FarPlayerWire.quantizePos(500), FarPlayerWire.quantizePos(64) + raisedBySteps,
+                FarPlayerWire.quantizePos(x), FarPlayerWire.quantizePos(64) + raisedBySteps,
                 FarPlayerWire.quantizePos(0), (byte) yaw, (byte) pitch);
     }
 
@@ -243,10 +247,10 @@ class FarPlayerBroadcastServiceTest {
         var svc = subscribed();
         var s = new FarPlayerBroadcastService.Settings("on", 16384, 0, false, List.of(), 10, false);
         var viewer = snap(VIEWER, "Viewer", 0, 0);
-        svc.tick(10_000, List.of(viewer, riderOn(horse(0, 0, 0), 3000)), s, sender());
+        svc.tick(10_000, List.of(viewer, riderOn(horseAt(3000, 0, 0, 0), 3000)), s, sender());
         int afterFirst = updates().size();
         for (int i = 1; i <= 4; i++) {
-            svc.tick(10_000 + i * 500L, List.of(viewer, riderOn(horse(10 * i, 0, 0), 3000)), s, sender());
+            svc.tick(10_000 + i * 500L, List.of(viewer, riderOn(horseAt(3000, 10 * i, 0, 0), 3000)), s, sender());
         }
         int shipped = updates().size() - afterFirst;
         assertTrue(shipped < 4, "a half-rate target's mount must not be sent on every turn, shipped " + shipped + "/4");
@@ -254,7 +258,7 @@ class FarPlayerBroadcastServiceTest {
 
         // The last turn, held or not, arrives once the mount stands still.
         for (int i = 5; i <= 8; i++) {
-            svc.tick(10_000 + i * 500L, List.of(viewer, riderOn(horse(40, 0, 0), 3000)), s, sender());
+            svc.tick(10_000 + i * 500L, List.of(viewer, riderOn(horseAt(3000, 40, 0, 0), 3000)), s, sender());
         }
         var u = updates();
         assertEquals((byte) 40, u.get(u.size() - 1).entries().get(0).vehicle().yaw());
