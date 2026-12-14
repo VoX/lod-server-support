@@ -100,11 +100,23 @@ class PaperChunkGenerationServiceTest {
             setMainThreadScheduler(Runnable::run);
         }
 
+        /** A launch completes inside the call, as Moonrise's does on Paper for a chunk in memory. */
+        boolean completeInline;
+
         @Override
         void launchAsyncLoad(PendingGenerationKey key, ServerLevel level, int cx, int cz, long token,
                              Priority priority) {
             launches.add(new CapturedLaunch(key, level, cx, cz, token, priority));
+            if (completeInline) completeAsyncLoad(key, level, mock(ChunkAccess.class), cx, cz, token);
         }
+    }
+
+    /** What the pump does with this service in a tick: the service's tick, the loaded-chunk
+     *  probe pass (not here), then the launches of what is waiting for time. */
+    private static List<TickSnapshot.GenerationReadyData> pumpTick(PaperChunkGenerationService svc) {
+        var ready = svc.tick();
+        svc.launchWaiting();
+        return ready;
     }
 
     private static PaperConfig config(int globalLimit, int perPlayerLimit, int timeoutSeconds) {
@@ -431,7 +443,7 @@ class PaperChunkGenerationServiceTest {
         svc.completeAsyncLoad(first.key(), level, nmsChunk(), 0, 0, first.token());
 
         assertEquals(1L, svc.getOutOfTimeCompletions());
-        assertTrue(svc.tick().isEmpty(), "the client is told nothing: no transient outcome, no NOT_GENERATED");
+        assertTrue(pumpTick(svc).isEmpty(), "the client is told nothing: no transient outcome, no NOT_GENERATED");
         assertEquals(1, svc.launches.size(),
                 "on Paper this is the thread the load completes on, and it has no time yet: nothing is launched");
         assertFalse(svc.submitGeneration(a, registration(a), level, 5, 4, 2L),
@@ -440,7 +452,7 @@ class PaperChunkGenerationServiceTest {
                 svc.getDiagnostics());
 
         time.nextTick();
-        assertTrue(svc.tick().isEmpty());
+        assertTrue(pumpTick(svc).isEmpty());
         assertEquals(2, svc.launches.size(), "a tick with time launches the same load again");
         var again = svc.launches.get(1);
         assertEquals(first.key(), again.key());
@@ -449,7 +461,7 @@ class PaperChunkGenerationServiceTest {
         assertEquals(Priority.LOW, again.priority());
 
         svc.completeAsyncLoad(again.key(), level, nmsChunk(), 0, 0, again.token());
-        var ready = svc.tick();
+        var ready = pumpTick(svc);
         assertEquals(1, ready.size());
         assertNotNull(ready.get(0).columnData(), "served by the second completion");
         assertEquals(2, svc.launches.size(), "and nothing more is launched");
@@ -475,7 +487,7 @@ class PaperChunkGenerationServiceTest {
             var launch = svc.launches.get(svc.launches.size() - 1);
             svc.completeAsyncLoad(launch.key(), level, nmsChunk(), 4, 4, launch.token());
             time.nextTick();
-            ready = svc.tick();
+            ready = pumpTick(svc);
             ticks++;
         }
 
@@ -489,7 +501,7 @@ class PaperChunkGenerationServiceTest {
         assertEquals(21, launches, "the first launch, then one more in each tick it waited");
         assertEquals(21L, svc.getOutOfTimeCompletions(), "each of them completed when the time was spent");
         time.nextTick();
-        assertTrue(svc.tick().isEmpty());
+        assertTrue(pumpTick(svc).isEmpty());
         assertEquals(launches, svc.launches.size(), "a timed-out entry is not launched again");
         assertTrue(svc.submitGeneration(a, registration(a), level, 5, 4, 2L), "the slot is free again");
     }
@@ -514,13 +526,13 @@ class PaperChunkGenerationServiceTest {
         assertEquals(20L, svc.getOutOfTimeCompletions());
 
         time.nextTick();
-        svc.tick();
+        pumpTick(svc);
 
         assertEquals(20 + PaperChunkGenerationService.RELAUNCHES_PER_TICK, svc.launches.size());
         for (int i = 0; i < PaperChunkGenerationService.RELAUNCHES_PER_TICK; i++) {
             assertEquals(i, svc.launches.get(20 + i).cx(), "oldest first");
         }
-        svc.tick();
+        pumpTick(svc);
         assertEquals(20 + 2 * PaperChunkGenerationService.RELAUNCHES_PER_TICK, svc.launches.size(),
                 "the next tick takes the next ones");
     }
@@ -544,20 +556,79 @@ class PaperChunkGenerationServiceTest {
         svc.onOutOfTime(first.key(), 4, 4, first.token());      // a late hop of the old entry: a stale token
 
         time.nextTick();
-        svc.tick();
+        pumpTick(svc);
         assertEquals(2, svc.launches.size(), "the new entry's own load is under way; the old wait launches nothing");
 
-        // The new entry waits in its turn: one launch, although the queue held its key before.
+        // The queue can hold one key twice: the new entry waits, its player leaves too, and a
+        // third entry for the same position waits before any tick had time. One launch.
         var second = svc.launches.get(1);
         time.spend();
         svc.completeAsyncLoad(second.key(), level, nmsChunk(), 4, 4, second.token());
+        svc.removePlayer(b, registration(b));
+        UUID c = UUID.randomUUID();
+        assertTrue(svc.submitGeneration(c, registration(c), level, 4, 4, 3L));
+        var third = svc.launches.get(2);
+        svc.completeAsyncLoad(third.key(), level, nmsChunk(), 4, 4, third.token());
         time.nextTick();
-        svc.tick();
-        assertEquals(3, svc.launches.size());
-        assertEquals(second.token(), svc.launches.get(2).token());
+        pumpTick(svc);
+        assertEquals(4, svc.launches.size(), "one launch for the entry that waits, not one per queued key");
+        assertEquals(third.token(), svc.launches.get(3).token());
         time.nextTick();
-        svc.tick();
-        assertEquals(3, svc.launches.size());
+        pumpTick(svc);
+        assertEquals(4, svc.launches.size());
+    }
+
+    /** On Paper a launch of a chunk that is in memory completes inside the call, on the pump's
+     *  own thread, and takes that thread's time. The pump asks before every launch, so it
+     *  stops at the first that would find none: asked once before the loop, it would mask up
+     *  to eight columns in one tick. */
+    @Test
+    void onPaperThePumpStopsLaunchingWhenItsOwnThreadHasSpentItsTime() {
+        var svc = new CapturingGenService(config(64, 64, 60));
+        var time = new ThreadTime(svc);
+        var level = overworldLevel();
+        // An extraction takes 2 of the allowance of 3 (and finds no chunk, which ends the entry).
+        when(level.getChunkSource()).thenAnswer(invocation -> {
+            time.clock.addAndGet(2);
+            return mock(ServerChunkCache.class);
+        });
+        UUID a = UUID.randomUUID();
+        for (int x = 0; x < 5; x++) assertTrue(svc.submitGeneration(a, registration(a), level, x, 0, x));
+        time.spend();
+        for (int x = 0; x < 5; x++) {
+            var launch = svc.launches.get(x);
+            svc.completeAsyncLoad(launch.key(), level, nmsChunk(), x, 0, launch.token());
+        }
+        assertEquals(5L, svc.getOutOfTimeCompletions());
+
+        svc.completeInline = true;      // from here a launch completes inside the call, as on Paper
+        time.nextTick();
+        pumpTick(svc);
+
+        assertEquals(5 + 2, svc.launches.size(), "3 of time: the first takes 2, the second the rest, a third is not launched");
+        assertEquals(5L, svc.getOutOfTimeCompletions(), "and none of them came back for want of time");
+        time.nextTick();
+        pumpTick(svc);
+        assertEquals(5 + 3, svc.launches.size(), "the next tick first pays back the 1 the second one overran: one launch");
+    }
+
+    /** On Folia the loads complete on region threads with allowances of their own, and the
+     *  pump runs on whichever pool thread ticks the global region: what that thread has left
+     *  says nothing, so only the bound limits a tick. */
+    @Test
+    void onFoliaThePumpsOwnTimeDoesNotDecideWhatIsLaunched() {
+        var svc = new CapturingGenService(config(64, 64, 60));
+        svc.setPumpCompletesLoads(false);
+        var time = new ThreadTime(svc);
+        var level = overworldLevel();
+        UUID a = UUID.randomUUID();
+        assertTrue(svc.submitGeneration(a, registration(a), level, 4, 4, 1L));
+        time.spend();
+        svc.completeAsyncLoad(svc.launches.get(0).key(), level, nmsChunk(), 4, 4, svc.launches.get(0).token());
+
+        pumpTick(svc);      // the same thread still has no time
+
+        assertEquals(2, svc.launches.size());
     }
 
     @Test

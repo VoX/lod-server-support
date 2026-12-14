@@ -48,7 +48,8 @@ public class PaperChunkGenerationService {
      * when Paper finishes loading/generating the chunk to FULL status.
      */
     static class ActiveGeneration {
-        // Monotonic id of this launch. A stale async completion (from an entry that already
+        // Monotonic id of this entry (a load launched again after waiting for time carries
+        // it too). A stale async completion (from an entry that already
         // timed out and was resubmitted under the same key) carries the OLD token, so
         // onChunkReady can reject it and leave the current entry for its own completion —
         // otherwise the stale (possibly failed) result consumes the fresh entry by key match.
@@ -80,6 +81,12 @@ public class PaperChunkGenerationService {
      *  hop, so there is no use in launching many more than fit; without masking nothing
      *  waits unless the loaded-chunk probe took the tick. */
     static final int RELAUNCHES_PER_TICK = 8;
+    /** Paper: the pump is the main thread, where every load completes. Folia: it is not. */
+    private boolean pumpCompletesLoads = !FoliaSupport.IS_FOLIA;
+
+    void setPumpCompletesLoads(boolean pumpCompletesLoads) {
+        this.pumpCompletesLoads = pumpCompletesLoads;
+    }
 
     // Reload policy updates and submit/tick run on the same service owner pump,
     // so plain fields suffice (the per-player genSlotCap is the volatile one).
@@ -238,8 +245,10 @@ public class PaperChunkGenerationService {
             // so without this up to generation.concurrency.global of them could be
             // serialized in one tick. The chunk exists now, so it is not serialized here
             // and the request keeps its slot: the pump launches the same load again on a
-            // later tick (onOutOfTime), which completes at once while the chunk is in
-            // memory and finds a tick that has time.
+            // later tick (onOutOfTime, launchWaiting), which finds a tick that has time.
+            // That launch completes at once while the chunk is still in memory, which is
+            // Paper's default (chunks.delay-chunk-unloads-by, 10 s); where a server unloads
+            // at once it is a load from disk, as the client's own next request used to be.
             //
             // It used to be answered with the transient outcome and left to the client's
             // next request. The client asks again about once a second and the loads of one
@@ -347,8 +356,8 @@ public class PaperChunkGenerationService {
 
     /**
      * Pump: a load completed when its thread had no time left for serializing. The entry
-     * keeps its slot, its callbacks and its timeout, and {@link #tick} launches the load
-     * again. An entry that never finds time ends as any load that never completes does,
+     * keeps its slot, its callbacks and its timeout, and {@link #launchWaiting} launches the
+     * load again. An entry that never finds time ends as any load that never completes does,
      * with the timeout's transient outcome. Package-visible for tests.
      */
     void onOutOfTime(PendingGenerationKey key, int cx, int cz, long token) {
@@ -360,14 +369,21 @@ public class PaperChunkGenerationService {
     }
 
     /**
-     * Launch waiting loads again, oldest first, a bounded number a tick. On Paper the pump
-     * is the thread these loads complete on, and a load of a chunk that is in memory
-     * completes inside the call: once that thread's time is spent, a further launch would
-     * only come straight back, so none is made. On Folia the pump's own allowance is never
-     * drawn on (the loads complete on region threads) and the bound is what limits a tick.
+     * Pump, once a tick, AFTER the loaded-chunk probe pass: launch waiting loads again,
+     * oldest first, a bounded number a tick. After the probe, because both draw on the same
+     * allowance and what is loaded around the players comes before far terrain; launched
+     * first, a backlog of finished generations took every tick's time and the probe held its
+     * columns for as long as the backlog lasted.
+     *
+     * <p>On Paper the pump is the thread these loads complete on, and a load of a chunk that
+     * is in memory completes inside the call: once that thread's time is spent, a further
+     * launch would only come straight back, so none is made. On Folia the loads complete on
+     * region threads, each with its own allowance, and the pump's thread is whichever pool
+     * thread ticks the global region, so its allowance says nothing about theirs: there the
+     * bound alone limits a tick.
      */
-    private void relaunchWaiting() {
-        var budget = this.probeBudget;
+    public void launchWaiting() {
+        var budget = this.pumpCompletesLoads ? this.probeBudget : null;
         int launched = 0;
         while (launched < RELAUNCHES_PER_TICK && !this.waitingForTime.isEmpty()
                 && (budget == null || budget.hasRemaining())) {
@@ -437,7 +453,6 @@ public class PaperChunkGenerationService {
      */
     public List<TickSnapshot.GenerationReadyData> tick() {
         this.tickActiveTimeouts();
-        this.relaunchWaiting();
 
         if (this.mainReady.isEmpty()) return List.of();
         var ready = this.mainReady;
@@ -520,8 +535,9 @@ public class PaperChunkGenerationService {
         this.probeBudget = budget;
     }
 
-    /** Finished loads that found no time on their thread and were launched again later
-     *  (one load can count more than once). */
+    /** Completions that found no time on their thread. Each is one finished load that was
+     *  not serialized then; the same load counts again for every later launch that finds
+     *  none either, and the last one before a timeout is not followed by a launch. */
     public long getOutOfTimeCompletions() { return this.outOfTimeCompletions.get(); }
 
     public long getTotalCompleted() { return this.totalCompleted; }
