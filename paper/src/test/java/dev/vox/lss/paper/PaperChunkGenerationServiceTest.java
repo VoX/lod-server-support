@@ -391,34 +391,173 @@ class PaperChunkGenerationServiceTest {
         assertTrue(svc.submitGeneration(a, registration(a), level, 5, 4, 2L));
     }
 
+    /** A thread's time on a clock the test moves: 3 in every 50. */
+    private static final class ThreadTime {
+        final java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong(1_000);
+        final dev.vox.lss.common.processing.ProbeBudget budget =
+                new dev.vox.lss.common.processing.ProbeBudget(this.clock::get, 50, 3);
+
+        ThreadTime(PaperChunkGenerationService svc) { svc.setProbeBudget(this.budget); }
+
+        /** Other work (a loaded-chunk probe, an earlier column) takes exactly what this tick
+         *  has. Not more: an overrun is a debt the next ticks pay first, and a thread in
+         *  debt is rightly given nothing to launch. */
+        void spend() {
+            long started = this.budget.now();
+            this.clock.addAndGet(3);
+            this.budget.charge(this.budget.now() - started);
+        }
+
+        void nextTick() { this.clock.addAndGet(50); }
+    }
+
     /** A finished load is serialized on the thread that owns the chunk, the same work as
-     *  a loaded serve, so it shares that thread's time allowance. With none left the
-     *  outcome is the transient one: the chunk exists now, and the client's next request
-     *  finds it in memory or on disk. */
+     *  a loaded serve, so it shares that thread's time allowance. With none left the chunk
+     *  is not serialized, and the request is not handed back to the client either: it keeps
+     *  its slot and the same load is launched again on a later tick, when the chunk is in
+     *  memory and the thread has time. Handing it back cost a server that masks most of its
+     *  generation: the client asks again once a second, that batch completes in one tick,
+     *  and what did not fit in that tick was thrown back again. */
     @Test
-    void aLoadThatCompletesWhenItsThreadHasNoTimeLeftIsTRANSIENT() {
+    void aLoadThatCompletesWhenItsThreadHasNoTimeLeftWaitsAndIsLaunchedAgain() {
         var svc = new CapturingGenService(config(32, 1, 60));
-        var clock = new java.util.concurrent.atomic.AtomicLong(1_000);
-        var budget = new dev.vox.lss.common.processing.ProbeBudget(clock::get, 50, 3);
-        svc.setProbeBudget(budget);
-        long started = budget.now();
-        clock.addAndGet(5);
-        budget.charge(budget.now() - started);     // the thread's time is spent
-        var level = overworldLevel();
+        var time = new ThreadTime(svc);
+        var level = successWiredLevel();
         UUID a = UUID.randomUUID();
 
-        assertTrue(svc.submitGeneration(a, registration(a), level, 4, 4, 1L));
-        svc.completeAsyncLoad(svc.launches.get(0).key(), level, nmsChunk(), 4, 4, svc.launches.get(0).token());
+        assertTrue(svc.submitGeneration(a, registration(a), level, 0, 0, 1L));   // where successWiredLevel has a chunk
+        var first = svc.launches.get(0);
+        time.spend();
+        svc.completeAsyncLoad(first.key(), level, nmsChunk(), 0, 0, first.token());
 
+        assertEquals(1L, svc.getOutOfTimeCompletions());
+        assertTrue(svc.tick().isEmpty(), "the client is told nothing: no transient outcome, no NOT_GENERATED");
+        assertEquals(1, svc.launches.size(),
+                "on Paper this is the thread the load completes on, and it has no time yet: nothing is launched");
+        assertFalse(svc.submitGeneration(a, registration(a), level, 5, 4, 2L),
+                "the request keeps its slot while it waits (the per-player cap is 1)");
+        assertEquals("submitted=1, completed=0, active=1, timeouts=0, removed=0, null_failures=0, vanished=0",
+                svc.getDiagnostics());
+
+        time.nextTick();
+        assertTrue(svc.tick().isEmpty());
+        assertEquals(2, svc.launches.size(), "a tick with time launches the same load again");
+        var again = svc.launches.get(1);
+        assertEquals(first.key(), again.key());
+        assertEquals(first.token(), again.token(), "the same entry, so the same token");
+        assertSame(level, again.level());
+        assertEquals(Priority.LOW, again.priority());
+
+        svc.completeAsyncLoad(again.key(), level, nmsChunk(), 0, 0, again.token());
         var ready = svc.tick();
         assertEquals(1, ready.size());
-        assertNull(ready.get(0).columnData());
-        assertTrue(ready.get(0).transientFailure(),
-                "no time is never NOT_GENERATED: the chunk exists and the next request finds it");
+        assertNotNull(ready.get(0).columnData(), "served by the second completion");
+        assertEquals(2, svc.launches.size(), "and nothing more is launched");
         assertEquals(1L, svc.getOutOfTimeCompletions());
-        assertEquals(0L, svc.getVanishedFailures(), "not the vanished flavour: nothing was looked up");
-        assertEquals(0L, svc.getNullChunkFailures());
+        assertTrue(svc.submitGeneration(a, registration(a), level, 5, 4, 3L), "the slot is free again");
+    }
+
+    /** A load that finds no time again waits again, and one that never finds any ends as a
+     *  load that never completes does: the timeout's transient outcome, and a free slot. */
+    @Test
+    void aLoadThatNeverFindsTimeEndsWithTheTimeout() {
+        var svc = new CapturingGenService(config(32, 1, 1));     // a timeout of 20 ticks
+        var time = new ThreadTime(svc);
+        var level = overworldLevel();
+        UUID a = UUID.randomUUID();
+        assertTrue(svc.submitGeneration(a, registration(a), level, 4, 4, 1L));
+
+        java.util.List<TickSnapshot.GenerationReadyData> ready = java.util.List.of();
+        int ticks = 0;
+        while (ready.isEmpty() && ticks < 100) {
+            // Something else takes the thread's time before each completion.
+            time.spend();
+            var launch = svc.launches.get(svc.launches.size() - 1);
+            svc.completeAsyncLoad(launch.key(), level, nmsChunk(), 4, 4, launch.token());
+            time.nextTick();
+            ready = svc.tick();
+            ticks++;
+        }
+
+        assertEquals(21, ticks, "the timeout counts from the submission, waiting or not");
+        assertEquals(1, ready.size());
+        assertNull(ready.get(0).columnData());
+        assertTrue(ready.get(0).transientFailure(), "never NOT_GENERATED: the chunk exists");
+        assertEquals("submitted=1, completed=0, active=0, timeouts=1, removed=0, null_failures=0, vanished=0",
+                svc.getDiagnostics());
+        int launches = svc.launches.size();
+        assertEquals(21, launches, "the first launch, then one more in each tick it waited");
+        assertEquals(21L, svc.getOutOfTimeCompletions(), "each of them completed when the time was spent");
+        time.nextTick();
+        assertTrue(svc.tick().isEmpty());
+        assertEquals(launches, svc.launches.size(), "a timed-out entry is not launched again");
         assertTrue(svc.submitGeneration(a, registration(a), level, 5, 4, 2L), "the slot is free again");
+    }
+
+    /** Launching a load that will find no time costs a ticket and a hop, so a tick launches
+     *  a bounded number of the waiting ones, the oldest first. (On Folia this bound is the
+     *  only one: the loads complete on other threads than the pump.) */
+    @Test
+    void aTickLaunchesABoundedNumberOfWaitingLoadsOldestFirst() {
+        var svc = new CapturingGenService(config(64, 64, 60));
+        var time = new ThreadTime(svc);
+        var level = overworldLevel();
+        UUID a = UUID.randomUUID();
+        for (int x = 0; x < 20; x++) {
+            assertTrue(svc.submitGeneration(a, registration(a), level, x, 0, x));
+        }
+        time.spend();
+        for (int x = 0; x < 20; x++) {
+            var launch = svc.launches.get(x);
+            svc.completeAsyncLoad(launch.key(), level, nmsChunk(), x, 0, launch.token());
+        }
+        assertEquals(20L, svc.getOutOfTimeCompletions());
+
+        time.nextTick();
+        svc.tick();
+
+        assertEquals(20 + PaperChunkGenerationService.RELAUNCHES_PER_TICK, svc.launches.size());
+        for (int i = 0; i < PaperChunkGenerationService.RELAUNCHES_PER_TICK; i++) {
+            assertEquals(i, svc.launches.get(20 + i).cx(), "oldest first");
+        }
+        svc.tick();
+        assertEquals(20 + 2 * PaperChunkGenerationService.RELAUNCHES_PER_TICK, svc.launches.size(),
+                "the next tick takes the next ones");
+    }
+
+    /** A waiting load whose player left is not launched again, and when the position is
+     *  requested anew, the old wait does not launch the new entry a second time. */
+    @Test
+    void aWaitingLoadWhosePlayerLeftIsNotLaunchedAgain() {
+        var svc = new CapturingGenService(config(32, 4, 60));
+        var time = new ThreadTime(svc);
+        var level = overworldLevel();
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID();
+        assertTrue(svc.submitGeneration(a, registration(a), level, 4, 4, 1L));
+        var first = svc.launches.get(0);
+        time.spend();
+        svc.completeAsyncLoad(first.key(), level, nmsChunk(), 4, 4, first.token());
+
+        svc.removePlayer(a, registration(a));
+        assertTrue(svc.submitGeneration(b, registration(b), level, 4, 4, 2L), "the same position, a new entry");
+        assertEquals(2, svc.launches.size());
+        svc.onOutOfTime(first.key(), 4, 4, first.token());      // a late hop of the old entry: a stale token
+
+        time.nextTick();
+        svc.tick();
+        assertEquals(2, svc.launches.size(), "the new entry's own load is under way; the old wait launches nothing");
+
+        // The new entry waits in its turn: one launch, although the queue held its key before.
+        var second = svc.launches.get(1);
+        time.spend();
+        svc.completeAsyncLoad(second.key(), level, nmsChunk(), 4, 4, second.token());
+        time.nextTick();
+        svc.tick();
+        assertEquals(3, svc.launches.size());
+        assertEquals(second.token(), svc.launches.get(2).token());
+        time.nextTick();
+        svc.tick();
+        assertEquals(3, svc.launches.size());
     }
 
     @Test

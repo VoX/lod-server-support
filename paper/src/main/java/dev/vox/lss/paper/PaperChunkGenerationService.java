@@ -56,6 +56,10 @@ public class PaperChunkGenerationService {
         final List<GenerationCallback> callbacks = new ArrayList<>();
         int ticksWaiting = 0;
         int timeoutTicks;
+        // The load finished when its thread had no time left for serializing, and is
+        // launched again on a later tick (pump only; see onOutOfTime).
+        ServerLevel level;
+        boolean waitingForTime;
 
         ActiveGeneration(long token) { this.token = token; }
     }
@@ -68,6 +72,14 @@ public class PaperChunkGenerationService {
     // Pump-thread-owned (onChunkReady is scheduled to the pump via the GlobalRegionScheduler;
     // tick() swaps it out on the same thread)
     private List<TickSnapshot.GenerationReadyData> mainReady = new ArrayList<>();
+    // Pump-owned: finished loads waiting for their thread to have time, oldest first. A key
+    // here may be stale (its entry timed out, or its players left); the entry's own flag says.
+    private final java.util.ArrayDeque<PendingGenerationKey> waitingForTime = new java.util.ArrayDeque<>();
+    /** How many waiting loads are launched again in one tick. With x-ray masking about four
+     *  columns fit in a thread's 3 ms, and a launch that finds no time costs a ticket and a
+     *  hop, so there is no use in launching many more than fit; without masking nothing
+     *  waits unless the loaded-chunk probe took the tick. */
+    static final int RELAUNCHES_PER_TICK = 8;
 
     // Reload policy updates and submit/tick run on the same service owner pump,
     // so plain fields suffice (the per-player genSlotCap is the volatile one).
@@ -158,6 +170,7 @@ public class PaperChunkGenerationService {
         if (this.active.size() < this.maxConcurrent && playerActive < this.maxPerPlayerActive) {
             var gen = new ActiveGeneration(++this.nextGenerationToken);
             gen.timeoutTicks = this.timeoutTicks;
+            gen.level = level;
             gen.callbacks.add(new GenerationCallback(playerUuid, registration, submissionOrder));
             this.active.put(key, gen);
             incrementCount(this.perPlayerActiveCount, registration);
@@ -220,16 +233,26 @@ public class PaperChunkGenerationService {
         Error rethrow = null;
         var budget = this.probeBudget;
         if (chunk != null && budget != null && !budget.hasRemaining()) {
-            // This thread has spent its time for serializing loaded chunks. The chunk
-            // exists now whether or not it is serialized here, so the outcome is the
-            // transient one: nothing is answered, the client asks again within a second,
-            // and by then the chunk is served from memory, from disk (it is saved when
-            // this load's ticket goes), or by a load like this one that finds time. With
-            // x-ray masking a column costs most of a millisecond, and a load of a chunk
-            // that is already in memory completes at once, so without this up to
-            // generation.concurrency.global of them could be serialized in one tick.
+            // This thread has spent its time for serializing loaded chunks. With x-ray
+            // masking a column costs most of a millisecond, and loads complete in bursts,
+            // so without this up to generation.concurrency.global of them could be
+            // serialized in one tick. The chunk exists now, so it is not serialized here
+            // and the request keeps its slot: the pump launches the same load again on a
+            // later tick (onOutOfTime), which completes at once while the chunk is in
+            // memory and finds a tick that has time.
+            //
+            // It used to be answered with the transient outcome and left to the client's
+            // next request. The client asks again about once a second and the loads of one
+            // such batch complete together, so a server that masks served what fits in one
+            // tick per second and threw the rest back: with Paper's anti-xray on, a
+            // generating world delivered 2,620 columns in the time 0.24.0 delivered 6,511.
             this.outOfTimeCompletions.incrementAndGet();
-            extracted = new ExtractionOutcome(null, true);
+            try {
+                this.mainThreadScheduler.schedule(() -> onOutOfTime(key, cx, cz, token));
+            } catch (Exception scheduleEx) {
+                LSSLogger.warn("Could not schedule generation callback (plugin shutting down) at " + cx + "," + cz);
+            }
+            return;
         } else if (chunk != null) {
             long started = budget == null ? 0 : budget.now();
             try {
@@ -322,6 +345,41 @@ public class PaperChunkGenerationService {
         onChunkReady(key, columnData, cx, cz, token, false);
     }
 
+    /**
+     * Pump: a load completed when its thread had no time left for serializing. The entry
+     * keeps its slot, its callbacks and its timeout, and {@link #tick} launches the load
+     * again. An entry that never finds time ends as any load that never completes does,
+     * with the timeout's transient outcome. Package-visible for tests.
+     */
+    void onOutOfTime(PendingGenerationKey key, int cx, int cz, long token) {
+        var gen = this.active.get(key);
+        // As in onChunkReady: timed out or cleaned up meanwhile, or a newer entry's key.
+        if (gen == null || gen.token != token || gen.waitingForTime) return;
+        gen.waitingForTime = true;
+        this.waitingForTime.add(key);
+    }
+
+    /**
+     * Launch waiting loads again, oldest first, a bounded number a tick. On Paper the pump
+     * is the thread these loads complete on, and a load of a chunk that is in memory
+     * completes inside the call: once that thread's time is spent, a further launch would
+     * only come straight back, so none is made. On Folia the pump's own allowance is never
+     * drawn on (the loads complete on region threads) and the bound is what limits a tick.
+     */
+    private void relaunchWaiting() {
+        var budget = this.probeBudget;
+        int launched = 0;
+        while (launched < RELAUNCHES_PER_TICK && !this.waitingForTime.isEmpty()
+                && (budget == null || budget.hasRemaining())) {
+            var key = this.waitingForTime.poll();
+            var gen = this.active.get(key);
+            if (gen == null || !gen.waitingForTime) continue;     // a stale key
+            gen.waitingForTime = false;
+            launchAsyncLoad(key, gen.level, key.cx(), key.cz(), gen.token, Priority.LOW);
+            launched++;
+        }
+    }
+
     /** @param transientFailure a null {@code columnData} that must NOT answer the
      *  session-permanent NOT_GENERATED (today: the chunk unloaded in the completion
      *  window — it generated fine and the next declaration re-resolves it). */
@@ -379,6 +437,7 @@ public class PaperChunkGenerationService {
      */
     public List<TickSnapshot.GenerationReadyData> tick() {
         this.tickActiveTimeouts();
+        this.relaunchWaiting();
 
         if (this.mainReady.isEmpty()) return List.of();
         var ready = this.mainReady;
@@ -432,6 +491,7 @@ public class PaperChunkGenerationService {
         this.active.clear();
         this.perPlayerActiveCount.clear();
         this.mainReady.clear();
+        this.waitingForTime.clear();
     }
 
     /** Capture on the service owner; admitted work may still be draining when false. */
@@ -460,7 +520,8 @@ public class PaperChunkGenerationService {
         this.probeBudget = budget;
     }
 
-    /** Finished loads that found no time on their thread and were left to the next request. */
+    /** Finished loads that found no time on their thread and were launched again later
+     *  (one load can count more than once). */
     public long getOutOfTimeCompletions() { return this.outOfTimeCompletions.get(); }
 
     public long getTotalCompleted() { return this.totalCompleted; }
