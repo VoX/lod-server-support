@@ -5,6 +5,9 @@
   "name": "LSS Tests",
   "environment": "*",
   "entrypoints": {
+    "main": [
+      "dev.vox.lss.test.GameTestSetup"
+    ],
     "fabric-gametest": [
       "dev.vox.lss.test.CommandGameTests",
       "dev.vox.lss.test.GenerationLifecycleGameTests",

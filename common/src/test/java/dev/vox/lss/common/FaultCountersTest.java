@@ -96,4 +96,20 @@ class FaultCountersTest {
                 this.logged.toString());
         assertTrue(this.logged.stream().anyMatch(line -> line.contains("could not be described")), this.logged.toString());
     }
+
+    /** A failure inside the game's own save reads as a threat to the world. The line says that
+     *  the chunk was saved all the same, and asks for the report that would get it fixed. */
+    @Test
+    void aSurvivedHookFailureSaysTheChunkItselfIsSafe() {
+        this.counters.record(FaultCounters.Site.SAVE_HOOK, new IllegalStateException("store closed"));
+        this.counters.record(FaultCounters.Site.LOAD_HOOK, new IllegalStateException("store closed"));
+        this.counters.record(FaultCounters.Site.STORE_MAINTENANCE, "checkpoint failed");
+
+        assertEquals(3, this.logged.size());
+        assertTrue(this.logged.get(0).endsWith("Total so far: 1. The chunk itself was saved as usual; only its distant terrain "
+                + "may be out of date. Please report this line."), this.logged.get(0));
+        assertTrue(this.logged.get(1).endsWith("Total so far: 1. The chunk itself loaded as usual. Please report this line."),
+                this.logged.get(1));
+        assertTrue(this.logged.get(2).endsWith("Total so far: 1."), "other sites say nothing more: " + this.logged.get(2));
+    }
 }

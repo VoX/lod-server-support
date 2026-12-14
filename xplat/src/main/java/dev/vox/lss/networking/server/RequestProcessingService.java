@@ -275,7 +275,7 @@ public class RequestProcessingService {
     // still take the disk-read path, as before.
     private static final int MAX_PROBES_PER_TICK_GLOBAL = 2048;
     /** Rotating start index for the lifecycle pass (main thread only) — see the loop comment. */
-    private int probeRotation;
+    private final dev.vox.lss.common.processing.ProbeRotation probeRotation = new dev.vox.lss.common.processing.ProbeRotation();
 
     /** The time the server thread may spend on in-memory serves; see the caps above. */
     private volatile ProbeBudget probeBudget = new ProbeBudget();
@@ -287,12 +287,15 @@ public class RequestProcessingService {
     }
 
     /** The diag line for the time limit on in-memory serves: how many passes it stopped,
-     *  and how many times a request waited a tick for its loaded chunk because of it.
-     *  Null while it has stopped none. */
+     *  how many times a request waited a tick for its loaded chunk because of it, and how
+     *  many ticks a finished generation waited for it. Null while it has stopped nothing. */
     public String probeDiagLineOrNull() {
         long limited = this.probeBudget.cutShortTotal();
-        return limited == 0 ? null : "Loaded serves: time_limited=" + limited
-                + ", waited=" + this.offThreadProcessor.loadedHeldTotal();
+        long generation = this.generationService == null ? 0 : this.generationService.getWaitedForTime();
+        if (limited == 0 && generation == 0) return null;
+        return "Loaded serves: time_limited=" + limited
+                + ", waited=" + this.offThreadProcessor.loadedHeldTotal()
+                + ", generation_waited=" + generation;
     }
     /** Throttle for {@link #serializeProbeContained}'s warn — same 60 s aggregation style as
      *  the disk-timeout warn (a broken foreign mixin fails EVERY probe; per-column lines
@@ -1779,6 +1782,15 @@ public class RequestProcessingService {
             return new SnapshotBuffers(new HashMap<>(), new HashMap<>(), new HashMap<>());
         }
 
+        /** What one player's probe pass found: the columns it serialized, and the loaded
+         *  chunks it had no time for. One call for both, so that the held positions cannot
+         *  be dropped on the way to the router without the probes going with them: a held
+         *  position that does not arrive is read from disk, which is the wrong copy. */
+        void record(UUID player, ProbePass pass) {
+            if (!pass.probes().isEmpty()) this.loadedChunkProbes.put(player, pass.probes());
+            if (!pass.unserved().isEmpty()) this.loadedUnserved.put(player, pass.unserved());
+        }
+
         TickSnapshot toSnapshot(int maxSendQueueSize) {
             return new TickSnapshot(this.playerDimensions, this.loadedChunkProbes, this.loadedUnserved,
                     maxSendQueueSize, false);
@@ -1815,9 +1827,10 @@ public class RequestProcessingService {
         // players would otherwise get zero probe coverage every tick.
         var states = new ArrayList<>(this.players.values());
         int playerCount = states.size();
-        int start = playerCount == 0 ? 0 : Math.floorMod(this.probeRotation++, playerCount);
+        int start = this.probeRotation.start(playerCount);
         for (int i = 0; i < playerCount; i++) {
-            var state = states.get((start + i) % playerCount);
+            int index = (start + i) % playerCount;
+            var state = states.get(index);
             if (!state.hasCompletedHandshake()) continue;
             this.diag.updateQueuePeak(state.getSendQueueSize());
 
@@ -1914,15 +1927,11 @@ public class RequestProcessingService {
             var skipPositions = genReadyPositions != null
                     ? genReadyPositions.get(state.registration()) : null;
             var pass = this.probeLoadedChunks(state, level, skipPositions, globalProbeBudget);
-            var probes = pass.probes();
-            globalProbeBudget -= probes.size();   // charge only actual serializations
-            if (!probes.isEmpty()) {
-                buffers.loadedChunkProbes().put(player.getUUID(), probes);
-            }
+            globalProbeBudget -= pass.probes().size();   // charge only actual serializations
             // The loaded chunks this pass had no time for travel with its probes.
-            if (!pass.unserved().isEmpty()) {
-                buffers.loadedUnserved().put(player.getUUID(), pass.unserved());
-            }
+            buffers.record(player.getUUID(), pass);
+            // The thread's time is shared: the next tick's pass starts where this one ran out of it.
+            if (!pass.unserved().isEmpty()) this.probeRotation.outOfTimeAt(index, !pass.probes().isEmpty());
         }
 
         return new LifecycleResult(buffers, activeCount, toRemove);

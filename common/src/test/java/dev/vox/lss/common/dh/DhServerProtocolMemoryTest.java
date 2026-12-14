@@ -81,4 +81,46 @@ class DhServerProtocolMemoryTest {
         assertNull(DhServerProtocolMemory.known(root, "lan-host:30000"), "the oldest went");
         assertEquals(DhProfile.OFFICIAL_17, DhServerProtocolMemory.known(root, "lan-host:" + (30000 + DhServerProtocolMemory.MAX_SERVERS + extra - 1)), "the newest stayed");
     }
+
+    /** The limit drops the servers used longest ago, not the ones met first: a server joined in
+     *  every run of the game keeps its place however many others come after it. */
+    @Test void aServerUsedInALaterRunIsNotTheFirstToGo() throws Exception {
+        Path directory = root.resolve(DhServerProtocolMemory.DIRECTORY);
+        java.util.function.Function<String, Path> fileOf = address -> directory.resolve(DhReceiptStore.addressHash(address) + ".txt");
+        DhServerProtocolMemory.remember(root, "home.example.org", DhProfile.OFFICIAL_17);
+        Files.setLastModifiedTime(fileOf.apply("home.example.org"), java.nio.file.attribute.FileTime.fromMillis(1_000L));
+        for (int i = 0; i < DhServerProtocolMemory.MAX_SERVERS - 1; i++) {
+            DhServerProtocolMemory.remember(root, "lan-host:" + (30000 + i), DhProfile.OFFICIAL_17);
+            Files.setLastModifiedTime(fileOf.apply("lan-host:" + (30000 + i)), java.nio.file.attribute.FileTime.fromMillis(1_000_000L + i * 1000L));
+        }
+        DhServerProtocolMemory.forgetSeen();            // the next run of the game
+        assertEquals(DhProfile.OFFICIAL_17, DhServerProtocolMemory.known(root, "home.example.org"));
+        DhServerProtocolMemory.remember(root, "home.example.org", DhProfile.OFFICIAL_17);   // it answered in 17 again
+        assertTrue(Files.getLastModifiedTime(fileOf.apply("home.example.org")).toMillis() > 1_000_000_000L,
+                "an unchanged answer still refreshes the file once a run");
+        DhServerProtocolMemory.remember(root, "one-more.example.org", DhProfile.OFFICIAL_16);   // one over the limit
+        DhServerProtocolMemory.forgetSeen();
+        assertEquals(DhProfile.OFFICIAL_17, DhServerProtocolMemory.known(root, "home.example.org"), "the server in use stayed");
+        assertNull(DhServerProtocolMemory.known(root, "lan-host:30000"), "the one used longest ago went");
+    }
+
+    /** Nothing planted at a known name is written through: the temporary file has a name of its
+     *  own, and a link where a server's file belongs is not followed. */
+    @Test void aLinkInPlaceOfAFileIsNeitherReadNorWrittenThrough() throws Exception {
+        DhServerProtocolMemory.remember(root, "play.example.org", DhProfile.OFFICIAL_16);
+        Path file;
+        try (var files = Files.list(root.resolve(DhServerProtocolMemory.DIRECTORY))) { file = files.findFirst().orElseThrow(); }
+        Path victim = Files.writeString(root.resolve("victim.txt"), "17");
+        Files.delete(file);
+        try {
+            Files.createSymbolicLink(file, victim);
+            Files.createSymbolicLink(file.resolveSibling(file.getFileName() + ".tmp"), victim);   // the old temporary name
+        } catch (java.io.IOException | UnsupportedOperationException noLinksHere) {
+            org.junit.jupiter.api.Assumptions.abort("this file system makes no symbolic links");
+        }
+        DhServerProtocolMemory.forgetSeen();
+        assertNull(DhServerProtocolMemory.known(root, "play.example.org"), "a link is not a remembered answer");
+        DhServerProtocolMemory.remember(root, "play.example.org", DhProfile.OFFICIAL_16);
+        assertEquals("17", Files.readString(victim), "the file the links point at is untouched");
+    }
 }

@@ -176,4 +176,34 @@ class ProbeBudgetTest {
         this.budget.noteCutShort();
         assertEquals(2, this.budget.cutShortTotal());
     }
+
+    /** The flag is a plain whole number of microseconds; anything else is no value at all. */
+    @Test
+    void theFlagIsReadAsAPlainDecimalNumber() {
+        assertEquals(null, ProbeBudget.configuredMicros(null), "not set");
+        assertEquals(5_000L, ProbeBudget.configuredMicros(" 5000 "));
+        assertEquals(500L, ProbeBudget.configuredMicros("0500"), "decimal, not octal");
+        assertEquals(0L, ProbeBudget.configuredMicros("0"));
+        assertEquals(null, ProbeBudget.configuredMicros("3ms"));
+        assertEquals(null, ProbeBudget.configuredMicros("1e4"));
+        assertEquals(null, ProbeBudget.configuredMicros(""));
+    }
+
+    /** An operator who sets the flag is told what it came to; a flag that is not set says nothing. */
+    @Test
+    void aFlagThatIsSetSaysWhatItCameTo() {
+        assertEquals(null, ProbeBudget.describeFlag(null));
+        assertEquals("Time limit for sending loaded chunks: off (-Dlss.loadedServeBudgetMicros=0)",
+                ProbeBudget.describeFlag("0"));
+        assertEquals("Time limit for sending loaded chunks: off (-Dlss.loadedServeBudgetMicros=-1)",
+                ProbeBudget.describeFlag("-1"));
+        assertEquals("Time limit for sending loaded chunks: 5000 microseconds per tick (-Dlss.loadedServeBudgetMicros=5000)",
+                ProbeBudget.describeFlag("5000"));
+        assertEquals("Time limit for sending loaded chunks: 25000 microseconds per tick "
+                        + "(-Dlss.loadedServeBudgetMicros=999999; the least is 100 and the most 25000)",
+                ProbeBudget.describeFlag("999999"));
+        assertEquals("Time limit for sending loaded chunks: -Dlss.loadedServeBudgetMicros=3ms is not a whole number of "
+                        + "microseconds; the default of 3000 applies",
+                ProbeBudget.describeFlag("3ms"));
+    }
 }

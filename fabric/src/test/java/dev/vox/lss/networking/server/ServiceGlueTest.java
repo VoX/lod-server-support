@@ -231,16 +231,30 @@ class ServiceGlueTest {
                 "a reused dimension buffer would be repopulated under the processing thread's iteration");
         assertNotSame(tick1.loadedChunkProbes(), tick2.loadedChunkProbes(),
                 "a reused probe buffer would be repopulated under the processing thread's iteration");
-        assertTrue(tick1.playerDimensions().isEmpty() && tick1.loadedChunkProbes().isEmpty(),
+        assertNotSame(tick1.loadedUnserved(), tick2.loadedUnserved(),
+                "a reused held-position buffer would be repopulated under the processing thread's iteration");
+        assertTrue(tick1.playerDimensions().isEmpty() && tick1.loadedChunkProbes().isEmpty()
+                        && tick1.loadedUnserved().isEmpty(),
                 "fresh buffers must start empty — leftovers would resurrect departed players");
 
         var uuid = UUID.randomUUID();
         tick1.playerDimensions().put(uuid, DIM);
         var probes = new Long2ObjectOpenHashMap<LoadedColumnData>();
         probes.put(POS_1, new LoadedColumnData(10, 0, new byte[]{1}, 1));
-        tick1.loadedChunkProbes().put(uuid, probes);
+        // One call records what a probe pass found: its columns, and the loaded chunks it had
+        // no time for. Held positions that do not reach the snapshot are read from disk.
+        var held = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(new long[]{POS_1 + 1});
+        tick1.record(uuid, new RequestProcessingService.ProbePass(probes, held));
+        var nothing = UUID.randomUUID();
+        tick1.record(nothing, new RequestProcessingService.ProbePass(
+                new Long2ObjectOpenHashMap<>(), it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET));
 
         var snapshot = tick1.toSnapshot(7);
+        assertSame(tick1.loadedUnserved(), snapshot.loadedUnserved(),
+                "the held positions travel in the same snapshot as the pass's probes");
+        assertSame(held, snapshot.loadedUnserved().get(uuid));
+        assertFalse(snapshot.loadedChunkProbes().containsKey(nothing) || snapshot.loadedUnserved().containsKey(nothing),
+                "a pass that found nothing leaves no entry");
         assertSame(tick1.playerDimensions(), snapshot.playerDimensions(),
                 "ownership transfer is zero-copy: the populated buffer IS the snapshot's map");
         assertSame(tick1.loadedChunkProbes(), snapshot.loadedChunkProbes(),

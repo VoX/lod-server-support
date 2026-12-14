@@ -1104,4 +1104,86 @@ class RegionProbeSchedulingTest {
         assertNull(state.peekIncomingBatch());
     }
 
+
+    /** The pump's time is one allowance for every player. The first player with loaded chunks
+     *  to serialize can spend a tick's whole share, so the next tick starts after the player
+     *  the time ran out at, and the players who are waiting take turns. A start that only
+     *  moved on by one gave two such players among five a fixed uneven split, and one of two
+     *  neighbours among a hundred nearly everything. */
+    @Test
+    void playersWithLoadedChunksToServeTakeTurnsAtThePump() {
+        service.setRegionizedProbing(false);
+        var clock = new AtomicLong(1_000);
+        service.setProbeBudget(new ProbeBudget(clock::get, 50, 3));
+        var servedFor = new java.util.HashMap<Integer, Integer>();     // by the x each busy player asks for
+        service.setLoadedColumnProbe((level, cx, cz) -> {
+            servedFor.merge(cx, 1, Integer::sum);
+            clock.addAndGet(3);                 // one column is a tick's whole allowance
+            return column(cx, cz);
+        });
+        service.setLoadedChunkCheck((level, cx, cz) -> true);
+        var level = level(Level.OVERWORLD);
+        for (int p = 0; p < 5; p++) {
+            var state = service.registerPlayer(playerIn(UUID.randomUUID(), level), 1);
+            if (p != 1 && p != 3) continue;     // three players want nothing
+            var wanted = new IncomingRequest[30];
+            for (int k = 0; k < wanted.length; k++) wanted[k] = new IncomingRequest(100 + p, k, -1);
+            publish(state, wanted);
+        }
+
+        for (int tick = 0; tick < 20; tick++) {
+            service.tick();
+            clock.addAndGet(50);                // the next tick: the allowance is back
+        }
+
+        assertEquals(10, servedFor.get(101), "twenty ticks, two players waiting: " + servedFor);
+        assertEquals(10, servedFor.get(103), "twenty ticks, two players waiting: " + servedFor);
+    }
+
+    /** The allowance is for serializing. Looking up a position whose chunk is not loaded is not
+     *  charged to it, as on the Fabric twin: players backfilling far terrain ask for hundreds of
+     *  such positions a tick, and their lookups used to spend the pump's time before a loaded
+     *  chunk was served. */
+    @Test
+    void aPositionThatIsNotLoadedCostsThePumpNoTime() {
+        service.setRegionizedProbing(false);
+        var clock = new AtomicLong(1_000);
+        service.setProbeBudget(new ProbeBudget(clock::get, 50, 3));
+        service.setLoadedColumnProbe((level, cx, cz) -> {
+            clock.addAndGet(cx < 5 ? 1 : 2);    // a lookup that finds nothing, or a column
+            return cx < 5 ? null : column(cx, cz);
+        });
+        var uuid = UUID.randomUUID();
+        var state = service.registerPlayer(playerIn(uuid, level(Level.OVERWORLD)), 1);
+        publish(state, new IncomingRequest(1, 1, -1), new IncomingRequest(2, 2, -1),
+                new IncomingRequest(3, 3, -1), new IncomingRequest(4, 4, -1),
+                new IncomingRequest(5, 5, -1), new IncomingRequest(6, 6, -1));
+
+        service.tick();
+
+        var probes = probesInLastSnapshot(uuid);
+        assertNotNull(probes, "four lookups took 4 of an allowance of 3 and were not charged");
+        assertEquals(2, probes.size(), "both loaded chunks behind them are served");
+        assertNull(service.probeDiagLineOrNull(), "and the pass was not cut short");
+    }
+
+    /** A loaded chunk whose serialization fails returns nothing too, but it took the time of one. */
+    @Test
+    void aSerializationThatFailsIsStillCharged() {
+        service.setRegionizedProbing(false);
+        var clock = new AtomicLong(1_000);
+        service.setProbeBudget(new ProbeBudget(clock::get, 50, 3));
+        service.setLoadedColumnProbe((level, cx, cz) -> {
+            if (cx == 1) { clock.addAndGet(PaperRequestProcessingService.LOOKUP_NANOS); return null; }
+            return column(cx, cz);
+        });
+        service.setLoadedChunkCheck((level, cx, cz) -> true);
+        var uuid = UUID.randomUUID();
+        var state = service.registerPlayer(playerIn(uuid, level(Level.OVERWORLD)), 1);
+        publish(state, new IncomingRequest(1, 1, -1), new IncomingRequest(2, 2, -1));
+
+        service.tick();
+
+        assertTrue(heldInLastSnapshot(uuid, 2, 2), "the failed column spent the tick's time: the next one waits");
+    }
 }
