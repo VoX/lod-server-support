@@ -264,8 +264,8 @@ public class PaperRequestProcessingService {
 
     /** The diag line for the time limit on in-memory serves: how many passes it stopped,
      *  how many times a request waited a tick for its loaded chunk because of it, and how
-     *  many finished generations found no time and were left to the next request. Null
-     *  while it has stopped nothing. */
+     *  many times a finished generation found no time and was put off to a later tick (one
+     *  generation can count more than once). Null while it has stopped nothing. */
     public String probeDiagLineOrNull() {
         long limited = this.probeBudget.cutShortTotal();
         long generation = this.generationService == null ? 0 : this.generationService.getOutOfTimeCompletions();
@@ -2193,6 +2193,10 @@ public class PaperRequestProcessingService {
         // take and route with reduced probe coverage (release-review finding 1).
         tickV16Compat();
         var lifecycle = processPlayerLifecycle(generationReady);
+        // Finished generations that are waiting for time take their turn after the probe
+        // pass above: both draw on this thread's allowance, and what is loaded around the
+        // players comes before far terrain.
+        if (this.generationService != null) this.generationService.launchWaiting();
 
         if (lifecycle.toRemove != null) {
             for (UUID uuid : lifecycle.toRemove) {
