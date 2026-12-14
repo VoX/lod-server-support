@@ -161,7 +161,7 @@ class FarPlayerRenderSourceContractTest {
                 tree + ": the skin submission is never lifted, the lift and the overlay gate use the CAMERA distance, overlays are gated");
         // Wings and held things are no shells: they are lifted only on the camera's side of the
         // body and drawn a step further behind it; what is worn on the head stays a shell; a
-        // mount is lifted as far as its rider's leggings; a boat's rider sits along the boat
+        // mount is lifted with the armor of riders in full armor; a boat's rider sits along the boat
         // (2026-12-13, the far-player visual pass: wings covered a far player who faced the
         // camera, a block held behind the body was drawn across it, leg armor showed through
         // the side of a boat, and a rider who looked aside sat twisted in the boat). The
@@ -206,7 +206,13 @@ class FarPlayerRenderSourceContractTest {
                         && src.contains("needed = true; // not known: as every release before")
                         && src.contains("return liftNeeded() ? (float) Math.clamp(distance * distance * 6e-6, 0.02, 4.0) : 0.0f;")
                         && src.contains("System.getProperty(\"lss.farPlayerLift\", \"auto\")")
-                        && src.contains("byte parts = cameraDistance <= OVERLAY_MAX_DISTANCE_BLOCKS || !liftNeeded()"),
+                        && src.contains("byte parts = cameraDistance <= OVERLAY_MAX_DISTANCE_BLOCKS || !liftNeeded()")
+                        // and the game's own 1/4096 pull on armor and wings is taken back
+                        && src.contains("if (uniformPull < 0.0f && lift <= 0.0f) {")
+                        && src.contains("boolean layered = tier == 0 || tier == 1 || model instanceof ElytraModel;")
+                        && src.contains("delegate.submitModel(model, state, layered ? unlayered(poseStack) : poseStack, renderType,")
+                        && src.contains("private static final float UNLAYER = 4096.0f / 4095.0f;")
+                        && src.contains("pose.pose().scaleLocal(UNLAYER);"),
                 tree + ": far armor is lifted only where the depth buffer needs it, and the overlay gate follows");
         assertTrue(count(src, "seatInBoat(proxy, mount.entity);") == 2
                         && src.contains("if (!(vehicle instanceof AbstractBoat) || proxy.getVehicle() != vehicle) return;")

@@ -821,9 +821,11 @@ public final class FarPlayerRenderer {
      * one: its depth buffer is 32-bit float and REVERSED (the far plane at 0), which keeps a
      * relative precision of about one part in ten million at every distance, a ten-thousandth
      * of a block at 450 blocks, wherever the device maps depth to 0..1 (every Vulkan device;
-     * OpenGL from 4.5, or with ARB_clip_control). There nothing fights, and what is not lifted
-     * is drawn where it is: no shell in front of a face, no wings over a chest, no armor
-     * through a mount (decisions review of 2026-12-13, checked in pictures with the lift off).
+     * OpenGL with ARB_clip_control). There nothing fights, and what is not lifted is drawn
+     * where it is: no shell in front of a face, no wings over a chest, no armor through a
+     * mount (decisions review of 2026-12-13, checked in pictures with the lift off). The
+     * game's own armor render type pulls a little too, and that is taken back as well
+     * ({@code LiftedSubmitCollector.unlayered}).
      * Where depth runs -1..1 (OpenGL without clip control, which is macOS) reversing gains
      * nothing, and the lift stays.
      */
@@ -1122,6 +1124,20 @@ public final class FarPlayerRenderer {
             return scratch;
         }
 
+        /** The game's armor render types draw everything 1/4096 of its distance nearer the
+         *  camera (their "view offset" layering, there to keep armor off skin on an old depth
+         *  buffer). Up close that is nothing. At 1000 blocks it is a quarter of a block, which
+         *  brings wings over a chest, and from 2300 blocks a helmet's far wall before the face:
+         *  the faults of the lift, further out. Where nothing is lifted this takes it back. */
+        private static final float UNLAYER = 4096.0f / 4095.0f;
+
+        private PoseStack unlayered(PoseStack poseStack) {
+            PoseStack.Pose pose = scratch.last();
+            pose.set(poseStack.last());
+            pose.pose().scaleLocal(UNLAYER);
+            return scratch;
+        }
+
         /** Whether a model that is no armor (tier 2) is behind the body: wings by where the
          *  back faces, a skull never, anything else by where its own space starts. */
         private boolean modelIsBehind(Model<?> model, org.joml.Matrix4fc pose) {
@@ -1179,6 +1195,14 @@ public final class FarPlayerRenderer {
                                     int lightCoords, int overlayCoords, int tintedColor,
                                     UvMapping uvMapping, int outlineColor) {
             int tier = tierOf(model, renderType);
+            if (uniformPull < 0.0f && lift <= 0.0f) {
+                // Nothing is lifted on this device. Armor and wings are drawn exactly where they
+                // are: the pull of the game's own render type is taken back (unlayered).
+                boolean layered = tier == 0 || tier == 1 || model instanceof ElytraModel;
+                delegate.submitModel(model, state, layered ? unlayered(poseStack) : poseStack, renderType,
+                    lightCoords, overlayCoords, tintedColor, uvMapping, outlineColor);
+                return;
+            }
             boolean behind = tier == 2 && uniformPull < 0.0f && modelIsBehind(model, poseStack.last().pose());
             PoseStack pose = lifted(poseStack, tier, behind);
             delegate.submitModel(model, state, pose, farSideCulled(culledShells, renderType, pose != poseStack),
