@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "reference_commit": "b894e7b3a032df4d4812af8b083eb08995df6d7a",
+  "reference_commit": "c69b20eb5b3384ff2a52057432ad423f8af867f0",
   "adapted": [
     ".github/line.env",
     ".github/workflows/build.yml",
