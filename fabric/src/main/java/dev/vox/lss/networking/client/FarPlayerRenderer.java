@@ -149,7 +149,9 @@ public final class FarPlayerRenderer {
     /** Fold (e): the skin OVERLAY layers (jacket/sleeves/pants 1/64 block, hat 1/32 above the
      *  body) share the body's render type, so they cannot be depth-lifted like armor; past
      *  ~80 blocks their gap is under two depth steps and they z-fight the body — beyond this
-     *  the proxy shows the base skin only (the cape bit still rides with an elytra). */
+     *  the proxy shows the base skin only (the cape bit still rides with an elytra). Only where
+     *  the depth buffer needs the lift at all ({@link #liftNeeded}): where it does not, nothing
+     *  fights, and the overlay layers are drawn at every distance. */
     private static final double OVERLAY_MAX_DISTANCE_BLOCKS = 80.0;
     private static final EquipmentSlot[] ARMOR_EQUIPMENT_SLOTS = {EquipmentSlot.HEAD, EquipmentSlot.CHEST,
             EquipmentSlot.LEGS, EquipmentSlot.FEET};
@@ -651,7 +653,7 @@ public final class FarPlayerRenderer {
         // The mount's own layers are not separated from each other (a uniform lift cannot, and
         // their shells are thicker). The whole mount is lifted with its rider's armor, so that
         // a boat's side still hides the legs in it (LiftedSubmitCollector's comment).
-        float mountPull = mountLiftBlocks(armorLiftBlocks(mountDistance), mount.entity, proxy);
+        float mountPull = mountLiftBlocks(armorLiftBlocks(mountDistance), wireVehicle.typeIdentity(), mount.entity, proxy);
         dispatcher.submit(vState, cameraState, mx, my, mz, poseStack,
                 mountPull > 0.0f ? LiftedSubmitCollector.uniform(collector, mountPull, mountDistance) : collector);
         return 1;
@@ -803,11 +805,49 @@ public final class FarPlayerRenderer {
         return frustum.isVisible(box);
     }
 
+    /** {@code -Dlss.farPlayerLift}: {@code on} lifts far armor always, {@code off} never; anything
+     *  else (the default) lifts where the depth buffer needs it ({@link #liftNeeded}). */
+    private static final String LIFT_SWITCH = System.getProperty("lss.farPlayerLift", "auto");
+    /** Decided at the first far player drawn, on the render thread: the device does not change. */
+    private static Boolean liftNeeded;
+
+    /**
+     * Whether far armor has to be lifted at all (LINE FLAVOR, 26.2 and later). The lift is
+     * there because a 24-bit depth buffer behind the game's near plane cannot tell a 1/16-block
+     * shell from the skin under it past about 160 blocks. This line's game does not draw with
+     * one: its depth buffer is 32-bit float and REVERSED (the far plane at 0), which keeps a
+     * relative precision of about one part in ten million at every distance, a ten-thousandth
+     * of a block at 450 blocks, wherever the device maps depth to 0..1 (every Vulkan device;
+     * OpenGL from 4.5, or with ARB_clip_control). There nothing fights, and what is not lifted
+     * is drawn where it is: no shell in front of a face, no wings over a chest, no armor
+     * through a mount (decisions review of 2026-12-13, checked in pictures with the lift off).
+     * Where depth runs -1..1 (OpenGL without clip control, which is macOS) reversing gains
+     * nothing, and the lift stays.
+     */
+    static boolean liftNeeded() {
+        Boolean needed = liftNeeded;
+        if (needed == null) {
+            if ("on".equalsIgnoreCase(LIFT_SWITCH)) needed = true;
+            else if ("off".equalsIgnoreCase(LIFT_SWITCH)) needed = false;
+            else {
+                try {
+                    needed = !com.mojang.blaze3d.systems.RenderSystem.getDevice().getDeviceInfo().isZZeroToOne();
+                } catch (Throwable unknown) {
+                    needed = true; // not known: as every release before
+                }
+            }
+            liftNeeded = needed;
+            LSSLogger.info("Far players: armor lift " + (needed ? "on" : "off")
+                    + " (-Dlss.farPlayerLift=" + LIFT_SWITCH + ")");
+        }
+        return needed;
+    }
+
     /** Fold (e): the lift for {@link LiftedSubmitCollector} — about five 24-bit depth steps at
      *  distance {@code distance}, floored where steps are tiny and capped where the far plane
-     *  is near. */
+     *  is near. Nothing where the depth buffer needs no help ({@link #liftNeeded}). */
     private static float armorLiftBlocks(double distance) {
-        return (float) Math.clamp(distance * distance * 6e-6, 0.02, 4.0);
+        return liftNeeded() ? (float) Math.clamp(distance * distance * 6e-6, 0.02, 4.0) : 0.0f;
     }
 
     /** The render type a lifted armor model is drawn with: the face-culling twin of the one the
@@ -821,7 +861,10 @@ public final class FarPlayerRenderer {
      *  under riders in full armor, every one of them; as far as leggings when they sit on it
      *  (every living mount), as far as outer armor when they sit in it. The tier factors are
      *  the lift's own: leggings tier 0, outer armor tier 1. */
-    private static float mountLiftBlocks(float lift, Entity mount, Proxy rider) {
+    private static float mountLiftBlocks(float lift, String mountType, Entity mount, Proxy rider) {
+        // The game's own mounts only: one from a mod may be drawn by a renderer that expects
+        // the game's own collector or buffers, and it drew unlifted in every release before.
+        if (!mountType.startsWith("minecraft:")) return 0.0f;
         boolean everyRiderInFullArmor = rider.inFullArmor();
         for (Entity passenger : mount.getPassengers()) {
             everyRiderInFullArmor &= passenger instanceof Proxy other && other.inFullArmor();
@@ -1459,7 +1502,7 @@ public final class FarPlayerRenderer {
             // the same CAPE bit and the cape layer bails on an elytra chest, so the full byte is
             // safe exactly then. (Avatar owns the accessor on this line.)
             boolean elytra = this.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA);
-            byte parts = cameraDistance <= OVERLAY_MAX_DISTANCE_BLOCKS // camera basis: depth resolution is the camera's
+            byte parts = cameraDistance <= OVERLAY_MAX_DISTANCE_BLOCKS || !liftNeeded() // camera basis: depth resolution is the camera's
                     ? (byte) (elytra ? 0x7F : 0x7E)
                     : (byte) (elytra ? 0x01 : 0x00); // fold (e): base skin only past the overlay range
             this.getEntityData().set(DATA_PLAYER_MODE_CUSTOMISATION, parts);
