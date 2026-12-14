@@ -128,8 +128,12 @@ class FarPlayerRenderSourceContractTest {
                 tree + ": glide flag/ticks, swim amount and the water flag must be faked per tick on the proxy");
         // Fold (e): armor/held items are depth-lifted through the wrapping buffer source (the
         // skin's own type passes through), the overlay layers are distance-gated.
-        assertEquals(2, count(src, "armorLiftBlocks(cameraDistance), proxy.liftTiers, proxy.culledShells), light);"),
+        assertEquals(2, count(src, "armorLiftBlocks(cameraDistance), proxy.liftTiers, proxy.culledShells,"),
                 tree + ": the armor lift is sized from the CAMERA distance (port-review fold h)");
+        assertEquals(2, count(src, "position.z - cameraPosition.z, proxy.bodyAxis(),"),
+                tree + ": both proxy draws must hand the body's axis to the lifting buffer source");
+        assertEquals(2, count(src, "proxy.wingsType, proxy.wingsBehind(position, cameraPosition)), light);"),
+                tree + ": both proxy draws must hand over the wings' render type and side");
         assertEquals(2, count(src, "new LiftedBufferSource(bufferSource, skinRenderType(dispatcher, proxy),"),
                 tree + ": both proxy draws must go through the lifting buffer source");
         assertTrue(src.contains("if (type == skinType) return delegate.getBuffer(type);")
@@ -154,6 +158,48 @@ class FarPlayerRenderSourceContractTest {
                         && src.contains("return culledShells.getOrDefault(requested, requested);")
                         && src.contains("culledShells.clear();"),
                 tree + ": a lifted armor shell must be drawn with back faces culled");
+        // Wings and held things are no shells: every corner of what is not armor is lifted only
+        // on the camera's side of the body's axis and drawn a step further behind it; a mount
+        // is lifted as far as its rider's leggings; a boat's rider sits along the boat
+        // (2026-12-13, the far-player visual pass: wings covered a far player who faced the
+        // camera, a block held behind the body was drawn across it, leg armor showed through
+        // the side of a boat, and a rider who looked aside sat twisted in the boat). The
+        // arithmetic is FarPlayerDepthOrder, with its own test.
+        assertTrue(src.contains("return tier == 2 && axisDirection != null")
+                        && src.contains("? new LiftingConsumer(buffer, nearer, lift, axisX, axisY, axisZ, axisDirection)")
+                        && src.contains(": new LiftingConsumer(buffer, nearer);")
+                        && src.contains("boolean further = everyCornerFurther || (axisDirection != null")
+                        && src.contains("&& FarPlayerDepthOrder.behindAxis(x, y, z, axisX, axisY, axisZ,")
+                        && src.contains("axisDirection[0], axisDirection[1], axisDirection[2], 0.0));")
+                        && src.contains("float f = FarPlayerDepthOrder.scale(length, step, true);")
+                        // Wings as a whole, by where the back faces.
+                        && src.contains("if (type == wingsType) {")
+                        && src.contains("return wingsBehind ? LiftingConsumer.further(buffer, lift) : new LiftingConsumer(buffer, nearer);")
+                        && src.contains("ResourceLocation wings = skin.elytraTexture() != null ? skin.elytraTexture()")
+                        && src.contains(": skin.capeTexture() != null ? skin.capeTexture() : PLAIN_WINGS;")
+                        && src.contains("wingsType = RenderType.armorCutoutNoCull(wings);")
+                        && src.contains("double[] back = FarPlayerDepthOrder.backDirection(this.yBodyRot, tipped);")
+                        && src.contains("return !FarPlayerDepthOrder.facesCamera(back[0], back[1], back[2],")
+                        && src.contains("return FarPlayerDepthOrder.glideAxis(this.yBodyRot, this.getXRot(), ticks * ticks / 100.0f);")
+                        && src.contains("return this.getPose() == Pose.SWIMMING ? null : UPRIGHT;"),
+                tree + ": what is not armor must go behind the body where it is behind the body's axis");
+        assertTrue(src.contains("mountLift > 0.0f ? LiftedBufferSource.uniform(bufferSource, mountLift) : bufferSource,")
+                        && src.contains("float mountLift = mountLiftBlocks(armorLiftBlocks(Math.sqrt(mx * mx + my * my + mz * mz)),")
+                        && src.contains("wireVehicle.typeIdentity(), mount.entity, proxy);")
+                        && src.contains("if (!mountType.startsWith(\"minecraft:\")) return 0.0f;")
+                        && src.contains("if (uniform) return new LiftingConsumer(delegate.getBuffer(type), lift);")
+                        && src.contains("return FarPlayerDepthOrder.mountLiftBlocks(lift, lift * (1.0f + 0.8f * 1),")
+                        && src.contains("!(mount instanceof net.minecraft.world.entity.LivingEntity), everyRiderInFullArmor);")
+                        && src.contains("boolean everyRiderInFullArmor = rider.inFullArmor();")
+                        && src.contains("everyRiderInFullArmor &= passenger instanceof Proxy other && other.inFullArmor();")
+                        && src.contains("return armored(EquipmentSlot.HEAD) && armored(EquipmentSlot.CHEST)")
+                        && src.contains("&& armored(EquipmentSlot.LEGS) && armored(EquipmentSlot.FEET);")
+                        && src.contains("return this.getItemBySlot(slot).getItem() instanceof ArmorItem armor && armor.getEquipmentSlot() == slot;"),
+                tree + ": a mount is lifted only under riders in full armor: as far as leggings under them, as outer armor around them");
+        assertTrue(count(src, "seatInBoat(proxy, mount.entity);") == 2
+                        && src.contains("if (!(vehicle instanceof Boat) || proxy.getVehicle() != vehicle) return;")
+                        && src.contains("float head = FarPlayerDepthOrder.boatHeadYaw(body, proxy.getYHeadRot());"),
+                tree + ": a boat's rider sits along the boat, every rider of it");
         // Fold (D1): the pass runs above a sentinel pose and every containment restores to it.
         assertTrue(src.contains("passMark = poseStack == null ? null : markPose(poseStack);")
                         && src.contains("if (passMark != null) unwindPose(poseStack, passMark);")
