@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
@@ -99,6 +100,39 @@ class ChunkHookContainmentTest {
 
         assertEquals(before + 1, count(FaultCounters.Site.SAVE_HOOK), "premise: the hook failed past the hash");
         assertEquals(0, detector.entryCount(), "the hash it stored is forgotten, so the next save marks");
+    }
+
+    /** A hash that dies with an Error is not one of the failures the change detector
+     *  turns into "changed" itself (it catches exceptions). Dropping the baseline and
+     *  waiting for the chunk's next save is not enough then: a chunk that is saved
+     *  because it unloads has no next save, and its next load takes the edited content
+     *  as the baseline. So the hook marks the column and drops its store row at once,
+     *  as it does for any save it could not judge. */
+    @Test
+    void aHashThatDiesWithAnErrorStillMarksTheChunkAndDropsItsStoreRow() {
+        long before = count(FaultCounters.Site.SAVE_HOOK);
+        var detector = new DirtyContentFilter((level, chunk, cx, cz) -> {
+            throw new LinkageError("the anti-xray binding found another class");
+        });
+        var tracker = new dev.vox.lss.common.tracking.DirtyColumnTracker();
+        var store = mock(dev.vox.lss.common.store.LodStoreService.class);
+        var level = mock(ServerLevel.class, withSettings().stubOnly());
+        when(level.dimension()).thenReturn(Level.OVERWORLD);
+        var chunk = chunk();
+        when(chunk.getPos()).thenReturn(new ChunkPos(4, 9));
+        var service = mock(RequestProcessingService.class, withSettings().stubOnly());
+        when(service.settingsConfig()).thenReturn(new LSSServerConfig());
+        when(service.hasEverRegisteredPlayer()).thenReturn(true);
+        when(service.getDirtyContentFilter()).thenReturn(detector);
+        when(service.getDirtyTracker()).thenReturn(tracker);
+        when(service.getLodStore()).thenReturn(store);
+
+        assertDoesNotThrow(() -> ServerReceiverGlue.onChunkSaveData(level, chunk, service));
+
+        long packed = dev.vox.lss.common.PositionUtil.packPosition(4, 9);
+        assertEquals(before + 1, count(FaultCounters.Site.SAVE_HOOK), "the failure is counted");
+        assertTrue(tracker.isPending("minecraft:overworld", packed), "the column is marked: its clients are told");
+        org.mockito.Mockito.verify(store).delete("minecraft:overworld", packed);
     }
 
     @Test
