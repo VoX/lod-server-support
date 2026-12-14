@@ -1707,6 +1707,10 @@ class DhClientSessionTest {
         capture(codec(s).encode(new DhMessage.SessionConfig(DhMessage.GeneratorPlan.DISABLED,0,0,0,0,0,false,0,true,32,10,500)),System.nanoTime()).receive();
         pumpUntil(()->read(s,SESSION,"config")!=null,"the config was not taken");
         assertTrue(active(s));
+        // The session takes the config and then remembers the protocol, on the thread that
+        // received it: this thread can see the config a moment before the memory (seen once
+        // on a CI runner, 2026-12-14).
+        pumpUntil(()->dev.vox.lss.common.dh.DhServerProtocolMemory.known(ColumnCacheStore.cacheRoot(),minecraft.server.ip)!=null,"the protocol was not remembered");
         assertEquals(DhProfile.OFFICIAL_16,dev.vox.lss.common.dh.DhServerProtocolMemory.known(ColumnCacheStore.cacheRoot(),minecraft.server.ip));
         assertTrue(notices.isEmpty());
     }
