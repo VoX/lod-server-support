@@ -254,7 +254,8 @@ public class PaperChunkGenerationService {
             // next request. The client asks again about once a second and the loads of one
             // such batch complete together, so a server that masks served what fits in one
             // tick per second and threw the rest back: with Paper's anti-xray on, a
-            // generating world delivered 2,620 columns in the time 0.24.0 delivered 6,511.
+            // generating world delivered 2,620 columns in the time it delivers 6,530 now (and
+            // 6,511 with the limit switched off).
             this.outOfTimeCompletions.incrementAndGet();
             try {
                 this.mainThreadScheduler.schedule(() -> onOutOfTime(key, cx, cz, token));
