@@ -477,7 +477,7 @@ public final class FarPlayerRenderer {
                                 position.y - cameraPosition.y,
                                 position.z - cameraPosition.z,
                                 sample.yaw(), partialTick, poseStack, new LiftedBufferSource(bufferSource, skinRenderType(dispatcher, proxy),
-                                        armorLiftBlocks(cameraDistance), proxy.liftTiers), light);
+                                        armorLiftBlocks(cameraDistance), proxy.liftTiers, proxy.culledShells), light);
                         drawn++;
                     } else {
                         culled++;
@@ -503,7 +503,7 @@ public final class FarPlayerRenderer {
                                 position.y - cameraPosition.y,
                                 position.z - cameraPosition.z,
                                 sample.yaw(), partialTick, poseStack, new LiftedBufferSource(bufferSource, skinRenderType(dispatcher, proxy),
-                                        armorLiftBlocks(cameraDistance), proxy.liftTiers), light);
+                                        armorLiftBlocks(cameraDistance), proxy.liftTiers, proxy.culledShells), light);
                         drawn++;
                     } else {
                         culled++;
@@ -824,6 +824,13 @@ public final class FarPlayerRenderer {
 
     /** Fold (e): the lift for {@link LiftedBufferSource} — about five 24-bit depth steps at
      *  distance {@code d}, floored where steps are tiny and capped where the far plane is near. */
+    /** The render type a lifted armor model is drawn with: the face-culling twin of the one the
+     *  armor layer asked for, where there is one (plain armor; trims, glint and anything else
+     *  keep theirs). */
+    static RenderType farSideCulled(Map<RenderType, RenderType> culledShells, RenderType requested) {
+        return culledShells.getOrDefault(requested, requested);
+    }
+
     private static float armorLiftBlocks(double distance) {
         return (float) Math.clamp(distance * distance * 6e-6, 0.02, 4.0);
     }
@@ -877,25 +884,39 @@ public final class FarPlayerRenderer {
      * through untouched — body and overlay cubes share it — so the 1/64-block overlay layers
      * are gated by {@link #OVERLAY_MAX_DISTANCE_BLOCKS} instead. Mounts are not wrapped: a
      * uniform lift cannot separate a mount's own layers, and their shells are thicker.
+     *
+     * <p>THE FAR SIDE OF A LIFTED SHELL IS NOT DRAWN (2026-12-13, seen in the trailer: a far
+     * player in a helmet had no face). Vanilla draws armor without face culling, so every armor
+     * box is drawn inside out as well: its far wall, seen from within. Up close that wall is
+     * behind the body and the depth test hides it. The lift moves the whole box toward the
+     * camera, the far wall with it, and the pull grows with the square of the distance: a
+     * helmet (tier 1) is pulled more than half a block from about 220 blocks out, which is more
+     * than a head is deep, so the helmet's far wall then stands in FRONT of the face and
+     * shows through every opening of the near wall (at about 150 blocks the same holds for
+     * the thinner body and limbs, where chainmail has holes). So an armor render type is
+     * requested as its face-culling twin ({@link #farSideCulled}, the map is built beside the
+     * tiers): the walls that face the camera are all that is ever seen of a shell around a body.
      */
     private static final class LiftedBufferSource implements MultiBufferSource {
         private final MultiBufferSource delegate;
         private final RenderType skinType;
         private final float lift;
         private final Map<RenderType, Integer> tiers;
+        private final Map<RenderType, RenderType> culledShells;
 
         LiftedBufferSource(MultiBufferSource delegate, RenderType skinType, float lift,
-                           Map<RenderType, Integer> tiers) {
+                           Map<RenderType, Integer> tiers, Map<RenderType, RenderType> culledShells) {
             this.delegate = delegate;
             this.skinType = skinType;
             this.lift = lift;
             this.tiers = tiers;
+            this.culledShells = culledShells;
         }
 
         @Override
         public VertexConsumer getBuffer(RenderType type) {
-            VertexConsumer buffer = delegate.getBuffer(type);
-            if (type == skinType) return buffer;
+            if (type == skinType) return delegate.getBuffer(type);
+            VertexConsumer buffer = delegate.getBuffer(farSideCulled(culledShells, type));
             // Fold (e2): TIERED lift — the pieces that overlap each other (leggings under a
             // chestplate, boots over leggings, a shield against the chest) are ~1/32 block apart
             // and would still fight under one uniform lift; tier 0 = inner armor model, 1 = outer
@@ -1106,6 +1127,8 @@ public final class FarPlayerRenderer {
         final Component farName;
         /** Fold (e2): render type -> lift tier for this proxy's equipment (refreshLiftTiers). */
         final Map<RenderType, Integer> liftTiers = new IdentityHashMap<>();
+        /** Armor render type -> the same texture with face culling (refreshLiftTiers). */
+        final Map<RenderType, RenderType> culledShells = new IdentityHashMap<>();
         private int maxRenderDistanceBlocks = 16384;
         private Vec3 lastWalkPosition;
         private int lastWalkTick = Integer.MIN_VALUE;
@@ -1202,6 +1225,7 @@ public final class FarPlayerRenderer {
          *  apply from the equipment the wire just set; identity-keyed. */
         private void refreshLiftTiers() {
             liftTiers.clear();
+            culledShells.clear();
             liftTiers.put(Sheets.armorTrimsSheet(true), 1);
             liftTiers.put(Sheets.armorTrimsSheet(false), 1);
             liftTiers.put(RenderType.armorEntityGlint(), 1);
@@ -1210,6 +1234,10 @@ public final class FarPlayerRenderer {
                     boolean inner = slot == EquipmentSlot.LEGS;
                     for (ArmorMaterial.Layer layer : armor.getMaterial().value().layers()) {
                         liftTiers.put(RenderType.armorCutoutNoCull(layer.texture(inner)), inner ? 0 : 1);
+                        // Same texture, same cutout, back faces culled: the shell's far wall
+                        // is not drawn (LiftedBufferSource).
+                        culledShells.put(RenderType.armorCutoutNoCull(layer.texture(inner)),
+                                RenderType.entityCutout(layer.texture(inner)));
                     }
                 }
             }
