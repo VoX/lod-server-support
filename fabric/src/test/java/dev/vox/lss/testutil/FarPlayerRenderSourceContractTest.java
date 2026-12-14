@@ -144,6 +144,16 @@ class FarPlayerRenderSourceContractTest {
         // through the wrapping submit collector, which scales every non-skin submit's POSE
         // toward the camera (the skin's own type passes through with the original pose); the
         // overlay layers are distance-gated. Mounts are submitted through the bare collector.
+        // A lifted shell is drawn without its far side (2026-12-13: a far player in a helmet
+        // had no face from about 220 blocks out, because the helmet's far wall was pulled in
+        // front of it). The twin is the same texture with face culling, the swap happens only
+        // for a submission that was lifted, and ordered sub-collectors carry the map along.
+        assertTrue(src.contains("culledShells.put(RenderTypes.armorCutoutNoCull(layer.getTextureLocation(layerType)),")
+                        && src.contains("RenderTypes.entityCutout(layer.getTextureLocation(layerType)));")
+                        && src.contains("farSideCulled(culledShells, type, pose != poseStack)")
+                        && src.contains("return lifted ? culledShells.getOrDefault(requested, requested) : requested;")
+                        && src.contains("culledShells.clear();"),
+                tree + ": a lifted armor shell must be drawn with back faces culled");
         assertTrue(src.contains("new LiftedSubmitCollector(collector, skinRenderType(dispatcher, proxy),"),
                 tree + ": the proxy draw must go through the lifting submit collector");
         assertTrue(src.contains("poseStack,\n                collector); // fold (e): mounts are NOT lifted"),

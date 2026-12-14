@@ -548,7 +548,7 @@ public final class FarPlayerRenderer {
                 position.z - cameraPosition.z,
                 poseStack,
                 new LiftedSubmitCollector(collector, skinRenderType(dispatcher, proxy),
-                        armorLiftBlocks(cameraDistance), proxy.liftTiers));
+                        armorLiftBlocks(cameraDistance), proxy.liftTiers, proxy.culledShells));
         return renderState.lightCoords;
     }
 
@@ -768,6 +768,13 @@ public final class FarPlayerRenderer {
     /** Fold (e): the lift for {@link LiftedSubmitCollector} — about five 24-bit depth steps at
      *  CAMERA distance {@code d} (the depth buffer's basis — freecam/replay), floored where steps
      *  are tiny and capped where the far plane is near. */
+    /** The render type a lifted armor model is drawn with: the face-culling twin of the one the
+     *  armor layer asked for, where there is one (plain armor; trims and anything else keep
+     *  theirs). Unlifted, the request stands: nothing has moved, and vanilla's way is right. */
+    static RenderType farSideCulled(Map<RenderType, RenderType> culledShells, RenderType requested, boolean lifted) {
+        return lifted ? culledShells.getOrDefault(requested, requested) : requested;
+    }
+
     private static float armorLiftBlocks(double distance) {
         return (float) Math.clamp(distance * distance * 6e-6, 0.02, 4.0);
     }
@@ -834,6 +841,19 @@ public final class FarPlayerRenderer {
      * sub-collector is unreachable through vanilla's types (a sub-collector is handed out as
      * {@code OrderedSubmitNodeCollector}, which has no {@code order()}); if it were called it
      * would resolve against the ROOT collector, never chain.
+     *
+     * <p>THE FAR SIDE OF A LIFTED SHELL IS NOT DRAWN (2026-12-13, seen in the trailer: a far
+     * player in a helmet had no face). Vanilla draws armor without face culling, so every armor
+     * box is drawn inside out as well: its far wall, seen from within. Up close that wall is
+     * behind the body and the depth test hides it. The lift moves the whole box toward the
+     * camera, the far wall with it, and the pull grows with the square of the distance: a
+     * helmet (tier 1) is pulled more than half a block from about 220 blocks out, which is more
+     * than a head is deep, so the helmet's far wall then stands in FRONT of the face and
+     * shows through every opening of the near wall (at about 150 blocks the same holds for
+     * the thinner body and limbs, where chainmail has holes). So a lifted armor model is
+     * drawn with the face-culling twin of its render type ({@link #farSideCulled}, the map
+     * is built beside the tiers): the walls that face the camera are all that is ever seen of
+     * a shell around a body.
      */
     private static final class LiftedSubmitCollector implements SubmitNodeCollector {
         private final SubmitNodeCollector root;
@@ -841,23 +861,27 @@ public final class FarPlayerRenderer {
         private final RenderType skinType;
         private final float lift;
         private final Map<RenderType, Integer> tiers;
+        /** Armor render type -> its face-culling twin (see the class comment's last paragraph). */
+        private final Map<RenderType, RenderType> culledShells;
         /** One scratch pose stack per wrapper; every submit COPIES the pose it is handed
          *  (SubmitNodeCollection stores {@code last().copy()} / {@code new Matrix4f}), so the
          *  scratch is free to reuse between calls. */
         private final PoseStack scratch = new PoseStack();
 
         LiftedSubmitCollector(SubmitNodeCollector root, RenderType skinType, float lift,
-                              Map<RenderType, Integer> tiers) {
-            this(root, root, skinType, lift, tiers);
+                              Map<RenderType, Integer> tiers, Map<RenderType, RenderType> culledShells) {
+            this(root, root, skinType, lift, tiers, culledShells);
         }
 
         private LiftedSubmitCollector(SubmitNodeCollector root, OrderedSubmitNodeCollector delegate,
-                                      RenderType skinType, float lift, Map<RenderType, Integer> tiers) {
+                                      RenderType skinType, float lift, Map<RenderType, Integer> tiers,
+                                      Map<RenderType, RenderType> culledShells) {
             this.root = root;
             this.delegate = delegate;
             this.skinType = skinType;
             this.lift = lift;
             this.tiers = tiers;
+            this.culledShells = culledShells;
         }
 
         /** The lifted pose for a submit of {@code type}: the skin's own pose untouched, every
@@ -890,7 +914,7 @@ public final class FarPlayerRenderer {
 
         @Override
         public OrderedSubmitNodeCollector order(int order) {
-            return new LiftedSubmitCollector(root, root.order(order), skinType, lift, tiers);
+            return new LiftedSubmitCollector(root, root.order(order), skinType, lift, tiers, culledShells);
         }
 
         @Override
@@ -928,16 +952,18 @@ public final class FarPlayerRenderer {
         public <S> void submitModel(Model<? super S> model, S state, PoseStack poseStack, RenderType type,
                                     int light, int overlay, int color, TextureAtlasSprite sprite,
                                     int outlineColor, ModelFeatureRenderer.CrumblingOverlay crumbling) {
-            delegate.submitModel(model, state, lifted(poseStack, type), type, light, overlay, color, sprite,
-                    outlineColor, crumbling);
+            PoseStack pose = lifted(poseStack, type);
+            delegate.submitModel(model, state, pose, farSideCulled(culledShells, type, pose != poseStack),
+                    light, overlay, color, sprite, outlineColor, crumbling);
         }
 
         @Override
         public void submitModelPart(ModelPart part, PoseStack poseStack, RenderType type, int light,
                                     int overlay, TextureAtlasSprite sprite, boolean flag1, boolean flag2,
                                     int color, ModelFeatureRenderer.CrumblingOverlay crumbling, int outlineColor) {
-            delegate.submitModelPart(part, lifted(poseStack, type), type, light, overlay, sprite, flag1, flag2,
-                    color, crumbling, outlineColor);
+            PoseStack pose = lifted(poseStack, type);
+            delegate.submitModelPart(part, pose, farSideCulled(culledShells, type, pose != poseStack),
+                    light, overlay, sprite, flag1, flag2, color, crumbling, outlineColor);
         }
 
         @Override
@@ -1118,6 +1144,8 @@ public final class FarPlayerRenderer {
         final FormattedCharSequence farName;
         /** Fold (e2): render type -> lift tier for this proxy's equipment (refreshLiftTiers). */
         final Map<RenderType, Integer> liftTiers = new IdentityHashMap<>();
+        /** Armor render type -> the same texture with face culling (refreshLiftTiers). */
+        final Map<RenderType, RenderType> culledShells = new IdentityHashMap<>();
         private int maxRenderDistanceBlocks = 16384;
         private Vec3 lastWalkPosition;
         private int lastWalkTick = Integer.MIN_VALUE;
@@ -1220,6 +1248,7 @@ public final class FarPlayerRenderer {
          *  2 with the items (the pre-(e2) shape). */
         private void refreshLiftTiers(EquipmentAssetManager equipmentAssets) {
             liftTiers.clear();
+            culledShells.clear();
             liftTiers.put(Sheets.armorTrimsSheet(true), 1);
             liftTiers.put(Sheets.armorTrimsSheet(false), 1);
             liftTiers.put(RenderTypes.armorEntityGlint(), 1);
@@ -1233,6 +1262,11 @@ public final class FarPlayerRenderer {
                         : EquipmentClientInfo.LayerType.HUMANOID;
                 for (EquipmentClientInfo.Layer layer : equipmentAssets.get(equippable.assetId().get()).getLayers(layerType)) {
                     liftTiers.put(RenderTypes.armorCutoutNoCull(layer.getTextureLocation(layerType)), inner ? 0 : 1);
+                    // Same texture, same cutout, back faces culled: the shell's far wall is
+                    // not drawn (LiftedSubmitCollector). On this line the culling one is
+                    // entityCutout; 26.x renamed it entityCutoutCull.
+                    culledShells.put(RenderTypes.armorCutoutNoCull(layer.getTextureLocation(layerType)),
+                            RenderTypes.entityCutout(layer.getTextureLocation(layerType)));
                 }
             }
         }
