@@ -958,13 +958,16 @@ public final class FarPlayerRenderer {
      *       across the near arm.</li>
      *   <li>Everything else that is not armor (tier 2: held things, things on the head) is
      *       judged corner by corner against the body's axis ({@code Proxy.bodyAxis}: straight
-     *       up through the position, or along a glide). A corner in front of the body is
-     *       lifted; one behind it is drawn a step further, which hides exactly the part the
-     *       body covers; one within the body's own depth stays where it is, so a grip in a
-     *       fist is not lifted across the arm that holds it. A corner moves along its own
-     *       line of sight, so the picture of the thing does not change, only what covers
-     *       what. A shell around the head (a pumpkin, a skull) splits into a lifted near
-     *       half and a far half behind the head.</li>
+     *       up through the position, or along a glide). A corner nearer than the axis is
+     *       lifted; one further is drawn a step further, which hides the part the body
+     *       covers. A corner moves along its own line of sight, so the picture of the thing
+     *       does not change, only what covers what. A shell around the head (a pumpkin, a
+     *       skull) splits into a lifted near half and a far half behind the head. Known and
+     *       left: what lies between the axis and the body's near surface is lifted with the
+     *       rest, so a shield's grip is drawn across the forearm that holds it when seen
+     *       from behind. Leaving such corners where they are was tried and is worse: it
+     *       sets the near corner of a pumpkin on a tilted head, and the face of a held block
+     *       at the hand, fighting with the skin beside them.</li>
      *   <li>A swimmer has no axis (the game shifts a swimming body off the line through its
      *       position): what a swimmer holds is lifted as before.</li>
      * </ul>
@@ -1056,10 +1059,9 @@ public final class FarPlayerRenderer {
         }
     }
 
-    /** Radial pull toward the origin (the camera) by {@code lift} blocks. With an axis, that is
-     *  for a corner in front of the body: one behind it is pushed {@code step} blocks away, and
-     *  one within the body's depth is left where it is. {@link #further} pushes every corner.
-     *  Every other call forwards. The abstract six are the whole surface — the interface defaults (the
+    /** Radial pull toward the origin (the camera) by {@code lift} blocks. With an axis, a corner
+     *  behind it is pushed {@code step} blocks away instead. {@link #further} pushes every
+     *  corner. Every other call forwards. The abstract six are the whole surface — the interface defaults (the
      *  11-arg addVertex ModelPart uses, putBulkData for items, the pose overloads) all
      *  route through them, so Sodium's/Iris's fast paths simply see a plain consumer. */
     private static final class LiftingConsumer implements VertexConsumer {
@@ -1100,16 +1102,12 @@ public final class FarPlayerRenderer {
         @Override
         public VertexConsumer addVertex(float x, float y, float z) {
             float length = (float) Math.sqrt(x * x + y * y + z * z);
-            int side = everyCornerFurther ? 1 : axisDirection == null ? -1
-                    : FarPlayerDepthOrder.cornerSide(x, y, z, axisX, axisY, axisZ,
-                            axisDirection[0], axisDirection[1], axisDirection[2]);
-            if (side > 0) {
+            boolean further = everyCornerFurther || (axisDirection != null
+                    && FarPlayerDepthOrder.behindAxis(x, y, z, axisX, axisY, axisZ,
+                            axisDirection[0], axisDirection[1], axisDirection[2], 0.0));
+            if (further) {
                 float f = FarPlayerDepthOrder.scale(length, step, true);
                 delegate.addVertex(x * f, y * f, z * f);
-                return this;
-            }
-            if (side == 0) {
-                delegate.addVertex(x, y, z);
                 return this;
             }
             if (length > lift + 1.0f) {
@@ -1439,9 +1437,10 @@ public final class FarPlayerRenderer {
             wingsType = null;
             if (this.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA)) {
                 var skin = this.getSkin();
+                // The wings layer asks for the cape's texture only while the cape part is shown.
+                // A proxy in wings always shows it (apply sets that bit with the wings).
                 ResourceLocation wings = skin.elytraTexture() != null ? skin.elytraTexture()
-                        : skin.capeTexture() != null && this.isModelPartShown(net.minecraft.world.entity.player.PlayerModelPart.CAPE)
-                                ? skin.capeTexture() : PLAIN_WINGS;
+                        : skin.capeTexture() != null ? skin.capeTexture() : PLAIN_WINGS;
                 wingsType = RenderType.armorCutoutNoCull(wings);
             }
             liftTiers.put(Sheets.armorTrimsSheet(true), 1);
