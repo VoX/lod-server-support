@@ -154,7 +154,7 @@ class FarPlayerRenderSourceContractTest {
                         && src.contains("Math.clamp(distance * distance * 6e-6, 0.02, 4.0)")
                         && src.contains("OVERLAY_MAX_DISTANCE_BLOCKS = 80.0")
                         && src.contains("byte parts = cameraDistance <= OVERLAY_MAX_DISTANCE_BLOCKS")
-                        && src.contains("armorLiftBlocks(cameraDistance), cameraDistance, proxy.liftTiers));"),
+                        && src.contains("armorLiftBlocks(cameraDistance), cameraDistance, proxy.liftTiers, proxy.culledShells));"),
                 tree + ": the skin submission is never lifted, the lift and the overlay gate use the CAMERA distance, overlays are gated");
         assertTrue(src.contains("                collector); // mounts are not lifted"),
                 tree + ": mounts submit through the raw collector");
@@ -168,6 +168,16 @@ class FarPlayerRenderSourceContractTest {
                         && src.contains("liftTiers.put(RenderTypes.armorCutoutNoCull(layer.getTextureLocation(layerType)), inner ? 0 : 1);")
                         && src.contains("((AccessorEntityRenderDispatcher) dispatcher).lss$getEquipmentAssets()"),
                 tree + ": overlapping armor pieces must sit on different lift tiers");
+        // A lifted shell is drawn without its far side (2026-12-13: a far player in a helmet
+        // had no face from about 220 blocks out, because the helmet's far wall was pulled in
+        // front of it). The twin is the same texture with face culling, the swap happens only
+        // for a submission that was lifted, and ordered sub-collectors carry the map along.
+        assertTrue(src.contains("culledShells.put(RenderTypes.armorCutoutNoCull(layer.getTextureLocation(layerType)),")
+                        && src.contains("RenderTypes.entityCutoutCull(layer.getTextureLocation(layerType)));")
+                        && src.contains("farSideCulled(culledShells, renderType, pose != poseStack)")
+                        && src.contains("return lifted ? culledShells.getOrDefault(requested, requested) : requested;")
+                        && src.contains("culledShells.clear();"),
+                tree + ": a lifted armor shell must be drawn with back faces culled");
         assertTrue(src.contains("return root == null ? this : new LiftedSubmitCollector(root.order(order), this);"),
                 tree + ": ordered sub-collectors (the armor layer's) must be wrapped too");
         assertTrue(src.contains("tierOf(ChunkSectionLayerHelper.getRenderType(translucent))"),
