@@ -820,14 +820,17 @@ public final class FarPlayerRenderer {
         return lifted ? culledShells.getOrDefault(requested, requested) : requested;
     }
 
-    /** How far a rider's mount is lifted: with the leggings under a rider who sits on it (every
-     *  living mount), with boots and chestplate around a rider who sits in it. The tier
-     *  factors are the lift's own: leggings tier 0, outer armor tier 1. */
+    /** How far a rider's mount is lifted ({@link FarPlayerDepthOrder#mountLiftBlocks}): only
+     *  under riders in full armor, every one of them; as far as leggings when they sit on it
+     *  (every living mount), as far as outer armor when they sit in it. The tier factors are
+     *  the lift's own: leggings tier 0, outer armor tier 1. */
     private static float mountLiftBlocks(float lift, Entity mount, Proxy rider) {
+        boolean everyRiderInFullArmor = rider.inFullArmor();
+        for (Entity passenger : mount.getPassengers()) {
+            everyRiderInFullArmor &= passenger instanceof Proxy other && other.inFullArmor();
+        }
         return FarPlayerDepthOrder.mountLiftBlocks(lift, lift * (1.0f + 0.8f * 1),
-                !(mount instanceof net.minecraft.world.entity.LivingEntity),
-                rider.armored(EquipmentSlot.LEGS),
-                rider.armored(EquipmentSlot.FEET) || rider.armored(EquipmentSlot.CHEST));
+                !(mount instanceof net.minecraft.world.entity.LivingEntity), everyRiderInFullArmor);
     }
 
     /** In a boat the game turns the rider's body to the boat and lets the head alone follow the
@@ -836,7 +839,7 @@ public final class FarPlayerRenderer {
      *  aside (2026-12-13, the far-player visual pass). Runs after the mount has its direction,
      *  every frame: {@code Proxy.apply} writes the look again before it. */
     private static void seatInBoat(Proxy proxy, Entity vehicle) {
-        if (!(vehicle instanceof AbstractBoat)) return;
+        if (!(vehicle instanceof AbstractBoat) || proxy.getVehicle() != vehicle) return;
         float body = vehicle.getYRot();
         float head = FarPlayerDepthOrder.boatHeadYaw(body, proxy.getYHeadRot());
         proxy.setYBodyRot(body);
@@ -960,16 +963,19 @@ public final class FarPlayerRenderer {
      *       at a corner, so its place cannot be read from its pose).</li>
      * </ul>
      *
-     * <p>A MOUNT IS LIFTED WITH ITS RIDER'S ARMOR (same pass). The rider's armor is lifted and
-     * the mount was not, so from about 200 blocks a boat's side no longer hid the boots in it,
-     * and further out the legs; a horse no longer hid the leg behind it. The mount, all of it
-     * alike, is lifted too ({@link FarPlayerDepthOrder#mountLiftBlocks} says how far and why):
-     * a mount the rider sits on as far as leggings, a vehicle the rider sits in as far as
-     * boots and chestplate. What is left: on a horse, a boot or a chestplate hem on the far
-     * side shows through it from about 300 blocks; in a boat, leggings are covered by the
-     * floor behind them from about 300 blocks when seen from above; and skin is not lifted at
-     * all, so the bare parts of a rider that are within the lift of a mount part behind them
-     * are covered by it.
+     * <p>A MOUNT IS LIFTED WITH ITS RIDERS' ARMOR, UNDER RIDERS IN FULL ARMOR (same pass). The
+     * rider's armor is lifted and the mount was not, so from about 200 blocks a boat's side no
+     * longer hid the boots in it, and further out the legs; a horse no longer hid the leg
+     * behind it. The mount, all of it alike, is lifted too: a mount the riders sit on as far
+     * as leggings, a vehicle they sit in as far as boots and chestplate
+     * ({@link FarPlayerDepthOrder#mountLiftBlocks} says why). Only under riders who wear all
+     * four pieces: skin is never lifted, so a lifted mount covers whatever bare skin is
+     * within its lift in front of it (a horse's neck a bare back, a boat's far wall a bare
+     * chest seen from a little above). Under anyone else the mount stays where it is and
+     * their armor shows through it as before. What is left under full armor: on a horse, a
+     * boot or a chestplate hem on the far side shows through it from about 300 blocks; in a
+     * boat, leggings are covered by the floor behind them from about 300 blocks when seen
+     * from above.
      */
     private static final class LiftedSubmitCollector implements SubmitNodeCollector {
         private final SubmitNodeCollector root;
@@ -999,7 +1005,8 @@ public final class FarPlayerRenderer {
 
         /** A mount: everything it submits pulled toward the camera by {@code pull} blocks. */
         static LiftedSubmitCollector uniform(SubmitNodeCollector delegate, float pull, double cameraDistance) {
-            return new LiftedSubmitCollector(delegate, null, null, 0.0f, cameraDistance, Map.of(), Map.of(), 0.0, 0.0, 0.0, null, pull);
+            return new LiftedSubmitCollector(delegate, null, null, 0.0f, cameraDistance, java.util.Collections.emptyMap(), java.util.Collections.emptyMap(),
+                    0.0, 0.0, 0.0, null, pull);
         }
 
         LiftedSubmitCollector(SubmitNodeCollector delegate, Model<?> skinModel, RenderType skinType,
@@ -1516,6 +1523,12 @@ public final class FarPlayerRenderer {
                 return FarPlayerDepthOrder.glideAxis(this.yBodyRot, this.getXRot(), ticks * ticks / 100.0f);
             }
             return this.getPose() == Pose.SWIMMING ? null : UPRIGHT;
+        }
+
+        /** Whether no skin below the face is bare: helmet, chestplate, leggings and boots. */
+        boolean inFullArmor() {
+            return armored(EquipmentSlot.HEAD) && armored(EquipmentSlot.CHEST)
+                    && armored(EquipmentSlot.LEGS) && armored(EquipmentSlot.FEET);
         }
 
         /** Whether this slot holds armor: an equippable for the slot with an asset, as the

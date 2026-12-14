@@ -184,12 +184,21 @@ class FarPlayerRenderSourceContractTest {
         assertTrue(src.contains("mountPull > 0.0f ? LiftedSubmitCollector.uniform(collector, mountPull, mountDistance) : collector);")
                         && src.contains("float mountPull = mountLiftBlocks(armorLiftBlocks(mountDistance), mount.entity, proxy);")
                         && src.contains("return FarPlayerDepthOrder.mountLiftBlocks(lift, lift * (1.0f + 0.8f * 1),")
-                        && src.contains("!(mount instanceof net.minecraft.world.entity.LivingEntity),")
-                        && src.contains("rider.armored(EquipmentSlot.FEET) || rider.armored(EquipmentSlot.CHEST));")
+                        && src.contains("!(mount instanceof net.minecraft.world.entity.LivingEntity), everyRiderInFullArmor);")
+                        && src.contains("boolean everyRiderInFullArmor = rider.inFullArmor();")
+                        && src.contains("everyRiderInFullArmor &= passenger instanceof Proxy other && other.inFullArmor();")
+                        && src.contains("return armored(EquipmentSlot.HEAD) && armored(EquipmentSlot.CHEST)")
+                        && src.contains("&& armored(EquipmentSlot.LEGS) && armored(EquipmentSlot.FEET);")
                         && src.contains("&& !stack.has(DataComponents.GLIDER);"),
-                tree + ": a mount is lifted with its rider's armor: leggings on it, outer armor in it");
+                tree + ": a mount is lifted only under riders in full armor: as far as leggings under them, as outer armor around them");
+        assertTrue(src.contains("double x = (pose.m00() + pose.m10() + pose.m20()) * at + pose.m30();")
+                        && src.contains("double y = (pose.m01() + pose.m11() + pose.m21()) * at + pose.m31();")
+                        && src.contains("double z = (pose.m02() + pose.m12() + pose.m22()) * at + pose.m32();")
+                        && src.contains("this.axisDirection = parent.axisDirection;")
+                        && src.contains("this.uniformPull = parent.uniformPull;"),
+                tree + ": a thing's place is its pose applied to one point, and ordered sub-collectors keep the axis and the mount's lift");
         assertTrue(count(src, "seatInBoat(proxy, mount.entity);") == 2
-                        && src.contains("if (!(vehicle instanceof AbstractBoat)) return;")
+                        && src.contains("if (!(vehicle instanceof AbstractBoat) || proxy.getVehicle() != vehicle) return;")
                         && src.contains("float head = FarPlayerDepthOrder.boatHeadYaw(body, proxy.getYHeadRot());"),
                 tree + ": a boat's rider sits along the boat, every rider of it");
         // Fold (e2): the lift is TIERED per render type from the proxy's own equipment — inner
