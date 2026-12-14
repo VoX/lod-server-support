@@ -194,6 +194,10 @@ public final class FarPlayerBroadcastService {
         long equipmentHash;
         UUID vehicleUuid;
         String vehicleType;
+        // The mount as it was last sent, position and angles included: a mount can turn or
+        // shift under a rider whose own values stay as they are (a boat in a current, a
+        // llama, anything moved by something else), and the viewer's copy kept the old pose.
+        FarPlayerWire.Vehicle vehicle;
         boolean equipmentEverSent;
         // The last DELIVERED frame carried a nonzero velocity hint (E2 review m7):
         // position deltas gate `changed`, so a decelerating player's final moving
@@ -675,6 +679,7 @@ public final class FarPlayerBroadcastService {
                     || row.equipmentHash != t.equipmentHash()
                     || !java.util.Objects.equals(row.vehicleUuid, vehicleUuid)
                     || !java.util.Objects.equals(row.vehicleType, vehicleType)
+                    || !java.util.Objects.equals(row.vehicle, t.vehicle())
                     // The one-shot rest frame (m7): a stop after motion ships once so
                     // the client stops dead-reckoning at the parked position.
                     || (row.velWasNonzero && velNowZero);
@@ -723,6 +728,7 @@ public final class FarPlayerBroadcastService {
             final byte pose = t.poseFlags();
             final long equipHash = t.equipmentHash();
             final boolean velNonzeroSent = !velNowZero;
+            final FarPlayerWire.Vehicle sentVehicle = t.vehicle();
             rowCommits.add(() -> {
                 rowRef.everSent = true;
                 rowRef.velWasNonzero = velNonzeroSent;
@@ -735,6 +741,7 @@ public final class FarPlayerBroadcastService {
                 rowRef.pose = pose;
                 rowRef.vehicleUuid = vehicleUuid;
                 rowRef.vehicleType = vehicleType;
+                rowRef.vehicle = sentVehicle;
                 if (equipDue) {
                     rowRef.equipmentEverSent = true;
                 }

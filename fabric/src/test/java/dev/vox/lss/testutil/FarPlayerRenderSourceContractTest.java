@@ -156,8 +156,49 @@ class FarPlayerRenderSourceContractTest {
                 tree + ": a lifted armor shell must be drawn with back faces culled");
         assertTrue(src.contains("new LiftedSubmitCollector(collector, skinRenderType(dispatcher, proxy),"),
                 tree + ": the proxy draw must go through the lifting submit collector");
-        assertTrue(src.contains("poseStack,\n                collector); // fold (e): mounts are NOT lifted"),
-                tree + ": mounts are never lifted");
+        // Wings and held things are no shells: they are lifted only on the camera's side of the
+        // body and drawn a step further behind it; what is worn on the head stays a shell; a
+        // mount is lifted as far as its rider's leggings; a boat's rider sits along the boat
+        // (2026-12-13, the far-player visual pass: wings covered a far player who faced the
+        // camera, a block held behind the body was drawn across it, leg armor showed through
+        // the side of a boat, and a rider who looked aside sat twisted in the boat). The
+        // arithmetic is FarPlayerDepthOrder, with its own test.
+        assertTrue(src.contains("isObject(type) && modelIsBehind(model, poseStack.last().pose()));")
+                        && src.contains("isObject(type) && placeIsBehind(poseStack.last().pose(), 0.0f));")
+                        && src.contains("return !FarPlayerDepthOrder.facesCamera(pose.m20(), pose.m21(), pose.m22(),")
+                        && src.contains("if (model instanceof SkullModelBase) return false;")
+                        && src.contains("boolean behind = isObject(type) && context != ItemDisplayContext.HEAD")
+                        && src.contains("&& placeIsBehind(poseStack.last().pose(), 0.5f);")
+                        && src.contains("if (axisDirection == null) return false;")
+                        && src.contains("axisDirection[0], axisDirection[1], axisDirection[2], FarPlayerDepthOrder.ON_AXIS_BLOCKS);")
+                        && src.contains("m.scaleLocal(FarPlayerDepthOrder.scale(d, lift, true));")
+                        && src.contains("return FarPlayerDepthOrder.glideAxis(this.yBodyRot, this.getXRot(), ticks * ticks / 100.0f);")
+                        && src.contains("return this.getPose() == Pose.SWIMMING ? null : UPRIGHT;")
+                        && src.contains("proxy.bodyAxis()));"),
+                tree + ": wings and held things must go behind the body when they are on its far side");
+        assertTrue(src.contains("mountLift > 0.0f ? LiftedSubmitCollector.uniform(collector, mountLift) : collector);")
+                        && src.contains("float mountLift = mountLiftBlocks(armorLiftBlocks(Math.sqrt(mx * mx + my * my + mz * mz)),")
+                        && src.contains("wireVehicle.typeIdentity(), mount.entity, proxy);")
+                        && src.contains("if (!mountType.startsWith(\"minecraft:\")) return 0.0f;")
+                        && src.contains("return FarPlayerDepthOrder.mountLiftBlocks(lift, lift * (1.0f + 0.8f * 1),")
+                        && src.contains("!(mount instanceof net.minecraft.world.entity.LivingEntity), everyRiderInFullArmor);")
+                        && src.contains("boolean everyRiderInFullArmor = rider.inFullArmor();")
+                        && src.contains("everyRiderInFullArmor &= passenger instanceof Proxy other && other.inFullArmor();")
+                        && src.contains("return armored(EquipmentSlot.HEAD) && armored(EquipmentSlot.CHEST)")
+                        && src.contains("&& armored(EquipmentSlot.LEGS) && armored(EquipmentSlot.FEET);")
+                        && src.contains("&& !stack.has(DataComponents.GLIDER);"),
+                tree + ": a mount is lifted only under riders in full armor: as far as leggings under them, as outer armor around them");
+        assertTrue(src.contains("double x = (pose.m00() + pose.m10() + pose.m20()) * at + pose.m30();")
+                        && src.contains("double y = (pose.m01() + pose.m11() + pose.m21()) * at + pose.m31();")
+                        && src.contains("double z = (pose.m02() + pose.m12() + pose.m22()) * at + pose.m32();")
+                        && src.contains("axisX, axisY, axisZ, axisDirection, uniform);")
+                        && src.contains("return !uniform && type != skinType && tiers.getOrDefault(type, 2) == 2;")
+                        && src.contains("delegate.submitItem(liftedObject(poseStack, type, behind), context, light, overlay, outlineColor,"),
+                tree + ": a thing's place is its pose applied to one point, ordered sub-collectors keep the axis and the mount's lift, and only what is neither skin nor armor is judged");
+        assertTrue(count(src, "seatInBoat(proxy, mount.entity);") == 2
+                        && src.contains("if (!(vehicle instanceof AbstractBoat) || proxy.getVehicle() != vehicle) return;")
+                        && src.contains("float head = FarPlayerDepthOrder.boatHeadYaw(body, proxy.getYHeadRot());"),
+                tree + ": a boat's rider sits along the boat, every rider of it");
         assertTrue(src.contains("m.scaleLocal((d - tierLift) / d)")
                         && src.contains("public OrderedSubmitNodeCollector order(int order)"),
                 tree + ": the lift is a uniform scale about the camera, and order() is wrapped (the armor layer submits through it)");

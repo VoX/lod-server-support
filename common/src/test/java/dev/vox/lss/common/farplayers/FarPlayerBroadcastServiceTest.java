@@ -165,6 +165,105 @@ class FarPlayerBroadcastServiceTest {
         assertEquals(0, r.get(2).removedIndices()[0], "A held index 0");
     }
 
+    /** A horse 500 blocks out, as the snapshot producers build it: a new record every tick. */
+    private static FarPlayerWire.Vehicle horse(int yaw, int pitch, int raisedBySteps) {
+        return horseAt(500, yaw, pitch, raisedBySteps);
+    }
+
+    private static FarPlayerWire.Vehicle horseAt(double x, int yaw, int pitch, int raisedBySteps) {
+        return new FarPlayerWire.Vehicle("minecraft:horse", new UUID(9, 9),
+                FarPlayerWire.quantizePos(x), FarPlayerWire.quantizePos(64) + raisedBySteps,
+                FarPlayerWire.quantizePos(0), (byte) yaw, (byte) pitch);
+    }
+
+    /** A rider who does not move, on that mount, at {@code x}. */
+    private static FarPlayerBroadcastService.PlayerSnapshot riderOn(FarPlayerWire.Vehicle mount, double x) {
+        return snapFull(T1, "T", "minecraft:overworld", x, 64, 0, false, false, true, 0L, null, null, mount);
+    }
+
+    /** A mount can turn or shift while its rider's own position and angles stay as they are (a
+     *  happy ghast easing round to its rider's look, a mount that nobody steers, anything a
+     *  plugin or a command moves). The viewer draws the mount from what was last sent, so that
+     *  is a change too: seen in the far-player visual pass of 2026-12-13, where a horse was
+     *  turned on the spot and its far copy stood still. Every tick hands the service a NEW
+     *  record, as the producers do: a mount that is equal to the last one sent is unchanged. */
+    @Test
+    void aMountThatTurnsUnderAStillRiderIsSent() {
+        var svc = subscribed();
+        var viewer = snap(VIEWER, "Viewer", 0, 0);
+        svc.tick(10_000, List.of(viewer, riderOn(horse(0, 0, 0), 500)), settings("on"), sender());
+        svc.tick(10_500, List.of(viewer, riderOn(horse(0, 0, 0), 500)), settings("on"), sender());
+        assertEquals(1, updates().size(), "premise: an equal mount is no change, nothing is sent");
+
+        svc.tick(11_000, List.of(viewer, riderOn(horse(64, 0, 0), 500)), settings("on"), sender());
+        assertEquals(2, updates().size(), "the mount turned: the rider's row is sent again");
+        assertEquals((byte) 64, updates().get(1).entries().get(0).vehicle().yaw());
+
+        svc.tick(11_500, List.of(viewer, riderOn(horse(64, 0, 0), 500)), settings("on"), sender());
+        svc.tick(12_000, List.of(viewer, riderOn(horse(64, 0, 0), 500)), settings("on"), sender());
+        assertEquals(2, updates().size(), "and once it is sent, an equal mount is unchanged again");
+    }
+
+    @Test
+    void aMountThatTipsOrShiftsUnderAStillRiderIsSentToo() {
+        var svc = subscribed();
+        var viewer = snap(VIEWER, "Viewer", 0, 0);
+        svc.tick(10_000, List.of(viewer, riderOn(horse(0, 0, 0), 500)), settings("on"), sender());
+
+        svc.tick(10_500, List.of(viewer, riderOn(horse(0, 9, 0), 500)), settings("on"), sender());
+        assertEquals(2, updates().size(), "the pitch alone");
+        assertEquals((byte) 9, updates().get(1).entries().get(0).vehicle().pitch());
+
+        svc.tick(11_000, List.of(viewer, riderOn(horse(0, 9, 1), 500)), settings("on"), sender());
+        assertEquals(3, updates().size(), "one step of height alone");
+        assertEquals(FarPlayerWire.quantizePos(64) + 1, updates().get(2).entries().get(0).vehicle().quantY());
+
+        svc.tick(11_500, List.of(viewer, riderOn(horse(0, 9, 1), 500)), settings("on"), sender());
+        assertEquals(3, updates().size());
+    }
+
+    /** What was sent is remembered when it was sent, not when it was seen: a turn whose frame
+     *  was withheld is still owed. */
+    @Test
+    void aMountsTurnWhoseFrameWasWithheldIsSentAfterwards() {
+        var svc = subscribed();
+        var viewer = snap(VIEWER, "Viewer", 0, 0);
+        svc.tick(10_000, List.of(viewer, riderOn(horse(0, 0, 0), 500)), settings("on"), sender());
+
+        sendResult = false;
+        svc.tick(10_500, List.of(viewer, riderOn(horse(64, 0, 0), 500)), settings("on"), sender());
+        assertEquals(1, updates().size());
+
+        sendResult = true;
+        svc.tick(11_000, List.of(viewer, riderOn(horse(64, 0, 0), 500)), settings("on"), sender());
+        assertEquals(2, updates().size(), "the turn the viewer never got is sent now");
+        assertEquals((byte) 64, updates().get(1).entries().get(0).vehicle().yaw());
+    }
+
+    /** A mount's turn is a move like the rider's own, not a mount or dismount: far away it
+     *  waits for the tier's turn and does not break through it. */
+    @Test
+    void aMountsTurnKeepsToTheTierCadence() {
+        var svc = subscribed();
+        var s = new FarPlayerBroadcastService.Settings("on", 16384, 0, false, List.of(), 10, false);
+        var viewer = snap(VIEWER, "Viewer", 0, 0);
+        svc.tick(10_000, List.of(viewer, riderOn(horseAt(3000, 0, 0, 0), 3000)), s, sender());
+        int afterFirst = updates().size();
+        for (int i = 1; i <= 4; i++) {
+            svc.tick(10_000 + i * 500L, List.of(viewer, riderOn(horseAt(3000, 10 * i, 0, 0), 3000)), s, sender());
+        }
+        int shipped = updates().size() - afterFirst;
+        assertTrue(shipped < 4, "a half-rate target's mount must not be sent on every turn, shipped " + shipped + "/4");
+        assertTrue(shipped >= 1, "the tier holds a mount's turn, it does not lose it");
+
+        // The last turn, held or not, arrives once the mount stands still.
+        for (int i = 5; i <= 8; i++) {
+            svc.tick(10_000 + i * 500L, List.of(viewer, riderOn(horseAt(3000, 40, 0, 0), 3000)), s, sender());
+        }
+        var u = updates();
+        assertEquals((byte) 40, u.get(u.size() - 1).entries().get(0).vehicle().yaw());
+    }
+
     @Test
     void wholeSnapshotDeltaSuppressionAndTheR10DismountForce() {
         var svc = subscribed();
