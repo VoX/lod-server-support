@@ -1246,4 +1246,27 @@ class RegionProbeSchedulingTest {
         assertNotNull(probes, "forty lookups against an allowance of 3 were not charged");
         assertEquals(2, probes.size(), "both loaded chunks among them are served");
     }
+
+    /** Finished generations that wait for time are launched after the probe pass: both draw
+     *  on the pump's allowance, and what is loaded around the players comes before far
+     *  terrain. Launched first, a backlog of them took every tick's time and the probe held
+     *  its columns for as long as the backlog lasted. */
+    @Test
+    void waitingGenerationsAreLaunchedAfterTheProbePass() {
+        service.setRegionizedProbing(false);
+        var probeCalls = new AtomicInteger();
+        service.setLoadedColumnProbe((level, cx, cz) -> {
+            probeCalls.incrementAndGet();
+            return column(cx, cz);
+        });
+        var probedBeforeTheLaunch = new AtomicInteger(-1);
+        genService.onLaunchWaiting = () -> probedBeforeTheLaunch.set(probeCalls.get());
+        var state = service.registerPlayer(playerIn(UUID.randomUUID(), level(Level.OVERWORLD)), 1);
+        publish(state, new IncomingRequest(1, 1, -1), new IncomingRequest(2, 2, -1));
+
+        service.tick();
+
+        assertEquals(2, probeCalls.get());
+        assertEquals(2, probedBeforeTheLaunch.get(), "the probe pass had its turn first");
+    }
 }
