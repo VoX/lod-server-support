@@ -1219,4 +1219,31 @@ class RegionProbeSchedulingTest {
 
         assertEquals(10, servedForTheOther.get(), "every second tick is the other player's");
     }
+
+    /** Folia's region task follows the same rule as the pump: a position whose chunk is not
+     *  loaded costs a lookup, and the thread's time is for serializing. (A task walks its
+     *  positions in hash order, so the two loaded chunks are wherever they fall among forty
+     *  lookups; charged, three lookups ended the task.) */
+    @Test
+    void aPositionThatIsNotLoadedCostsARegionTaskNoTime() {
+        var clock = new AtomicLong(1_000);
+        service.setProbeBudget(new ProbeBudget(clock::get, 50, 3));
+        service.setLoadedColumnProbe((level, cx, cz) -> {
+            clock.addAndGet(1);                 // a lookup that finds nothing, or a cheap column
+            return cx < 40 ? null : column(cx, cz);
+        });
+        var uuid = UUID.randomUUID();
+        var state = service.registerPlayer(playerIn(uuid, level(Level.OVERWORLD)), 1);
+        var wanted = new IncomingRequest[42];
+        for (int k = 0; k < wanted.length; k++) wanted[k] = new IncomingRequest(k, k, -1);
+        offer(state, wanted);
+
+        service.tick();
+        scheduledTasks.get(0).run();
+        service.tick();
+
+        var probes = probesInLastSnapshot(uuid);
+        assertNotNull(probes, "forty lookups against an allowance of 3 were not charged");
+        assertEquals(2, probes.size(), "both loaded chunks among them are served");
+    }
 }
