@@ -422,7 +422,8 @@ public final class FarPlayerRenderer {
                                         armorLiftBlocks(cameraDistance), proxy.liftTiers, proxy.culledShells,
                                         position.x - cameraPosition.x, position.y - cameraPosition.y,
                                         position.z - cameraPosition.z, proxy.bodyAxis(),
-                                        proxy.wingsType, proxy.wingsBehind(position, cameraPosition)), light);
+                                        proxy.wingsType, proxy.wingsBehind(position, cameraPosition),
+                                        seatedRim(proxy, wireVehicle, cameraPosition, armorLiftBlocks(cameraDistance))), light);
                         drawn++;
                     } else {
                         culled++;
@@ -445,7 +446,7 @@ public final class FarPlayerRenderer {
                                         armorLiftBlocks(cameraDistance), proxy.liftTiers, proxy.culledShells,
                                         position.x - cameraPosition.x, position.y - cameraPosition.y,
                                         position.z - cameraPosition.z, proxy.bodyAxis(),
-                                        proxy.wingsType, proxy.wingsBehind(position, cameraPosition)), light);
+                                        proxy.wingsType, proxy.wingsBehind(position, cameraPosition), Float.NEGATIVE_INFINITY), light);
                     drawn++;
                 } else {
                     culled++;
@@ -786,6 +787,23 @@ public final class FarPlayerRenderer {
                 !(mount instanceof net.minecraft.world.entity.LivingEntity), everyRiderInFullArmor);
     }
 
+    /** For a rider who sits in a vehicle that is not lifted (a boat or a minecart under anyone
+     *  not in full armor): the height of the vehicle's rim, relative to the camera. Below it
+     *  the rider is inside the hull. What is lifted there (leggings, boots, the hem of a
+     *  chestplate, the tips of wings) was drawn in front of the hull that hides it, from about
+     *  150 blocks; so below the rim nothing of this rider is lifted ({@code LiftingConsumer}).
+     *  Armor fights with the skin under it there, which only a look from above into the hull
+     *  can see. {@code -Infinity}: no such rider. */
+    private static float seatedRim(Proxy proxy, dev.vox.lss.common.farplayers.FarPlayerWire.Vehicle wireVehicle,
+                                   Vec3 cameraPosition, float lift) {
+        Entity vehicle = proxy.getVehicle();
+        if (vehicle == null || wireVehicle == null || vehicle instanceof net.minecraft.world.entity.LivingEntity) {
+            return Float.NEGATIVE_INFINITY;
+        }
+        if (mountLiftBlocks(lift, wireVehicle.typeIdentity(), vehicle, proxy) > 0.0f) return Float.NEGATIVE_INFINITY;
+        return (float) (vehicle.getY() + vehicle.getBbHeight() - cameraPosition.y);
+    }
+
     /** In a boat the game turns the rider's body to the boat and lets the head alone follow the
      *  look ({@code Boat.clampRotation}). A proxy is given its look for both, which is right
      *  everywhere else; in a boat it sat twisted in its seat whenever its player looked aside
@@ -926,25 +944,28 @@ public final class FarPlayerRenderer {
          *  and whether the back they are on is turned away from the camera. */
         private final RenderType wingsType;
         private final boolean wingsBehind;
+        /** A height, camera-relative, below which nothing is lifted ({@code seatedRim});
+         *  {@code -Infinity}: none. */
+        private final float below;
 
         /** A mount: everything it draws lifted by {@code lift} blocks. */
         static LiftedBufferSource uniform(MultiBufferSource delegate, float lift) {
             return new LiftedBufferSource(delegate, null, lift, java.util.Collections.emptyMap(),
-                    java.util.Collections.emptyMap(), 0.0, 0.0, 0.0, null, null, false, true);
+                    java.util.Collections.emptyMap(), 0.0, 0.0, 0.0, null, null, false, Float.NEGATIVE_INFINITY, true);
         }
 
         LiftedBufferSource(MultiBufferSource delegate, RenderType skinType, float lift,
                            Map<RenderType, Integer> tiers, Map<RenderType, RenderType> culledShells,
                            double axisX, double axisY, double axisZ, double[] axisDirection,
-                           RenderType wingsType, boolean wingsBehind) {
+                           RenderType wingsType, boolean wingsBehind, float below) {
             this(delegate, skinType, lift, tiers, culledShells, axisX, axisY, axisZ, axisDirection,
-                    wingsType, wingsBehind, false);
+                    wingsType, wingsBehind, below, false);
         }
 
         private LiftedBufferSource(MultiBufferSource delegate, RenderType skinType, float lift,
                            Map<RenderType, Integer> tiers, Map<RenderType, RenderType> culledShells,
                            double axisX, double axisY, double axisZ, double[] axisDirection,
-                           RenderType wingsType, boolean wingsBehind, boolean uniform) {
+                           RenderType wingsType, boolean wingsBehind, float below, boolean uniform) {
             this.delegate = delegate;
             this.skinType = skinType;
             this.lift = lift;
@@ -956,6 +977,7 @@ public final class FarPlayerRenderer {
             this.axisDirection = axisDirection;
             this.wingsType = wingsType;
             this.wingsBehind = wingsBehind;
+            this.below = below;
             this.uniform = uniform;
         }
 
@@ -975,11 +997,15 @@ public final class FarPlayerRenderer {
             // Wings as a whole, by where the back faces; what else is not armor, corner by
             // corner against the body's axis.
             if (type == wingsType) {
-                return wingsBehind ? LiftingConsumer.further(buffer, lift) : new LiftingConsumer(buffer, nearer);
+                return rimmed(wingsBehind ? LiftingConsumer.further(buffer, lift) : new LiftingConsumer(buffer, nearer));
             }
-            return tier == 2 && axisDirection != null
+            return rimmed(tier == 2 && axisDirection != null
                     ? new LiftingConsumer(buffer, nearer, lift, axisX, axisY, axisZ, axisDirection)
-                    : new LiftingConsumer(buffer, nearer);
+                    : new LiftingConsumer(buffer, nearer));
+        }
+
+        private LiftingConsumer rimmed(LiftingConsumer consumer) {
+            return below == Float.NEGATIVE_INFINITY ? consumer : consumer.leavingBelow(below);
         }
     }
 
@@ -995,25 +1021,34 @@ public final class FarPlayerRenderer {
         private final double axisX, axisY, axisZ;
         private final double[] axisDirection;
         private final boolean everyCornerFurther;
+        /** Corners lower than this (camera-relative) are left where they are. */
+        private final float below;
 
         LiftingConsumer(VertexConsumer delegate, float lift) {
-            this(delegate, lift, 0.0f, 0.0, 0.0, 0.0, null, false);
+            this(delegate, lift, 0.0f, 0.0, 0.0, 0.0, null, false, Float.NEGATIVE_INFINITY);
         }
 
         LiftingConsumer(VertexConsumer delegate, float lift, float step,
                         double axisX, double axisY, double axisZ, double[] axisDirection) {
-            this(delegate, lift, step, axisX, axisY, axisZ, axisDirection, false);
+            this(delegate, lift, step, axisX, axisY, axisZ, axisDirection, false, Float.NEGATIVE_INFINITY);
         }
 
         /** A thing that is behind the body as a whole: every corner one step further. */
         static LiftingConsumer further(VertexConsumer delegate, float step) {
-            return new LiftingConsumer(delegate, 0.0f, step, 0.0, 0.0, 0.0, null, true);
+            return new LiftingConsumer(delegate, 0.0f, step, 0.0, 0.0, 0.0, null, true, Float.NEGATIVE_INFINITY);
+        }
+
+        /** The same consumer, but every corner lower than {@code height} stays where it is. */
+        LiftingConsumer leavingBelow(float height) {
+            return new LiftingConsumer(delegate, lift, step, axisX, axisY, axisZ, axisDirection,
+                    everyCornerFurther, height);
         }
 
         private LiftingConsumer(VertexConsumer delegate, float lift, float step,
                         double axisX, double axisY, double axisZ, double[] axisDirection,
-                        boolean everyCornerFurther) {
+                        boolean everyCornerFurther, float below) {
             this.everyCornerFurther = everyCornerFurther;
+            this.below = below;
             this.delegate = delegate;
             this.lift = lift;
             this.step = step;
@@ -1025,6 +1060,10 @@ public final class FarPlayerRenderer {
 
         @Override
         public VertexConsumer addVertex(float x, float y, float z) {
+            if (y < below) {
+                delegate.addVertex(x, y, z);
+                return this;
+            }
             float length = (float) Math.sqrt(x * x + y * y + z * z);
             boolean further = everyCornerFurther || (axisDirection != null
                     && FarPlayerDepthOrder.behindAxis(x, y, z, axisX, axisY, axisZ,

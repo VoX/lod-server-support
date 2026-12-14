@@ -132,8 +132,21 @@ class FarPlayerRenderSourceContractTest {
                 tree + ": the armor lift is sized from the CAMERA distance (port-review fold h)");
         assertEquals(2, count(src, "position.z - cameraPosition.z, proxy.bodyAxis(),"),
                 tree + ": both proxy draws must hand the body's axis to the lifting buffer source");
-        assertEquals(2, count(src, "proxy.wingsType, proxy.wingsBehind(position, cameraPosition)), light);"),
+        assertEquals(2, count(src, "proxy.wingsType, proxy.wingsBehind(position, cameraPosition),"),
                 tree + ": both proxy draws must hand over the wings' render type and side");
+        // A rider in a boat that is not lifted (anyone not in full armor): below the boat's rim
+        // nothing of the rider is lifted, or leg armor is drawn in front of the hull that hides
+        // it (row F3 of the 2026-12-14 pictures, from about 230 blocks). Only the seated draw
+        // asks; a boat that is lifted with its riders keeps the pictured path.
+        assertTrue(count(src, "seatedRim(proxy, wireVehicle, cameraPosition, armorLiftBlocks(cameraDistance))), light);") == 1
+                        && count(src, "proxy.wingsBehind(position, cameraPosition), Float.NEGATIVE_INFINITY), light);") == 1
+                        && src.contains("if (vehicle == null || wireVehicle == null || vehicle instanceof net.minecraft.world.entity.LivingEntity) {")
+                        && src.contains("if (mountLiftBlocks(lift, wireVehicle.typeIdentity(), vehicle, proxy) > 0.0f) return Float.NEGATIVE_INFINITY;")
+                        && src.contains("return (float) (vehicle.getY() + vehicle.getBbHeight() - cameraPosition.y);")
+                        && src.contains("return below == Float.NEGATIVE_INFINITY ? consumer : consumer.leavingBelow(below);")
+                        && src.contains("if (y < below) {")
+                        && src.contains("java.util.Collections.emptyMap(), 0.0, 0.0, 0.0, null, null, false, Float.NEGATIVE_INFINITY, true);"),
+                tree + ": below the rim of an unlifted vehicle nothing of its rider is lifted");
         assertEquals(2, count(src, "new LiftedBufferSource(bufferSource, skinRenderType(dispatcher, proxy),"),
                 tree + ": both proxy draws must go through the lifting buffer source");
         assertTrue(src.contains("if (type == skinType) return delegate.getBuffer(type);")
@@ -165,16 +178,16 @@ class FarPlayerRenderSourceContractTest {
         // camera, a block held behind the body was drawn across it, leg armor showed through
         // the side of a boat, and a rider who looked aside sat twisted in the boat). The
         // arithmetic is FarPlayerDepthOrder, with its own test.
-        assertTrue(src.contains("return tier == 2 && axisDirection != null")
+        assertTrue(src.contains("return rimmed(tier == 2 && axisDirection != null")
                         && src.contains("? new LiftingConsumer(buffer, nearer, lift, axisX, axisY, axisZ, axisDirection)")
-                        && src.contains(": new LiftingConsumer(buffer, nearer);")
+                        && src.contains(": new LiftingConsumer(buffer, nearer));")
                         && src.contains("boolean further = everyCornerFurther || (axisDirection != null")
                         && src.contains("&& FarPlayerDepthOrder.behindAxis(x, y, z, axisX, axisY, axisZ,")
                         && src.contains("axisDirection[0], axisDirection[1], axisDirection[2], 0.0));")
                         && src.contains("float f = FarPlayerDepthOrder.scale(length, step, true);")
                         // Wings as a whole, by where the back faces.
                         && src.contains("if (type == wingsType) {")
-                        && src.contains("return wingsBehind ? LiftingConsumer.further(buffer, lift) : new LiftingConsumer(buffer, nearer);")
+                        && src.contains("return rimmed(wingsBehind ? LiftingConsumer.further(buffer, lift) : new LiftingConsumer(buffer, nearer));")
                         && src.contains("ResourceLocation wings = skin.elytraTexture() != null ? skin.elytraTexture()")
                         && src.contains(": skin.capeTexture() != null ? skin.capeTexture() : PLAIN_WINGS;")
                         && src.contains("wingsType = RenderType.armorCutoutNoCull(wings);")
