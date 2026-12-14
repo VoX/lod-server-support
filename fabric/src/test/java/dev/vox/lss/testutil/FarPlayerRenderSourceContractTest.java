@@ -175,12 +175,15 @@ class FarPlayerRenderSourceContractTest {
         assertTrue(src.contains("mountLift > 0.0f ? LiftedBufferSource.uniform(bufferSource, mountLift) : bufferSource,")
                         && src.contains("float mountLift = mountLiftBlocks(armorLiftBlocks(Math.sqrt(mx * mx + my * my + mz * mz)), mount.entity, proxy);")
                         && src.contains("return FarPlayerDepthOrder.mountLiftBlocks(lift, lift * (1.0f + 0.8f * 1),")
-                        && src.contains("!(mount instanceof net.minecraft.world.entity.LivingEntity),")
-                        && src.contains("rider.armored(EquipmentSlot.FEET) || rider.armored(EquipmentSlot.CHEST));")
-                        && src.contains("if (uniform) return new LiftingConsumer(delegate.getBuffer(type), lift);"),
-                tree + ": a mount is lifted with its rider's armor: leggings on it, outer armor in it");
+                        && src.contains("!(mount instanceof net.minecraft.world.entity.LivingEntity), everyRiderInFullArmor);")
+                        && src.contains("boolean everyRiderInFullArmor = rider.inFullArmor();")
+                        && src.contains("everyRiderInFullArmor &= passenger instanceof Proxy other && other.inFullArmor();")
+                        && src.contains("return armored(EquipmentSlot.HEAD) && armored(EquipmentSlot.CHEST)")
+                        && src.contains("&& armored(EquipmentSlot.LEGS) && armored(EquipmentSlot.FEET);")
+                        && src.contains("return this.getItemBySlot(slot).getItem() instanceof ArmorItem armor && armor.getEquipmentSlot() == slot;"),
+                tree + ": a mount is lifted only under riders in full armor: as far as leggings under them, as outer armor around them");
         assertTrue(count(src, "seatInBoat(proxy, mount.entity);") == 2
-                        && src.contains("if (!(vehicle instanceof Boat)) return;")
+                        && src.contains("if (!(vehicle instanceof Boat) || proxy.getVehicle() != vehicle) return;")
                         && src.contains("float head = FarPlayerDepthOrder.boatHeadYaw(body, proxy.getYHeadRot());"),
                 tree + ": a boat's rider sits along the boat, every rider of it");
         // Fold (D1): the pass runs above a sentinel pose and every containment restores to it.

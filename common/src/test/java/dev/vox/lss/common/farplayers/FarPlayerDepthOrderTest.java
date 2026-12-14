@@ -24,7 +24,8 @@ class FarPlayerDepthOrderTest {
                 FarPlayerDepthOrder.ON_AXIS_BLOCKS);
     }
 
-    /** One corner of a model beside or around an upright body: judged by its distance alone. */
+    /** One corner of a model beside or around an upright body, judged by its distance alone:
+     *  how the 1.21.1 renderer, which sees corners and not things, asks. */
     private static boolean cornerBehind(double x, double y, double z) {
         return FarPlayerDepthOrder.behindAxis(x, y, z, AXIS_X, 0.0, AXIS_Z, 0.0, 1.0, 0.0, 0.0);
     }
@@ -199,30 +200,31 @@ class FarPlayerDepthOrderTest {
     }
 
     /** Leggings 0.3174 blocks and outer armor 0.5713: the lifts at 230 blocks. */
-    private static float mountLift(boolean aroundTheRider, boolean leggings, boolean bootsOrChestplate) {
-        return FarPlayerDepthOrder.mountLiftBlocks(0.3174f, 0.5713f, aroundTheRider, leggings, bootsOrChestplate);
+    private static float mountLift(boolean aroundTheRider, boolean everyRiderInFullArmor) {
+        return FarPlayerDepthOrder.mountLiftBlocks(0.3174f, 0.5713f, aroundTheRider, everyRiderInFullArmor);
     }
 
     @Test
-    void aMountTheRiderSitsOnGoesAsFarAsLeggingsAndStaysPutUnderBareLegs() {
-        assertEquals(0.3174f, mountLift(false, true, false));
-        assertEquals(0.3174f, mountLift(false, true, true), "boots do not move a horse further: the near leg must stay in front of it");
-        assertEquals(0.0f, mountLift(false, false, true), "bare legs: a horse drawn nearer would swallow the near one");
-        assertEquals(0.0f, mountLift(false, false, false));
+    void aMountTheRidersSitOnGoesAsFarAsLeggings() {
+        assertEquals(0.3174f, mountLift(false, true), "the near leg must stay in front of a horse");
     }
 
     @Test
-    void aVehicleTheRiderSitsInGoesAsFarAsTheOuterArmorItHides() {
-        assertEquals(0.5713f, mountLift(true, true, true), "boots in a boat must stay behind its side");
-        assertEquals(0.5713f, mountLift(true, false, true));
-        assertEquals(0.3174f, mountLift(true, true, false), "leggings alone: as far as leggings");
-        assertEquals(0.0f, mountLift(true, false, false), "no armor below the neck: the hull stays where it is");
+    void aVehicleTheRidersSitInGoesAsFarAsOuterArmor() {
+        assertEquals(0.5713f, mountLift(true, true), "boots in a boat must stay behind its side");
+    }
+
+    @Test
+    void aMountStaysPutUnderARiderWithBareSkin() {
+        // Skin is never lifted: a lifted mount would cover it.
+        assertEquals(0.0f, mountLift(false, false));
+        assertEquals(0.0f, mountLift(true, false));
     }
 
     @Test
     void aMountIsNeverMovedTheOtherWay() {
-        assertEquals(0.0f, FarPlayerDepthOrder.mountLiftBlocks(-1.0f, -2.0f, false, true, true));
-        assertEquals(0.0f, FarPlayerDepthOrder.mountLiftBlocks(-1.0f, -2.0f, true, true, true));
+        assertEquals(0.0f, FarPlayerDepthOrder.mountLiftBlocks(-1.0f, -2.0f, false, true));
+        assertEquals(0.0f, FarPlayerDepthOrder.mountLiftBlocks(-1.0f, -2.0f, true, true));
     }
 
     @Test

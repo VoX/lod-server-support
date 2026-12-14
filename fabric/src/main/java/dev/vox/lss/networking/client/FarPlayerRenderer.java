@@ -767,14 +767,17 @@ public final class FarPlayerRenderer {
         return culledShells.getOrDefault(requested, requested);
     }
 
-    /** How far a rider's mount is lifted: with the leggings under a rider who sits on it (every
-     *  living mount), with boots and chestplate around a rider who sits in it. The tier
-     *  factors are the lift's own: leggings tier 0, outer armor tier 1. */
+    /** How far a rider's mount is lifted ({@link FarPlayerDepthOrder#mountLiftBlocks}): only
+     *  under riders in full armor, every one of them; as far as leggings when they sit on it
+     *  (every living mount), as far as outer armor when they sit in it. The tier factors are
+     *  the lift's own: leggings tier 0, outer armor tier 1. */
     private static float mountLiftBlocks(float lift, Entity mount, Proxy rider) {
+        boolean everyRiderInFullArmor = rider.inFullArmor();
+        for (Entity passenger : mount.getPassengers()) {
+            everyRiderInFullArmor &= passenger instanceof Proxy other && other.inFullArmor();
+        }
         return FarPlayerDepthOrder.mountLiftBlocks(lift, lift * (1.0f + 0.8f * 1),
-                !(mount instanceof net.minecraft.world.entity.LivingEntity),
-                rider.armored(EquipmentSlot.LEGS),
-                rider.armored(EquipmentSlot.FEET) || rider.armored(EquipmentSlot.CHEST));
+                !(mount instanceof net.minecraft.world.entity.LivingEntity), everyRiderInFullArmor);
     }
 
     /** In a boat the game turns the rider's body to the boat and lets the head alone follow the
@@ -783,7 +786,7 @@ public final class FarPlayerRenderer {
      *  (2026-12-13, the far-player visual pass). Runs after the mount has its direction, every
      *  frame: {@code Proxy.apply} writes the look again before it. */
     private static void seatInBoat(Proxy proxy, Entity vehicle) {
-        if (!(vehicle instanceof Boat)) return;
+        if (!(vehicle instanceof Boat) || proxy.getVehicle() != vehicle) return;
         float body = vehicle.getYRot();
         float head = FarPlayerDepthOrder.boatHeadYaw(body, proxy.getYHeadRot());
         proxy.setYBodyRot(body);
@@ -868,21 +871,26 @@ public final class FarPlayerRenderer {
      * which hides exactly the part the body covers. A corner moves along its own line of
      * sight, so the picture of the thing does not change, only what covers what. A shell
      * around the head (a pumpkin, a skull) splits into a lifted near half and a far half
-     * behind the head, which is what a shell needs. The axis is {@code Proxy.bodyAxis}:
+     * behind the head; a side wall of it tips from the one to the other, which at these
+     * distances moves its far edge by less than a pixel. A thing that crosses the axis is
+     * drawn in front for most of its width, because the lift is larger than the step back. The axis is {@code Proxy.bodyAxis}:
      * straight up through the position, or along a glide; a swimmer has none (the game shifts
      * a swimming body off the line through its position), and what a swimmer wears and holds
      * is lifted as before.
      *
-     * <p>A MOUNT IS LIFTED WITH ITS RIDER'S ARMOR (same pass). The rider's armor is lifted and
-     * the mount was not, so from about 200 blocks a boat's side no longer hid the boots in it,
-     * and further out the legs; a horse no longer hid the leg behind it. The mount, all of it
-     * alike, is lifted too ({@link FarPlayerDepthOrder#mountLiftBlocks} says how far and why):
-     * a mount the rider sits on as far as leggings, a vehicle the rider sits in as far as
-     * boots and chestplate. What is left: on a horse, a boot or a chestplate hem on the far
-     * side shows through it from about 300 blocks; in a boat, leggings are covered by the
-     * floor behind them from about 300 blocks when seen from above; and skin is not lifted at
-     * all, so the bare parts of a rider that are within the lift of a mount part behind them
-     * are covered by it.
+     * <p>A MOUNT IS LIFTED WITH ITS RIDERS' ARMOR, UNDER RIDERS IN FULL ARMOR (same pass). The
+     * rider's armor is lifted and the mount was not, so from about 200 blocks a boat's side no
+     * longer hid the boots in it, and further out the legs; a horse no longer hid the leg
+     * behind it. The mount, all of it alike, is lifted too: a mount the riders sit on as far
+     * as leggings, a vehicle they sit in as far as boots and chestplate
+     * ({@link FarPlayerDepthOrder#mountLiftBlocks} says why). Only under riders who wear all
+     * four pieces: skin is never lifted, so a lifted mount covers whatever bare skin is
+     * within its lift in front of it (a horse's neck a bare back, a boat's far wall a bare
+     * chest seen from a little above). Under anyone else the mount stays where it is and
+     * their armor shows through it as before. What is left under full armor: on a horse, a
+     * boot or a chestplate hem on the far side shows through it from about 300 blocks; in a
+     * boat, leggings are covered by the floor behind them from about 300 blocks when seen
+     * from above.
      */
     private static final class LiftedBufferSource implements MultiBufferSource {
         private final MultiBufferSource delegate;
@@ -899,7 +907,8 @@ public final class FarPlayerRenderer {
 
         /** A mount: everything it draws lifted by {@code lift} blocks. */
         static LiftedBufferSource uniform(MultiBufferSource delegate, float lift) {
-            return new LiftedBufferSource(delegate, null, lift, Map.of(), Map.of(), 0.0, 0.0, 0.0, null, true);
+            return new LiftedBufferSource(delegate, null, lift, java.util.Collections.emptyMap(),
+                    java.util.Collections.emptyMap(), 0.0, 0.0, 0.0, null, true);
         }
 
         LiftedBufferSource(MultiBufferSource delegate, RenderType skinType, float lift,
@@ -1252,12 +1261,6 @@ public final class FarPlayerRenderer {
                     animationTick);
         }
 
-        /** Fold (e2): the lift TIER per render type for THIS proxy's equipment (see
-         *  LiftedBufferSource): the inner armor model (LEGS — HumanoidArmorLayer.usesInnerModel;
-         *  a 1/32-block shell) is tier 0, outer armor + trims + glint tier 1, everything else
-         *  (held items, the elytra) tier 2. Exact render-type identities, computed the way the
-         *  armor layer computes them (memoized per texture), never string-sniffed. Rebuilt per
-         *  apply from the equipment the wire just set; identity-keyed. */
         private static final double[] UPRIGHT = {0.0, 1.0, 0.0};
 
         /** The direction of the line through the position that the body lies along, feet to
@@ -1272,12 +1275,24 @@ public final class FarPlayerRenderer {
             return this.getPose() == Pose.SWIMMING ? null : UPRIGHT;
         }
 
+        /** Whether no skin below the face is bare: helmet, chestplate, leggings and boots. */
+        boolean inFullArmor() {
+            return armored(EquipmentSlot.HEAD) && armored(EquipmentSlot.CHEST)
+                    && armored(EquipmentSlot.LEGS) && armored(EquipmentSlot.FEET);
+        }
+
         /** Whether the armor layer draws something in this slot (its own test: an armor item
          *  made for this slot). */
         boolean armored(EquipmentSlot slot) {
             return this.getItemBySlot(slot).getItem() instanceof ArmorItem armor && armor.getEquipmentSlot() == slot;
         }
 
+        /** Fold (e2): the lift TIER per render type for THIS proxy's equipment (see
+         *  LiftedBufferSource): the inner armor model (LEGS — HumanoidArmorLayer.usesInnerModel;
+         *  a 1/32-block shell) is tier 0, outer armor + trims + glint tier 1, everything else
+         *  (held items, the elytra) tier 2. Exact render-type identities, computed the way the
+         *  armor layer computes them (memoized per texture), never string-sniffed. Rebuilt per
+         *  apply from the equipment the wire just set; identity-keyed. */
         private void refreshLiftTiers() {
             liftTiers.clear();
             culledShells.clear();

@@ -19,8 +19,9 @@ public final class FarPlayerDepthOrder {
     private FarPlayerDepthOrder() {}
 
     /** How much further from the camera than the body's axis a thing must be to be behind the
-     *  body. A hanging arm holds its item an eighth of a block in front of the axis, so seen
-     *  from behind the item is that much further: this is under that, and over rounding. */
+     *  body. A hand is an eighth of a block in front of the axis at the least, and what it
+     *  holds further out still, so seen from behind a held thing is at least that much
+     *  further: this is under that, and over rounding. */
     public static final double BEHIND_MARGIN_BLOCKS = 0.05;
 
     /** Nearer the axis than this, a thing is on the body (a head, a hat) and not beside it. It
@@ -41,9 +42,11 @@ public final class FarPlayerDepthOrder {
      * one that glides.
      *
      * @param shellBlocks a point nearer the axis than this is on the body and never behind
-     *                    it; 0 to judge every point by its distance alone, which is what the
-     *                    corners of one model need (a shell's near half goes nearer and its
-     *                    far half further, and that is right)
+     *                    it: what a renderer passes that judges a whole thing by one point
+     *                    (26.x, 1.21.11, with {@link #ON_AXIS_BLOCKS}). 0 judges every point
+     *                    by its distance alone: what a renderer passes that judges each
+     *                    corner of the geometry (1.21.1), where a shell's near half goes
+     *                    nearer and its far half further
      */
     public static boolean behindAxis(double x, double y, double z,
                                      double ax, double ay, double az,
@@ -96,25 +99,30 @@ public final class FarPlayerDepthOrder {
      * <p>A mount the rider sits ON (a horse, a pig, a camel: every living one) touches the
      * rider's legs, and the leg on the camera's side must stay in front of it. Leggings are
      * the innermost and least lifted armor, so the mount goes as far as they do and the two
-     * keep the order they really have. Under bare legs it stays where it is: skin is not
-     * lifted, and a mount drawn nearer would swallow that leg.
+     * keep the order they really have.
      *
      * <p>A vehicle the rider sits IN (a boat, a minecart) has its side in front of the rider
      * from the waist down: of the legs, the boots, the hem of a chestplate. Boots and a
      * chestplate are outer armor and lifted further than leggings, and at the leggings' lift
      * the boots still stood in front of the hull from about 200 blocks. So a hull goes as far
-     * as the outer armor when the rider wears any of it that the hull hides. The cost is on
-     * the other side: what of the hull is behind the legs (its floor, seen from above) then
-     * covers leggings, from about 300 blocks. Legs lost in a boat look like legs in a boat.
+     * as the outer armor. The cost is on the other side: what of the hull is behind the legs
+     * (its floor, seen from above) then covers leggings, from about 300 blocks. Legs lost in
+     * a boat look like legs in a boat.
      *
-     * @param leggingsLiftBlocks the lift of leggings at the mount's distance
-     * @param outerLiftBlocks    the lift of boots, chestplate and helmet there
-     * @param aroundTheRider     whether the rider sits in the mount and not on it
+     * <p>Only under riders in full armor, every one of them. Skin is never lifted, so a
+     * lifted mount covers whatever bare skin is within its lift in front of it: a horse's neck
+     * a bare back seen from behind, a boat's far wall a bare chest seen from a little above.
+     * Armor showing through a mount is the lesser fault, and the one there was before.
+     *
+     * @param leggingsLiftBlocks    the lift of leggings at the mount's distance
+     * @param outerLiftBlocks       the lift of boots, chestplate and helmet there
+     * @param aroundTheRider        whether the riders sit in the mount and not on it
+     * @param everyRiderInFullArmor whether each rider wears helmet, chestplate, leggings and boots
      */
     public static float mountLiftBlocks(float leggingsLiftBlocks, float outerLiftBlocks, boolean aroundTheRider,
-                                        boolean leggings, boolean bootsOrChestplate) {
-        if (aroundTheRider && bootsOrChestplate) return Math.max(0.0f, outerLiftBlocks);
-        return leggings ? Math.max(0.0f, leggingsLiftBlocks) : 0.0f;
+                                        boolean everyRiderInFullArmor) {
+        if (!everyRiderInFullArmor) return 0.0f;
+        return Math.max(0.0f, aroundTheRider ? outerLiftBlocks : leggingsLiftBlocks);
     }
 
     /**
