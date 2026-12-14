@@ -251,7 +251,7 @@ public class PaperRequestProcessingService {
     // position the region had no time for can still take this path.
     private static final int MAX_PROBES_PER_TICK_GLOBAL = 2048;
     /** Rotating start index for the lifecycle pass (pump thread only) — see the loop comment. */
-    private int probeRotation;
+    private final dev.vox.lss.common.processing.ProbeRotation probeRotation = new dev.vox.lss.common.processing.ProbeRotation();
 
     /** The time a game thread may spend on in-memory serves; see the caps above. */
     private volatile ProbeBudget probeBudget = new ProbeBudget();
@@ -356,6 +356,13 @@ public class PaperRequestProcessingService {
         // v19 session's body was translated at enqueue.
         rawSend.accept(data);
     }
+
+    /** A probe that returns nothing sooner than this found no loaded chunk: a lookup takes a
+     *  fraction of a microsecond, the cheapest serialization some tens. */
+    static final long LOOKUP_NANOS = 20_000L;
+    /** Whether the pump's last pass over one player's positions charged the allowance (pump
+     *  only; read right after {@link #probeLoadedChunks} returns). */
+    private boolean lastSyncPassSpentTime;
 
     private LoadedColumnProbe loadedColumnProbe = (level, cx, cz) -> {
         LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
@@ -2359,9 +2366,10 @@ public class PaperRequestProcessingService {
         // players would otherwise get zero probe coverage every tick.
         var states = new ArrayList<>(this.players.values());
         int playerCount = states.size();
-        int start = playerCount == 0 ? 0 : Math.floorMod(this.probeRotation++, playerCount);
+        int start = this.probeRotation.start(playerCount);
         for (int i = 0; i < playerCount; i++) {
-            var state = states.get((start + i) % playerCount);
+            int index = (start + i) % playerCount;
+            var state = states.get(index);
             if (!state.hasCompletedHandshake())
                 continue;
             this.diag.updateQueuePeak(state.getSendQueueSize());
@@ -2451,7 +2459,12 @@ public class PaperRequestProcessingService {
                 var unserved = new LongOpenHashSet();
                 probes = this.probeLoadedChunks(state, level, skipPositions, globalProbeBudget, unserved);
                 globalProbeBudget -= probes.size();   // charge only actual serializations (pump path)
-                if (!unserved.isEmpty()) loadedUnserved.put(player.getUUID(), unserved);
+                if (!unserved.isEmpty()) {
+                    loadedUnserved.put(player.getUUID(), unserved);
+                    // The pump's time is shared: the next tick's pass starts where this one ran out of it.
+                    // (A player whose columns fail to serialize spends the time too: it has had its turn.)
+                    this.probeRotation.outOfTimeAt(index, this.lastSyncPassSpentTime);
+                }
             }
             if (probes != null && !probes.isEmpty()) {
                 loadedChunkProbes.put(player.getUUID(), probes);
@@ -2555,6 +2568,7 @@ public class PaperRequestProcessingService {
         var probes = new Long2ObjectOpenHashMap<LoadedColumnData>();
         int probed = 0;
         boolean outOfTime = false;
+        this.lastSyncPassSpentTime = false;
 
         var wantSet = state.peekIncomingBatch();
         if (wantSet == null)
@@ -2598,11 +2612,23 @@ public class PaperRequestProcessingService {
             }
             var capture = this.offThreadProcessor.captureLoadedProbe(level.dimension().identifier().toString(), packed, state.registration());
             long started = budget.now();
-            LoadedColumnData column;
+            LoadedColumnData column = null;
             try {
                 column = this.loadedColumnProbe.probe(level, req.cx(), req.cz());
             } finally {
-                budget.charge(budget.now() - started);
+                // The allowance is for serializing. A position whose chunk is not loaded costs
+                // the probe a lookup and returns nothing; charging that let the players who
+                // are backfilling far terrain (512 such lookups a tick each) spend the pump's
+                // time before a single loaded chunk was served. The Fabric twin asks whether
+                // the chunk is loaded before it asks for time. Here the probe is one call, so
+                // what returned nothing in under LOOKUP_NANOS was a lookup and is free; a
+                // serialization that returned nothing took longer and is charged like any
+                // other. (One that throws ends the pass and the tick with it.)
+                long elapsed = budget.now() - started;
+                if (column != null || elapsed >= LOOKUP_NANOS) {
+                    budget.charge(elapsed);
+                    this.lastSyncPassSpentTime = true;
+                }
             }
             if (column != null) {
                 probes.put(packed, capture.bind(column));
@@ -2784,11 +2810,13 @@ public class PaperRequestProcessingService {
             }
             var capture = this.offThreadProcessor.captureLoadedProbe(level.dimension().identifier().toString(), packed, registration);
             long started = budget.now();
-            LoadedColumnData column;
+            LoadedColumnData column = null;
             try {
                 column = this.loadedColumnProbe.probe(level, cx, cz);
             } finally {
-                budget.charge(budget.now() - started);
+                // As on the pump: only serializing is charged, not the lookup that finds nothing.
+                long elapsed = budget.now() - started;
+                if (column != null || elapsed >= LOOKUP_NANOS) budget.charge(elapsed);
             }
             if (column != null) {
                 if (found == null) found = new Long2ObjectOpenHashMap<>();
