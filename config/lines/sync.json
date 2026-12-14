@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "reference_commit": "95887c84fd88bf1cc216fe3462b12850bbc7ddc6",
+  "reference_commit": "90b9feef51ea7041506dc98da7386350e0a0475c",
   "adapted": [
     ".github/line.env",
     ".github/workflows/build.yml",
@@ -112,6 +112,7 @@
     "fabric/src/test/java/dev/vox/lss/networking/payloads/WireEdgeCaseTest.java",
     "fabric/src/test/java/dev/vox/lss/networking/payloads/WireParityTest.java",
     "fabric/src/test/java/dev/vox/lss/networking/server/ChunkDiskReaderTest.java",
+    "fabric/src/test/java/dev/vox/lss/networking/server/ChunkHookContainmentTest.java",
     "fabric/src/test/java/dev/vox/lss/networking/server/ColumnPacketPassthroughTest.java",
     "fabric/src/test/java/dev/vox/lss/networking/server/CompressedColumnsExperimentTool.java",
     "fabric/src/test/java/dev/vox/lss/networking/server/CorpusRegistryAccess.java",

@@ -114,7 +114,13 @@ public final class ServerReceiverGlue {
      *  that was after the change detector stored the new hash and before the dirty mark,
      *  the edit would now count as already seen and no client would ever be told. So the
      *  chunk's baseline is dropped: its next save reads as changed and marks it. Best
-     *  effort, and silent like the count: nothing here may reach the save either. */
+     *  effort, and silent like the count: nothing here may reach the save either.
+     *
+     *  <p>What this cannot cover is a chunk with no next save before it unloads (the
+     *  failing save was its last): its next load seeds whatever it holds then. A failure
+     *  of the hash itself no longer comes here for that reason ({@link #observeChunkSave}
+     *  marks it at once); what is left is a failure of the mark or of the store's delete,
+     *  for which there is nothing more to try. */
     private static void forgetBaselineAfterFailure(ServerLevel level, ChunkAccess chunk,
                                                    RequestProcessingService service) {
         try {
@@ -145,7 +151,20 @@ public final class ServerReceiverGlue {
                 service.timestampCacheBootedEmpty())) return;
         String dimension = DIMENSION_STRINGS.computeIfAbsent(level.dimension(),
                 key -> key.location().toString());
-        var obs = service.getDirtyContentFilter().observeSave(level, levelChunk, dimension);
+        DirtyContentFilter.SaveObservation obs;
+        try {
+            obs = service.getDirtyContentFilter().observeSave(level, levelChunk, dimension);
+        } catch (Throwable failure) {
+            // A save that could not be judged counts as changed. The change detector says so
+            // itself for an exception out of the hash; an Error (a LinkageError from the
+            // anti-xray binding, a StackOverflowError) passes it. Leaving that to the hook's
+            // catch, which only drops the baseline so that the chunk's NEXT save marks it,
+            // loses the edit when there is no next save: a chunk saved because it unloads is
+            // seeded with its edited content at its next load, and from then on reads as
+            // unchanged, so no client is told and the store keeps the older row.
+            surviveHookFailure(FaultCounters.Site.SAVE_HOOK, failure);
+            obs = DirtyContentFilter.SaveObservation.FAIL_OPEN;
+        }
         if (obs.changed()) {
             service.getDirtyTracker().markDirty(dimension, chunk.getPos().x, chunk.getPos().z);
             // Save-hook store bridge, DELETE-only (4-agent round R2-M2): the write-

@@ -170,10 +170,11 @@ free space, or cap it with `storage.lod_store.max_size_mib`.
 **Loaded chunks and server time (0.24.1).** A chunk that is loaded on the server is read from
 memory for a LOD request, on the server thread. That work now has a time limit: 3 ms in every
 50 ms, shared by all players. On a server with anti-xray, where every such column is masked
-first, it used to be able to take most of a tick. On any server, terrain around players can now fill in a
-little later when many players arrive at once, and more so with anti-xray; nothing is left out. `/lsslod diag` shows `Loaded serves: time_limited=` once the limit
-has acted. The JVM flag `-Dlss.loadedServeBudgetMicros=<microseconds>` changes it (`3000` is the
-default, `0` removes the limit).
+first, it used to be able to take most of a tick. On any server, terrain around players can now
+fill in a little later when many players arrive at once, and more so with anti-xray. `/lsslod diag`
+shows `Loaded serves: time_limited=` once the limit has acted. The JVM flag
+`-Dlss.loadedServeBudgetMicros=<microseconds>` changes it (`3000` is the default, `100` to `25000`
+are accepted, `0` removes the limit); the server log says what a flag that is set came to.
 
 **Compression (0.24.0; Fabric, NeoForge).** Terrain that is already compressed is no
 longer compressed a second time by the game on its way out. Players and proxies (Velocity
