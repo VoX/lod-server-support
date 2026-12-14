@@ -828,6 +828,7 @@ public class GenerationLifecycleGameTests {
         var budget = new dev.vox.lss.common.processing.ProbeBudget(clock::get, 50, 3);
         var gen = new ChunkGenerationService(config, (lvl, chunk, x, z) -> {
             serialized.incrementAndGet();
+            clock.addAndGet(5);                         // the column takes more than a whole allowance
             return new dev.vox.lss.common.processing.LoadedColumnData(x, z, new byte[]{1}, 1);
         });
         gen.setProbeBudget(budget);
@@ -857,6 +858,8 @@ public class GenerationLifecycleGameTests {
                                 + gen.getTotalTimeouts() + ", active=" + gen.getActiveCount() + ")");
                 helper.assertTrue(lssTicketCount(tickets, cx, cz) == ticketsBefore + 1,
                         "and it keeps its ticket while it waits");
+                helper.assertTrue(gen.getWaitedForTime() == waited.get(),
+                        "every tick it waited is counted for diag, got " + gen.getWaitedForTime() + " of " + waited.get());
                 clock.addAndGet(1_000);                 // the allowance is back
                 var ready = gen.tick();
                 helper.assertTrue(ready.size() == 1 && ready.get(0).columnData() != null,
@@ -865,7 +868,7 @@ public class GenerationLifecycleGameTests {
             helper.assertTrue(serialized.get() == 1 && gen.getTotalCompleted() == 1 && gen.getActiveCount() == 0,
                     "serialized once and completed");
             helper.assertTrue(lssTicketCount(tickets, cx, cz) == ticketsBefore, "the ticket is released on completion");
-            helper.assertTrue(!budget.hasRemaining() || serialized.get() == 1, "the serialization is booked to the thread");
+            helper.assertTrue(!budget.hasRemaining(), "the time the serialization took is booked to the thread");
             gen.shutdown();
         });
     }
