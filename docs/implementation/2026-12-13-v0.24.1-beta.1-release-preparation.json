@@ -1,0 +1,415 @@
+{
+  "schema_version": 1,
+  "version": "0.24.1-beta.1",
+  "scope": "beta: 26.3 and 1.21.1",
+  "prepared": "2026-12-13",
+  "status": "prepared, not published",
+  "lines": {
+    "26.3": {
+      "gated_head": "6729d4865",
+      "gate_steps": 18,
+      "red_steps": [],
+      "junit": {
+        "common": {
+          "tests": 1468,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "fabric": {
+          "tests": 2468,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 5
+        },
+        "paper": {
+          "tests": 635,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "neoforge": {
+          "tests": 25,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "sponge": {
+          "tests": 29,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      },
+      "gametests_passed": [
+        8,
+        103
+      ],
+      "jars": {
+        "lod-server-support-fabric-0.24.1-beta.1+26.3.jar": "4ae663cdfad72ab078f22d9490c3a8dd602d4f6346875a202a2ab93b86148363",
+        "voxy-server-side-fabric-0.24.1-beta.1+26.3.jar": "89686c554506bdcf93374edaba9abe8209d90f43e608de79d1ded03aff91375d",
+        "lod-server-support-paper-0.24.1-beta.1+26.3.jar": "23445198844a5b2f209aa78d575c93978ae934efc3fb1a9f77c608eba56cf385",
+        "paper-0.24.1-beta.1.jar": "df8f34703d94a908e09fec68c160e47941ff3b106a2663366ab2c9ce78c4ddc7",
+        "voxy-server-side-paper-0.24.1-beta.1+26.3.jar": "daeb9767a493f493952099716c3fedbcc034db1bb4a9ea8e8b91ca26180c73a7",
+        "lod-server-support-neoforge-0.24.1-beta.1+26.3.jar": "9b3b8de6fed00b6fd641c32413a9845a4e1d886416c13869acb05ce1aeabcd2e",
+        "voxy-server-side-neoforge-0.24.1-beta.1+26.3.jar": "a121e02002368b86ed1f53b9ed57bf0cd0d0e9a521dc702fc40129f7d80e4f62",
+        "lod-server-support-sponge-0.24.1-beta.1+26.3.jar": "06eb96ba30b2b9ccb22505daffcbf4b0ad5c59e861404f8b3ab4b08eaa6be56b",
+        "voxy-server-side-sponge-0.24.1-beta.1+26.3.jar": "a2519e003bb912a34d0bad433c8bd6cddb89afa54a85ee0716cace5d8fd429eb"
+      }
+    },
+    "1.21.1": {
+      "gated_head": "68bff50f8",
+      "gate_steps": 18,
+      "red_steps": [
+        "compat-ci"
+      ],
+      "junit": {
+        "common": {
+          "tests": 1468,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "fabric": {
+          "tests": 2469,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 5
+        },
+        "paper": {
+          "tests": 631,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "neoforge": {
+          "tests": 25,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "sponge": {
+          "tests": 29,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      },
+      "gametests_passed": [
+        8,
+        102
+      ],
+      "jars": {
+        "lod-server-support-fabric-0.24.1-beta.1+1.21.1.jar": "5a02d0a07078ba263abe8f48028f719c13bf2c1fc4c5ccaa4ee6203763753e33",
+        "voxy-server-side-fabric-0.24.1-beta.1+1.21.1.jar": "c7da2876410c2773f289970aa166e085b6dfe95ddf4dd638de5599ce171aaafd",
+        "lod-server-support-paper-0.24.1-beta.1+1.21.1.jar": "0fc86770e7fcb642cea6d09ef4a1cd77bf82147047f256ad3852983ee212cbe3",
+        "paper-0.24.1-beta.1.jar": "2e6259b4462f1f085073dd8f41ea73a006c3fc1d616846e65359f6c8d917d1fe",
+        "voxy-server-side-paper-0.24.1-beta.1+1.21.1.jar": "695a904e013da9f274c0024d0eda9bf4e4e754ee372cf8482698c20dc84e6676",
+        "lod-server-support-neoforge-0.24.1-beta.1+1.21.1.jar": "fc89928e077d982abb612fc49e93819f6ace59f47581ded967e616a20064f3ad",
+        "voxy-server-side-neoforge-0.24.1-beta.1+1.21.1.jar": "563f59baed9415d228d26b1b3f430dd23afe996dcd876624d78fe5073ca4ea55",
+        "lod-server-support-sponge-0.24.1-beta.1+1.21.1.jar": "e802d2a4d26e23e6f2f7becfcac2d6b89fc03428b6db50a7d8661d1ff7357406",
+        "voxy-server-side-sponge-0.24.1-beta.1+1.21.1.jar": "5a7346bb93b6a6bdd78da02800df0f7e6af492afd3cf3e1a7f59690e75a38696"
+      }
+    }
+  },
+  "merged": {
+    "main (the change)": "2404650ad (#456)",
+    "main (release-review fold)": "a6bb5b490 (#460)",
+    "main (game-test wait)": "6575db2e4 (#462)",
+    "support/mc1.21.1 (port)": "b47289ea0 (#457)",
+    "support/mc26.2 (port)": "69521c5df (#458)",
+    "support/mc1.21.11-v0.14 (port)": "a168fe5bc (#459)",
+    "main (Distant Horizons 3.4 servers)": "d178b7745 (#464)",
+    "main (compatibility review: newest pins, two test rows)": "95887c84f (#465)",
+    "support/mc1.21.1 (port of #464 and #465)": "f1cffde95 (#466)",
+    "support/mc26.2 (port of #464 and #465)": "3ff1b1ce6 (#467)",
+    "support/mc1.21.11-v0.14 (port of #464 and #465)": "6fae31f28 (#468)"
+  },
+  "reds_explained": {
+    "RegionFaultGameTests (26.3 trial gate 1 at 9519f1ab6; CI run 49076660094 on #461)": "the tick-vs-wall race family: the first successful disk read of a JVM takes 90 to 130 ms while the game-test server ticks every half millisecond; fixed in #462 (the wait is in wall time); the first explanation, a slow unload, was wrong",
+    "26.3 trial gate 1": "the new generation game test counted tickets that were not its own (fixed before #456 merged)",
+    "26.2 and 1.21.11 trial gates": "IncomingRequestRouterTest.aHeldPositionDoesNotBlockTheRequestsBehindIt sampled the backlog mid-pass (a race in a new test, fixed in #460)",
+    "1.21.11 trial gate": "two new game tests used helpers this line does not have (re-spelled in the port)",
+    "catalog on #466, #467 and #468 (first push)": "not-ported: gradle.properties: main bumped its map-mod reference jars and the lines had left theirs alone. The lines' own newest builds were looked up, tested and pinned (1.21.1: JourneyMap 6.0.11; 26.2: JourneyMap 6.0.12 and Xaero's World Map 1.47.3; 1.21.11: Xaero's World Map 1.47.2)"
+  },
+  "measured": {
+    "fabric_masked_flight": {
+      "0.24.0": {
+        "server_thread_busy_s_of_60": 11.53,
+        "lss_share_percent": 72.2,
+        "columns_per_second": 712.1
+      },
+      "change (9519f1ab6 jar 3036669a)": {
+        "server_thread_busy_s_of_60": 3.49,
+        "lss_share_percent": 20.9,
+        "columns_per_second": 722.3,
+        "diag": "Loaded serves: time_limited=103, waited=2545; Xray: active=config, masked_sections=28483"
+      }
+    },
+    "mask_microseconds_per_section": {
+      "cell_by_cell": 110,
+      "now": 52
+    }
+  },
+  "soaks": [
+    {
+      "run": "paper fresh-backfill (change)",
+      "passed": true,
+      "columns_sent": 2144,
+      "in_memory": 112,
+      "dir": "soak-results/fresh-backfill-paper-20261213T043941Z"
+    },
+    {
+      "run": "paper fresh-backfill (0.24.0 baseline, same day)",
+      "passed": true,
+      "columns_sent": 2144,
+      "in_memory": 15
+    },
+    {
+      "run": "folia 26.3 build 31 fresh-backfill (change)",
+      "passed": true,
+      "watchdog_reports": 0,
+      "dir": "soak-results/fresh-backfill-folia-20261213T045237Z"
+    },
+    {
+      "run": "folia + paper anti-xray, flat world",
+      "passed": true,
+      "watchdog_reports": 0,
+      "diag": "Loaded serves: time_limited=21, waited=0, generation_retried=63",
+      "dir": "soak-results/fresh-backfill-folia-20261213T045850Z"
+    },
+    {
+      "run": "folia + paper anti-xray, real-terrain world",
+      "passed": "all laws but the fresh-world generation count, which does not apply to a generated world",
+      "watchdog_reports": 0,
+      "columns_sent": 2308,
+      "diag": "Xray: active=paper-config, masked_sections=18169; Loaded serves: time_limited=6, waited=0, generation_retried=0",
+      "dir": "soak-results/fresh-backfill-folia-20261213T050509Z"
+    }
+  ],
+  "visual_pass": {
+    "matrix": "~/projects/lss-0.24.1/VISUAL-PASS.md",
+    "results": "~/projects/lss-0.24.1/visual-results/2026-12-13/",
+    "rows": [
+      {
+        "id": "S1",
+        "row": "fabric-26.3-sodium-voxy-xaero",
+        "tool_checks": "pass",
+        "columns": 4747,
+        "run": "20261213T053535Z-fabric-26.3-sodium-voxy-xaero"
+      },
+      {
+        "id": "S1v",
+        "row": "fabric-26.3-sodium-voxy-xaero (view from height)",
+        "tool_checks": "pass",
+        "diag": "Loaded serves: time_limited=2, waited=29"
+      },
+      {
+        "id": "S2",
+        "row": "paper-26.3-fabric-client",
+        "tool_checks": "pass",
+        "columns": 3759,
+        "run": "20261213T053804Z-paper-26.3-fabric-client"
+      },
+      {
+        "id": "S2v",
+        "row": "paper-26.3-fabric-client (view from height)",
+        "tool_checks": "pass",
+        "diag": "Loaded serves: time_limited=1, waited=3, generation_retried=100"
+      },
+      {
+        "id": "S3",
+        "row": "sponge-26.3-fabric-client",
+        "tool_checks": "pass",
+        "columns": 4527,
+        "run": "20261213T054922Z-sponge-26.3-fabric-client"
+      },
+      {
+        "id": "N1",
+        "row": "fabric-26.3-antixray-sodium-voxy-xaero (AntiXray fabric-1.4.17+26.3 on the server)",
+        "tool_checks": "pass",
+        "diag": "Xray: active=antixray-mod+lss-list, masked_sections=50944; Loaded serves: time_limited=108, waited=2076"
+      },
+      {
+        "id": "N1c",
+        "row": "the same on published 0.24.0",
+        "tool_checks": "pass",
+        "diag": "Xray: active=antixray-mod+lss-list, masked_sections=37788"
+      },
+      {
+        "id": "S3v",
+        "row": "sponge-26.3-fabric-client (view from height)",
+        "tool_checks": "pass",
+        "columns": 4333
+      },
+      {
+        "id": "S4",
+        "row": "fabric-1.21.1-sodium-xaero",
+        "tool_checks": "pass",
+        "columns": 4157,
+        "run": "20261213T060026Z-fabric-1.21.1-sodium-xaero"
+      },
+      {
+        "id": "S5",
+        "row": "neoforge-1.21.1-c2me-scalablelux",
+        "tool_checks": "pass",
+        "columns": 5163,
+        "run": "20261213T060236Z-neoforge-1.21.1-c2me-scalablelux"
+      }
+    ],
+    "second_judge": {
+      "verdicts": {
+        "S1": "PASS",
+        "S2": "PASS",
+        "S3": "PASS (from height; CANNOT JUDGE from the ground-level picture alone)",
+        "N1": "PASS",
+        "N1c": "PASS",
+        "S4": "PASS",
+        "S5": "PASS"
+      },
+      "fail": 0,
+      "n1_vs_n1c": "nothing worse in N1; the late views are nearly pixel-identical"
+    },
+    "jars": "the 26.3 rows used the jars of the gate at a6d78b5ee, byte-identical (SHA-256) to the final gate's; the 1.21.1 rows used the port gate's jars (88e98504f), which differ from the release jars in the version string",
+    "final_jar_rows": [
+      {
+        "id": "F1",
+        "row": "fabric-26.3-sodium-voxy-xaero",
+        "tool_checks": "pass",
+        "columns": 4503,
+        "run": "20261213T095045Z-fabric-26.3-sodium-voxy-xaero"
+      },
+      {
+        "id": "F4",
+        "row": "fabric-1.21.1-sodium-xaero",
+        "tool_checks": "pass",
+        "columns": 4217,
+        "run": "20261213T095250Z-fabric-1.21.1-sodium-xaero"
+      },
+      {
+        "id": "F-D17",
+        "row": "Fabric 26.3 server with Distant Horizons 3.4.1 and no LSS; Voxy client, two joins",
+        "tool_checks": "pass",
+        "first_join": "stopped: rejoin once",
+        "second_join": "Working, OFFICIAL_17 ready; tiles requested 440, enqueued 135; columns enqueued 2174, failed 0"
+      },
+      {
+        "id": "F-D16",
+        "row": "the same with Distant Horizons 3.3.4, one join",
+        "tool_checks": "pass",
+        "join": "Working, OFFICIAL_16 ready; tiles requested 445, enqueued 126; columns enqueued 2205, failed 0"
+      }
+    ]
+  },
+  "mutation_checks": {
+    "new_behaviour": 24,
+    "killed": 24,
+    "distant_horizons_3_4": 20,
+    "distant_horizons_3_4_killed": 20
+  },
+  "reviews": [
+    "two reads of the handover branch (Paper/Folia time limit; chunk hooks and decisions)",
+    "one read of the seven commits added on top",
+    "release-wide read of the whole change and the three ports",
+    "final quick read of the notes and the late changes (one error: the 1.21.1 notes spoke of Folia; fixed)",
+    "a second judge of the visual-pass screenshots",
+    "a read of the Distant Horizons 3.4 change, with a bytecode comparison of DH 3.3.3 and 3.4.1 (format 3 is format 2's layout; findings folded in d1ec9ccd9, two declined with reasons)"
+  ],
+  "port_gates": {
+    "26.2": {
+      "gated_head": "80c37ff03",
+      "gate_steps": 18,
+      "red_steps": [],
+      "junit": {
+        "common": {
+          "tests": 1459,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "fabric": {
+          "tests": 2460,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 5
+        },
+        "paper": {
+          "tests": 634,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "neoforge": {
+          "tests": 25,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "sponge": {
+          "tests": 29,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      },
+      "gametests_passed": [
+        8,
+        103
+      ]
+    },
+    "1.21.11": {
+      "gated_head": "fbf9394ac",
+      "gate_steps": 18,
+      "red_steps": [],
+      "junit": {
+        "common": {
+          "tests": 1458,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "fabric": {
+          "tests": 2455,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 5
+        },
+        "paper": {
+          "tests": 631,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "neoforge": {
+          "tests": 25,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        },
+        "sponge": {
+          "tests": 29,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0
+        }
+      },
+      "gametests_passed": [
+        8,
+        104
+      ]
+    }
+  },
+  "red_steps_explained": {
+    "compat-ci (1.21.1)": "the trial sync point 6729d4865 is not on main until the release PR merges; the line then syncs to the merge commit"
+  },
+  "clock_step_artifact": "the 8.6 s snapshot windows about every 35 s in every Paper and Folia soak of the day (0.24.0 too) are wall-clock steps of +3.6 s: mspt_avg_window stays 50.0 ms in them",
+  "dh_3_4": {
+    "found_by": "the compatibility review of 2026-12-13 (docs/planning/2026-12-13-compatibility-review.md)",
+    "before": "DH 3.4.1 server: \"DH source stopped: Unsupported DH protocol advertisement\", and the player was told the server runs an older DH",
+    "after": "first join: \"rejoin once\"; second join: OFFICIAL_17 ready",
+    "why_a_rejoin": "an official DH server closes its session with a player after one message in another protocol and ignores the connection from then on"
+  },
+  "port_checks_dh": {
+    "what": "the ports of #464 and #465 to 26.2 and 1.21.11 were not gated in full: CI green, and locally the Distant Horizons, cache-store and map-mod binding and parity tests (common 132, fabric 215, 0 failures on each line). Their full gates run when 0.24.1 itself is prepared. The 1.21.1 port is inside the gated 1.21.1 release branch."
+  }
+}
