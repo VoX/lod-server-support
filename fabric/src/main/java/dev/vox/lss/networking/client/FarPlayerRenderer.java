@@ -4,6 +4,7 @@ import com.mojang.authlib.GameProfile;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.vox.lss.common.LSSLogger;
 import dev.vox.lss.common.farplayers.FarPlayerClientTracker;
+import dev.vox.lss.common.farplayers.FarPlayerDepthOrder;
 import dev.vox.lss.common.farplayers.FarPlayerWire;
 import dev.vox.lss.config.LSSClientConfig;
 import dev.vox.lss.mixin.AccessorEntityRenderDispatcher;
@@ -16,6 +17,8 @@ import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.model.Model;
+import net.minecraft.client.model.object.equipment.ElytraModel;
+import net.minecraft.client.model.object.skull.SkullModelBase;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -56,6 +59,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityAttachment;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemDisplayContext;
@@ -145,7 +149,9 @@ public final class FarPlayerRenderer {
     /** Fold (e): the skin OVERLAY layers (jacket/sleeves/pants 1/64 block, hat 1/32 above the
      *  body) share the body's render type, so they cannot be depth-lifted like armor; past
      *  ~80 blocks their gap is under two depth steps and they z-fight the body — beyond this
-     *  the proxy shows the base skin only (the cape bit still rides with an elytra). */
+     *  the proxy shows the base skin only (the cape bit still rides with an elytra). Only where
+     *  the depth buffer needs the lift at all ({@link #liftNeeded}): where it does not, nothing
+     *  fights, and the overlay layers are drawn at every distance. */
     private static final double OVERLAY_MAX_DISTANCE_BLOCKS = 80.0;
     private static final EquipmentSlot[] ARMOR_EQUIPMENT_SLOTS = {EquipmentSlot.HEAD, EquipmentSlot.CHEST,
             EquipmentSlot.LEGS, EquipmentSlot.FEET};
@@ -560,7 +566,9 @@ public final class FarPlayerRenderer {
                 position.z - cameraPosition.z,
                 poseStack,
                 new LiftedSubmitCollector(collector, skinModel(dispatcher, proxy), skinRenderType(dispatcher, proxy),
-                        armorLiftBlocks(cameraDistance), cameraDistance, proxy.liftTiers, proxy.culledShells));
+                        armorLiftBlocks(cameraDistance), cameraDistance, proxy.liftTiers, proxy.culledShells,
+                        position.x - cameraPosition.x, position.y - cameraPosition.y, position.z - cameraPosition.z,
+                        proxy.bodyAxis()));
         return light;
     }
 
@@ -627,23 +635,27 @@ public final class FarPlayerRenderer {
             // standing pose, never a floating sit.
             proxy.startRiding(mount.entity, true, true);
         }
-        if (!submittedVehicles.add(wireVehicle.uuid())) return 0;
+        if (!submittedVehicles.add(wireVehicle.uuid())) {
+            seatInBoat(proxy, mount.entity); // a second rider: the first one's pass turned the boat
+            return 0;
+        }
         var vSample = mount.motion.sample(now);
         applyMountState(mount, vSample, animationTick);
+        seatInBoat(proxy, mount.entity);
         // WI-3: frustum-test the MOUNT itself right before its submit (after applyMountState);
         // the ride link / activeVehicles / submittedVehicles bookkeeping above ran regardless,
         // so a culled mount is never re-created or re-seated next frame.
         if (!isInFrustum(frustum, mount.entity)) return -1;
         var vState = dispatcher.extractEntity(mount.entity, partialTick);
         vState.lightCoords = packedLightFor(dispatcher, mount.entity, partialTick, fullBright); // WI-1: mounts too
-        dispatcher.submit(
-                vState,
-                cameraState,
-                vSample.x() - cameraPosition.x,
-                vSample.y() - cameraPosition.y,
-                vSample.z() - cameraPosition.z,
-                poseStack,
-                collector); // mounts are not lifted (fold (e): thicker shells, own layers)
+        double mx = vSample.x() - cameraPosition.x, my = vSample.y() - cameraPosition.y, mz = vSample.z() - cameraPosition.z;
+        double mountDistance = Math.sqrt(mx * mx + my * my + mz * mz);
+        // The mount's own layers are not separated from each other (a uniform lift cannot, and
+        // their shells are thicker). The whole mount is lifted with its rider's armor, so that
+        // a boat's side still hides the legs in it (LiftedSubmitCollector's comment).
+        float mountPull = mountLiftBlocks(armorLiftBlocks(mountDistance), wireVehicle.typeIdentity(), mount.entity, proxy);
+        dispatcher.submit(vState, cameraState, mx, my, mz, poseStack,
+                mountPull > 0.0f ? LiftedSubmitCollector.uniform(collector, mountPull, mountDistance) : collector);
         return 1;
     }
 
@@ -793,11 +805,51 @@ public final class FarPlayerRenderer {
         return frustum.isVisible(box);
     }
 
+    /** {@code -Dlss.farPlayerLift}: {@code on} lifts far armor always, {@code off} never; anything
+     *  else (the default) lifts where the depth buffer needs it ({@link #liftNeeded}). */
+    private static final String LIFT_SWITCH = System.getProperty("lss.farPlayerLift", "auto");
+    /** Decided at the first far player drawn, on the render thread: the device does not change. */
+    private static Boolean liftNeeded;
+
+    /**
+     * Whether far armor has to be lifted at all (LINE FLAVOR, 26.2 and later). The lift is
+     * there because a 24-bit depth buffer behind the game's near plane cannot tell a 1/16-block
+     * shell from the skin under it past about 160 blocks. This line's game does not draw with
+     * one: its depth buffer is 32-bit float and REVERSED (the far plane at 0), which keeps a
+     * relative precision of about one part in ten million at every distance, a ten-thousandth
+     * of a block at 450 blocks, wherever the device maps depth to 0..1 (every Vulkan device;
+     * OpenGL with ARB_clip_control). There nothing fights, and what is not lifted is drawn
+     * where it is: no shell in front of a face, no wings over a chest, no armor through a
+     * mount (decisions review of 2026-12-13, checked in pictures with the lift off). The
+     * game's own armor render type pulls a little too, and that is taken back as well
+     * ({@code LiftedSubmitCollector.unlayered}).
+     * Where depth runs -1..1 (OpenGL without clip control, which is macOS) reversing gains
+     * nothing, and the lift stays.
+     */
+    static boolean liftNeeded() {
+        Boolean needed = liftNeeded;
+        if (needed == null) {
+            if ("on".equalsIgnoreCase(LIFT_SWITCH)) needed = true;
+            else if ("off".equalsIgnoreCase(LIFT_SWITCH)) needed = false;
+            else {
+                try {
+                    needed = !com.mojang.blaze3d.systems.RenderSystem.getDevice().getDeviceInfo().isZZeroToOne();
+                } catch (Throwable unknown) {
+                    needed = true; // not known: as every release before
+                }
+            }
+            liftNeeded = needed;
+            LSSLogger.info("Far players: armor lift " + (needed ? "on" : "off")
+                    + " (-Dlss.farPlayerLift=" + LIFT_SWITCH + ")");
+        }
+        return needed;
+    }
+
     /** Fold (e): the lift for {@link LiftedSubmitCollector} — about five 24-bit depth steps at
      *  distance {@code distance}, floored where steps are tiny and capped where the far plane
-     *  is near. */
+     *  is near. Nothing where the depth buffer needs no help ({@link #liftNeeded}). */
     private static float armorLiftBlocks(double distance) {
-        return (float) Math.clamp(distance * distance * 6e-6, 0.02, 4.0);
+        return liftNeeded() ? (float) Math.clamp(distance * distance * 6e-6, 0.02, 4.0) : 0.0f;
     }
 
     /** The render type a lifted armor model is drawn with: the face-culling twin of the one the
@@ -805,6 +857,37 @@ public final class FarPlayerRenderer {
      *  theirs). Unlifted, the request stands: nothing has moved, and vanilla's way is right. */
     static RenderType farSideCulled(Map<RenderType, RenderType> culledShells, RenderType requested, boolean lifted) {
         return lifted ? culledShells.getOrDefault(requested, requested) : requested;
+    }
+
+    /** How far a rider's mount is lifted ({@link FarPlayerDepthOrder#mountLiftBlocks}): only
+     *  under riders in full armor, every one of them; as far as leggings when they sit on it
+     *  (every living mount), as far as outer armor when they sit in it. The tier factors are
+     *  the lift's own: leggings tier 0, outer armor tier 1. */
+    private static float mountLiftBlocks(float lift, String mountType, Entity mount, Proxy rider) {
+        // The game's own mounts only: one from a mod may be drawn by a renderer that expects
+        // the game's own collector or buffers, and it drew unlifted in every release before.
+        if (!mountType.startsWith("minecraft:")) return 0.0f;
+        boolean everyRiderInFullArmor = rider.inFullArmor();
+        for (Entity passenger : mount.getPassengers()) {
+            everyRiderInFullArmor &= passenger instanceof Proxy other && other.inFullArmor();
+        }
+        return FarPlayerDepthOrder.mountLiftBlocks(lift, lift * (1.0f + 0.8f * 1),
+                !(mount instanceof net.minecraft.world.entity.LivingEntity), everyRiderInFullArmor);
+    }
+
+    /** In a boat the game turns the rider's body to the boat and lets the head alone follow the
+     *  look ({@code AbstractBoat.clampRotation}). A proxy is given its look for both, which is
+     *  right everywhere else; in a boat it sat twisted in its seat whenever its player looked
+     *  aside (2026-12-13, the far-player visual pass). Runs after the mount has its direction,
+     *  every frame: {@code Proxy.apply} writes the look again before it. */
+    private static void seatInBoat(Proxy proxy, Entity vehicle) {
+        if (!(vehicle instanceof AbstractBoat) || proxy.getVehicle() != vehicle) return;
+        float body = vehicle.getYRot();
+        float head = FarPlayerDepthOrder.boatHeadYaw(body, proxy.getYHeadRot());
+        proxy.setYBodyRot(body);
+        proxy.yBodyRotO = body;
+        proxy.setYHeadRot(head);
+        proxy.yHeadRotO = head;
     }
 
     /** Fold (e): the proxy's OWN model — the one submission the lift must not touch. */
@@ -867,8 +950,9 @@ public final class FarPlayerRenderer {
      * untouched (a uniform scale does not turn them). The skin's own submission (the
      * renderer's model, and its render type as the belt) passes through untouched — body and
      * overlay cubes share it — so the 1/64-block overlay layers are gated by
-     * {@link #OVERLAY_MAX_DISTANCE_BLOCKS} instead. Mounts are not wrapped: a uniform lift
-     * cannot separate a mount's own layers, and their shells are thicker.
+     * {@link #OVERLAY_MAX_DISTANCE_BLOCKS} instead. A mount's own layers are not
+     * separated: a uniform lift cannot, and their shells are thicker (the mount as a whole
+     * is lifted with its rider's leggings, below).
      *
      * <p>TIERED (fold (e2)): the pieces that overlap each other (leggings under a chestplate,
      * boots over leggings, a shield against the chest) are ~1/32 block apart and would still
@@ -898,6 +982,41 @@ public final class FarPlayerRenderer {
      * drawn with the face-culling twin of its render type ({@link #farSideCulled}, the map
      * is built beside the tiers): the walls that face the camera are all that is ever seen of
      * a shell around a body.
+     *
+     * <p>WHAT IS NOT A SHELL GOES BEHIND THE BODY WHEN IT IS BEHIND IT (2026-12-13, the
+     * far-player visual pass; the arithmetic and its reasons are {@link FarPlayerDepthOrder}).
+     * Wings and held things are objects of their own, and lifted like shells they were drawn
+     * in front of the body from every side. An object is lifted only when it is on the
+     * camera's side of the body. Behind the body it is drawn one step FURTHER, which hides
+     * exactly the part the body covers.
+     * <ul>
+     *   <li>Wings ({@link ElytraModel}) are on the back. The pose they are submitted with is
+     *       the body's, so its third column is the direction the back faces, the tilt of a
+     *       glide included.</li>
+     *   <li>A held thing is behind when it is further from the camera than the body's axis
+     *       ({@code Proxy.bodyAxis}: straight up through the position, or along a glide). An
+     *       item's own space is the block it would fill, so its middle is at a half in each
+     *       direction; a shield's or a trident's own space starts at its grip. A swimmer has
+     *       no axis here (the game shifts a swimming body off the line through its position),
+     *       so what a swimmer holds is lifted as before.</li>
+     *   <li>What is worn on the head is a shell around it and is always lifted: an item in
+     *       the head's display context, a skull ({@link SkullModelBase}; its own space starts
+     *       at a corner, so its place cannot be read from its pose).</li>
+     * </ul>
+     *
+     * <p>A MOUNT IS LIFTED WITH ITS RIDERS' ARMOR, UNDER RIDERS IN FULL ARMOR (same pass). The
+     * rider's armor is lifted and the mount was not, so from about 200 blocks a boat's side no
+     * longer hid the boots in it, and further out the legs; a horse no longer hid the leg
+     * behind it. The mount, all of it alike, is lifted too: a mount the riders sit on as far
+     * as leggings, a vehicle they sit in as far as boots and chestplate
+     * ({@link FarPlayerDepthOrder#mountLiftBlocks} says why). Only under riders who wear all
+     * four pieces: skin is never lifted, so a lifted mount covers whatever bare skin is
+     * within its lift in front of it (a horse's neck a bare back, a boat's far wall a bare
+     * chest seen from a little above). Under anyone else the mount stays where it is and
+     * their armor shows through it as before. What is left under full armor: on a horse, a
+     * boot or a chestplate hem on the far side shows through it from about 300 blocks; in a
+     * boat, leggings are covered by the floor behind them from about 300 blocks when seen
+     * from above.
      */
     private static final class LiftedSubmitCollector implements SubmitNodeCollector {
         private final SubmitNodeCollector root;
@@ -907,15 +1026,38 @@ public final class FarPlayerRenderer {
         private final float lift;
         private final double cameraDistance;
         private final Map<RenderType, Integer> tiers;
-        /** Armor render type -> its face-culling twin (see the class comment's last paragraph). */
+        /** Armor render type -> its face-culling twin (see the class comment). */
         private final Map<RenderType, RenderType> culledShells;
+        /** The body's axis, camera-relative: a point of it and its direction ({@code null}:
+         *  none is known, and nothing is judged to be behind). What a held thing is in front
+         *  of or behind. */
+        private final double axisX, axisY, axisZ;
+        private final double[] axisDirection;
+        /** {@code >= 0}: a mount. Every submission is pulled by exactly this much, none is swapped. */
+        private final float uniformPull;
         /** One scratch stack per wrapper: every delegate submission COPIES the pose it is
          *  handed (verified per site in SubmitNodeCollection), so reuse is safe. */
         private final PoseStack scratch = new PoseStack();
 
+        /** A mount: everything it submits pulled toward the camera by {@code pull} blocks. */
+        static LiftedSubmitCollector uniform(SubmitNodeCollector delegate, float pull, double cameraDistance) {
+            return new LiftedSubmitCollector(delegate, null, null, 0.0f, cameraDistance, java.util.Collections.emptyMap(), java.util.Collections.emptyMap(),
+                    0.0, 0.0, 0.0, null, pull);
+        }
+
         LiftedSubmitCollector(SubmitNodeCollector delegate, Model<?> skinModel, RenderType skinType,
                               float lift, double cameraDistance, Map<RenderType, Integer> tiers,
-                              Map<RenderType, RenderType> culledShells) {
+                              Map<RenderType, RenderType> culledShells,
+                              double axisX, double axisY, double axisZ, double[] axisDirection) {
+            this(delegate, skinModel, skinType, lift, cameraDistance, tiers, culledShells,
+                    axisX, axisY, axisZ, axisDirection, -1.0f);
+        }
+
+        private LiftedSubmitCollector(SubmitNodeCollector delegate, Model<?> skinModel, RenderType skinType,
+                              float lift, double cameraDistance, Map<RenderType, Integer> tiers,
+                              Map<RenderType, RenderType> culledShells,
+                              double axisX, double axisY, double axisZ, double[] axisDirection,
+                              float uniformPull) {
             this.root = delegate;
             this.delegate = delegate;
             this.skinModel = skinModel;
@@ -924,6 +1066,11 @@ public final class FarPlayerRenderer {
             this.cameraDistance = cameraDistance;
             this.tiers = tiers;
             this.culledShells = culledShells;
+            this.axisX = axisX;
+            this.axisY = axisY;
+            this.axisZ = axisZ;
+            this.axisDirection = axisDirection;
+            this.uniformPull = uniformPull;
         }
 
         private LiftedSubmitCollector(OrderedSubmitNodeCollector ordered, LiftedSubmitCollector parent) {
@@ -935,17 +1082,79 @@ public final class FarPlayerRenderer {
             this.cameraDistance = parent.cameraDistance;
             this.tiers = parent.tiers;
             this.culledShells = parent.culledShells;
+            this.axisX = parent.axisX;
+            this.axisY = parent.axisY;
+            this.axisZ = parent.axisZ;
+            this.axisDirection = parent.axisDirection;
+            this.uniformPull = parent.uniformPull;
         }
 
         /** The lifted pose for a submission of {@code tier} ({@code < 0} = untouched). */
         private PoseStack lifted(PoseStack poseStack, int tier) {
-            if (tier < 0 || lift <= 0.0f || cameraDistance <= 1.0) return poseStack;
-            float pull = lift * (1.0f + 0.8f * tier);
-            float f = (float) Math.max(0.5, (cameraDistance - pull) / cameraDistance);
+            return lifted(poseStack, tier, false);
+        }
+
+        /** {@code behind}: one step further from the camera instead of the tier's lift nearer. */
+        private PoseStack lifted(PoseStack poseStack, int tier, boolean behind) {
+            if (cameraDistance <= 1.0) return poseStack;
+            float blocks;
+            if (uniformPull >= 0.0f) {
+                blocks = uniformPull;
+                behind = false;
+            } else {
+                if (tier < 0 || lift <= 0.0f) return poseStack;
+                blocks = behind ? lift : lift * (1.0f + 0.8f * tier);
+            }
+            float f = FarPlayerDepthOrder.scale(cameraDistance, blocks, behind);
+            if (f == 1.0f) return poseStack;
             PoseStack.Pose pose = scratch.last();
             pose.set(poseStack.last());
             pose.pose().scaleLocal(f);
             return scratch;
+        }
+
+        /** The game's armor render types draw everything 1/4096 of its distance nearer the
+         *  camera (their "view offset" layering, there to keep armor off skin on an old depth
+         *  buffer). Up close that is nothing. At 1000 blocks it is a quarter of a block, which
+         *  brings wings over a chest, and from 2300 blocks a helmet's far wall before the face:
+         *  the faults of the lift, further out. Where nothing is lifted this takes it back. */
+        private static final float UNLAYER = 4096.0f / 4095.0f;
+
+        private PoseStack unlayered(PoseStack poseStack) {
+            PoseStack.Pose pose = scratch.last();
+            pose.set(poseStack.last());
+            pose.pose().scaleLocal(UNLAYER);
+            return scratch;
+        }
+
+        /** Whether a model that is no armor (tier 2) is behind the body: wings by where the
+         *  back faces, a skull never, anything else by where its own space starts. */
+        private boolean modelIsBehind(Model<?> model, org.joml.Matrix4fc pose) {
+            if (model instanceof ElytraModel) {
+                return !FarPlayerDepthOrder.facesCamera(pose.m20(), pose.m21(), pose.m22(),
+                        pose.m30(), pose.m31(), pose.m32());
+            }
+            if (model instanceof SkullModelBase) return false;
+            return placeIsBehind(pose, 0.0f);
+        }
+
+        /** Whether the point {@code (at, at, at)} of a submission's own space is behind the
+         *  body. One point stands for the whole thing, so a thing on the axis is a shell. */
+        private boolean placeIsBehind(org.joml.Matrix4fc pose, float at) {
+            if (axisDirection == null) return false;
+            double x = (pose.m00() + pose.m10() + pose.m20()) * at + pose.m30();
+            double y = (pose.m01() + pose.m11() + pose.m21()) * at + pose.m31();
+            double z = (pose.m02() + pose.m12() + pose.m22()) * at + pose.m32();
+            return FarPlayerDepthOrder.behindAxis(x, y, z, axisX, axisY, axisZ,
+                    axisDirection[0], axisDirection[1], axisDirection[2], FarPlayerDepthOrder.ON_AXIS_BLOCKS);
+        }
+
+        /** The pose for a held item: lifted when it is on the camera's side of the body, a step
+         *  further when it is behind. On the head it is a shell, and lifted. */
+        private PoseStack liftedItem(PoseStack poseStack, ItemDisplayContext displayContext) {
+            boolean behind = uniformPull < 0.0f && displayContext != ItemDisplayContext.HEAD
+                    && placeIsBehind(poseStack.last().pose(), 0.5f);
+            return lifted(poseStack, 2, behind);
         }
 
         private int tierOf(RenderType type) {
@@ -964,7 +1173,16 @@ public final class FarPlayerRenderer {
                                     TextureAtlasSprite sprite, int outlineColor,
                                     ModelFeatureRenderer.CrumblingOverlay crumblingOverlay) {
             int tier = model == skinModel ? -1 : tierOf(renderType);
-            PoseStack pose = lifted(poseStack, tier);
+            if (uniformPull < 0.0f && lift <= 0.0f) {
+                // Nothing is lifted on this device. Armor and wings are drawn exactly where they
+                // are: the pull of the game's own render type is taken back (unlayered).
+                boolean layered = tier == 0 || tier == 1 || model instanceof ElytraModel;
+                delegate.submitModel(model, state, layered ? unlayered(poseStack) : poseStack, renderType,
+                    lightCoords, overlayCoords, tintedColor, sprite, outlineColor, crumblingOverlay);
+                return;
+            }
+            boolean behind = tier == 2 && uniformPull < 0.0f && modelIsBehind(model, poseStack.last().pose());
+            PoseStack pose = lifted(poseStack, tier, behind);
             delegate.submitModel(model, state, pose, farSideCulled(culledShells, renderType, pose != poseStack),
                     lightCoords, overlayCoords, tintedColor, sprite, outlineColor, crumblingOverlay);
         }
@@ -979,7 +1197,7 @@ public final class FarPlayerRenderer {
         public void submitItem(PoseStack poseStack, ItemDisplayContext displayContext, int lightCoords,
                                int overlayCoords, int outlineColor, int[] tintLayers, List<BakedQuad> quads,
                                ItemStackRenderState.FoilType foilType) {
-            delegate.submitItem(lifted(poseStack, 2), displayContext, lightCoords, overlayCoords, outlineColor,
+            delegate.submitItem(liftedItem(poseStack, displayContext), displayContext, lightCoords, overlayCoords, outlineColor,
                     tintLayers, quads, foilType);
         }
 
@@ -990,7 +1208,7 @@ public final class FarPlayerRenderer {
         public void submitItem(PoseStack poseStack, ItemDisplayContext displayContext, int lightCoords,
                                int overlayCoords, int outlineColor, int[] tintLayers, List<BakedQuad> quads,
                                MeshView mesh, ItemStackRenderState.FoilType foilType) {
-            delegate.submitItem(lifted(poseStack, 2), displayContext, lightCoords, overlayCoords, outlineColor,
+            delegate.submitItem(liftedItem(poseStack, displayContext), displayContext, lightCoords, overlayCoords, outlineColor,
                     tintLayers, quads, mesh, foilType);
         }
 
@@ -1308,13 +1526,42 @@ public final class FarPlayerRenderer {
             // the same CAPE bit and the cape layer bails on an elytra chest, so the full byte is
             // safe exactly then. (Avatar owns the accessor on this line.)
             boolean elytra = this.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA);
-            byte parts = cameraDistance <= OVERLAY_MAX_DISTANCE_BLOCKS // camera basis: depth resolution is the camera's
+            byte parts = cameraDistance <= OVERLAY_MAX_DISTANCE_BLOCKS || !liftNeeded() // camera basis: depth resolution is the camera's
                     ? (byte) (elytra ? 0x7F : 0x7E)
                     : (byte) (elytra ? 0x01 : 0x00); // fold (e): base skin only past the overlay range
             this.getEntityData().set(DATA_PLAYER_MODE_CUSTOMISATION, parts);
             updateWalkAnimation(position, allowWalk,
                     gliding || swimming || tracked.latest().vehicle() != null,
                     animationTick);
+        }
+
+        private static final double[] UPRIGHT = {0.0, 1.0, 0.0};
+
+        /** The direction of the line through the position that the body lies along, feet to
+         *  head: up for a body that stands, sits or sneaks; tipped forward the way the game
+         *  tips a glider. {@code null} for a swimmer, whose body the game also shifts off
+         *  that line. */
+        double[] bodyAxis() {
+            if (this.isFallFlying()) {
+                float ticks = this.fallFlyTicks;
+                return FarPlayerDepthOrder.glideAxis(this.yBodyRot, this.getXRot(), ticks * ticks / 100.0f);
+            }
+            return this.getPose() == Pose.SWIMMING ? null : UPRIGHT;
+        }
+
+        /** Whether no skin below the face is bare: helmet, chestplate, leggings and boots. */
+        boolean inFullArmor() {
+            return armored(EquipmentSlot.HEAD) && armored(EquipmentSlot.CHEST)
+                    && armored(EquipmentSlot.LEGS) && armored(EquipmentSlot.FEET);
+        }
+
+        /** Whether this slot holds armor: an equippable for the slot with an asset, as the
+         *  armor layer asks, and no glider (wings have an asset too, and are no armor). */
+        boolean armored(EquipmentSlot slot) {
+            var stack = this.getItemBySlot(slot);
+            Equippable equippable = stack.get(DataComponents.EQUIPPABLE);
+            return equippable != null && equippable.slot() == slot && equippable.assetId().isPresent()
+                    && !stack.has(DataComponents.GLIDER);
         }
 
         /** Fold (e2): the lift TIER per render type for THIS proxy's equipment (see

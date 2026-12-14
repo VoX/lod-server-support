@@ -145,7 +145,7 @@ class FarPlayerRenderSourceContractTest {
                 tree + ": glide flag/ticks, swim amount, water flag and elytra state must be faked per tick on the proxy");
         // Fold (e): armor/held items are depth-lifted through the wrapping collector (the skin's
         // own submission passes through; the pose is scaled about the camera), the overlay
-        // layers are distance-gated; mounts are not wrapped.
+        // layers are distance-gated; a mount is wrapped only to be lifted with its riders' armor.
         assertEquals(1, count(src, "new LiftedSubmitCollector(collector, skinModel(dispatcher, proxy), skinRenderType(dispatcher, proxy),"),
                 tree + ": the proxy submit must go through the lifting collector");
         assertTrue(src.contains("int tier = model == skinModel ? -1 : tierOf(renderType);")
@@ -154,16 +154,75 @@ class FarPlayerRenderSourceContractTest {
                         && src.contains("Math.clamp(distance * distance * 6e-6, 0.02, 4.0)")
                         && src.contains("OVERLAY_MAX_DISTANCE_BLOCKS = 80.0")
                         && src.contains("byte parts = cameraDistance <= OVERLAY_MAX_DISTANCE_BLOCKS")
-                        && src.contains("armorLiftBlocks(cameraDistance), cameraDistance, proxy.liftTiers, proxy.culledShells));"),
+                        && src.contains("armorLiftBlocks(cameraDistance), cameraDistance, proxy.liftTiers, proxy.culledShells,")
+                        && src.contains("position.x - cameraPosition.x, position.y - cameraPosition.y, position.z - cameraPosition.z,")
+                        && src.contains("proxy.bodyAxis()));"),
                 tree + ": the skin submission is never lifted, the lift and the overlay gate use the CAMERA distance, overlays are gated");
-        assertTrue(src.contains("                collector); // mounts are not lifted"),
-                tree + ": mounts submit through the raw collector");
+        // Wings and held things are no shells: they are lifted only on the camera's side of the
+        // body and drawn a step further behind it; what is worn on the head stays a shell; a
+        // mount is lifted with the armor of riders in full armor; a boat's rider sits along the boat
+        // (2026-12-13, the far-player visual pass: wings covered a far player who faced the
+        // camera, a block held behind the body was drawn across it, leg armor showed through
+        // the side of a boat, and a rider who looked aside sat twisted in the boat). The
+        // arithmetic is FarPlayerDepthOrder, with its own test.
+        assertTrue(src.contains("boolean behind = tier == 2 && uniformPull < 0.0f && modelIsBehind(model, poseStack.last().pose());")
+                        && src.contains("return !FarPlayerDepthOrder.facesCamera(pose.m20(), pose.m21(), pose.m22(),")
+                        && src.contains("if (model instanceof SkullModelBase) return false;")
+                        && src.contains("boolean behind = uniformPull < 0.0f && displayContext != ItemDisplayContext.HEAD")
+                        && src.contains("&& placeIsBehind(poseStack.last().pose(), 0.5f);")
+                        && count(src, "delegate.submitItem(liftedItem(poseStack, displayContext), displayContext,") == 2
+                        && src.contains("if (axisDirection == null) return false;")
+                        && src.contains("return FarPlayerDepthOrder.behindAxis(x, y, z, axisX, axisY, axisZ,")
+                        && src.contains("axisDirection[0], axisDirection[1], axisDirection[2], FarPlayerDepthOrder.ON_AXIS_BLOCKS);")
+                        && src.contains("return FarPlayerDepthOrder.glideAxis(this.yBodyRot, this.getXRot(), ticks * ticks / 100.0f);")
+                        && src.contains("return this.getPose() == Pose.SWIMMING ? null : UPRIGHT;"),
+                tree + ": wings and held things must go behind the body when they are on its far side");
+        assertTrue(src.contains("blocks = behind ? lift : lift * (1.0f + 0.8f * tier);")
+                        && src.contains("float f = FarPlayerDepthOrder.scale(cameraDistance, blocks, behind);"),
+                tree + ": behind the body is one step further, in front is the tier's lift nearer");
+        assertTrue(src.contains("mountPull > 0.0f ? LiftedSubmitCollector.uniform(collector, mountPull, mountDistance) : collector);")
+                        && src.contains("float mountPull = mountLiftBlocks(armorLiftBlocks(mountDistance), wireVehicle.typeIdentity(), mount.entity, proxy);")
+                        && src.contains("if (!mountType.startsWith(\"minecraft:\")) return 0.0f;")
+                        && src.contains("return FarPlayerDepthOrder.mountLiftBlocks(lift, lift * (1.0f + 0.8f * 1),")
+                        && src.contains("!(mount instanceof net.minecraft.world.entity.LivingEntity), everyRiderInFullArmor);")
+                        && src.contains("boolean everyRiderInFullArmor = rider.inFullArmor();")
+                        && src.contains("everyRiderInFullArmor &= passenger instanceof Proxy other && other.inFullArmor();")
+                        && src.contains("return armored(EquipmentSlot.HEAD) && armored(EquipmentSlot.CHEST)")
+                        && src.contains("&& armored(EquipmentSlot.LEGS) && armored(EquipmentSlot.FEET);")
+                        && src.contains("&& !stack.has(DataComponents.GLIDER);"),
+                tree + ": a mount is lifted only under riders in full armor: as far as leggings under them, as outer armor around them");
+        assertTrue(src.contains("double x = (pose.m00() + pose.m10() + pose.m20()) * at + pose.m30();")
+                        && src.contains("double y = (pose.m01() + pose.m11() + pose.m21()) * at + pose.m31();")
+                        && src.contains("double z = (pose.m02() + pose.m12() + pose.m22()) * at + pose.m32();")
+                        && src.contains("this.axisDirection = parent.axisDirection;")
+                        && src.contains("this.uniformPull = parent.uniformPull;"),
+                tree + ": a thing's place is its pose applied to one point, and ordered sub-collectors keep the axis and the mount's lift");
+        // The lift is for a depth buffer that cannot tell a shell from skin. This line's game draws
+        // with a reversed 32-bit float one wherever the device maps depth to 0..1, and there
+        // nothing is lifted and the skin's overlay layers are drawn at every distance (decisions
+        // review of 2026-12-13, checked in pictures at 230, 450 and 900 blocks).
+        assertTrue(src.contains("needed = !com.mojang.blaze3d.systems.RenderSystem.getDevice().getDeviceInfo().isZZeroToOne();")
+                        && src.contains("needed = true; // not known: as every release before")
+                        && src.contains("return liftNeeded() ? (float) Math.clamp(distance * distance * 6e-6, 0.02, 4.0) : 0.0f;")
+                        && src.contains("System.getProperty(\"lss.farPlayerLift\", \"auto\")")
+                        && src.contains("byte parts = cameraDistance <= OVERLAY_MAX_DISTANCE_BLOCKS || !liftNeeded()")
+                        // and the game's own 1/4096 pull on armor and wings is taken back
+                        && src.contains("if (uniformPull < 0.0f && lift <= 0.0f) {")
+                        && src.contains("boolean layered = tier == 0 || tier == 1 || model instanceof ElytraModel;")
+                        && src.contains("delegate.submitModel(model, state, layered ? unlayered(poseStack) : poseStack, renderType,")
+                        && src.contains("private static final float UNLAYER = 4096.0f / 4095.0f;")
+                        && src.contains("pose.pose().scaleLocal(UNLAYER);"),
+                tree + ": far armor is lifted only where the depth buffer needs it, and the overlay gate follows");
+        assertTrue(count(src, "seatInBoat(proxy, mount.entity);") == 2
+                        && src.contains("if (!(vehicle instanceof AbstractBoat) || proxy.getVehicle() != vehicle) return;")
+                        && src.contains("float head = FarPlayerDepthOrder.boatHeadYaw(body, proxy.getYHeadRot());"),
+                tree + ": a boat's rider sits along the boat, every rider of it");
         // Fold (e2): the lift is TIERED per render type from the proxy's own equipment — inner
         // armor model lowest, outer armor + trims + glint above, everything else above that —
         // through the equipment-asset layers (the accessor mixin), never string-sniffed.
         assertTrue(src.contains("refreshLiftTiers(equipmentAssets);")
                         && src.contains("return tiers.getOrDefault(type, 2);")
-                        && src.contains("float pull = lift * (1.0f + 0.8f * tier);")
+                        && src.contains("lift * (1.0f + 0.8f * tier);")
                         && src.contains("boolean inner = slot == EquipmentSlot.LEGS;")
                         && src.contains("liftTiers.put(RenderTypes.armorCutoutNoCull(layer.getTextureLocation(layerType)), inner ? 0 : 1);")
                         && src.contains("((AccessorEntityRenderDispatcher) dispatcher).lss$getEquipmentAssets()"),
