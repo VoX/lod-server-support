@@ -24,6 +24,11 @@ class FarPlayerDepthOrderTest {
                 FarPlayerDepthOrder.ON_AXIS_BLOCKS);
     }
 
+    /** Where one corner is against an upright body: in front (-1), within (0) or behind (1). */
+    private static int corner(double x, double y, double z) {
+        return FarPlayerDepthOrder.cornerSide(x, y, z, AXIS_X, 0.0, AXIS_Z, 0.0, 1.0, 0.0);
+    }
+
     /** One corner of a model beside or around an upright body, judged by its distance alone:
      *  how the 1.21.1 renderer, which sees corners and not things, asks. */
     private static boolean cornerBehind(double x, double y, double z) {
@@ -170,6 +175,75 @@ class FarPlayerDepthOrderTest {
         // Seen from the glider's left and below, the upper side is the far one.
         assertTrue(FarPlayerDepthOrder.behindAxis(200.0, 100.0 + 0.3, headZ, 200.0, 100.0, AXIS_Z, d[0], d[1], d[2], 0.0));
         assertFalse(FarPlayerDepthOrder.behindAxis(200.0, 100.0 - 0.3, headZ, 200.0, 100.0, AXIS_Z, d[0], d[1], d[2], 0.0));
+    }
+
+    @Test
+    void aCornerIsInFrontOfTheBodyWithinItOrBehindIt() {
+        // Facing the camera. A sword's point, half a block in front: in front. Its grip in the
+        // fist, an eighth of a block in front of the axis and so level with the chest's skin:
+        // within the body. Its pommel, behind the hand: behind.
+        assertEquals(-1, corner(AXIS_X + HAND_SIDE, 0.9, AXIS_Z + 0.5));
+        assertEquals(0, corner(AXIS_X + HAND_SIDE, 0.75, AXIS_Z + 0.1));
+        assertEquals(0, corner(AXIS_X + HAND_SIDE, 0.75, AXIS_Z));
+        assertEquals(1, corner(AXIS_X + HAND_SIDE, 0.7, AXIS_Z - 0.2));
+        // The edges: nearer by more than half the body's depth, further by more than the margin.
+        assertEquals(0, corner(AXIS_X, 1.0, AXIS_Z + FarPlayerDepthOrder.BODY_HALF_DEPTH_BLOCKS - 0.001));
+        assertEquals(-1, corner(AXIS_X, 1.0, AXIS_Z + FarPlayerDepthOrder.BODY_HALF_DEPTH_BLOCKS + 0.001));
+        assertEquals(0, corner(AXIS_X, 1.0, AXIS_Z - FarPlayerDepthOrder.BEHIND_MARGIN_BLOCKS + 0.001));
+        assertEquals(1, corner(AXIS_X, 1.0, AXIS_Z - FarPlayerDepthOrder.BEHIND_MARGIN_BLOCKS - 0.001));
+    }
+
+    @Test
+    void aShieldsGripSeenFromBehindIsWithinTheBodyAndItsPlateBehind() {
+        // The player faces away. The grip is in the fist, the plate a quarter block beyond it.
+        // Seen by the 1.21.1 pictures of 2026-12-14: lifted, the grip lay across the forearm.
+        assertEquals(0, corner(AXIS_X - HAND_SIDE, 0.8, AXIS_Z - 0.02));
+        assertEquals(1, corner(AXIS_X - HAND_SIDE, 0.8, AXIS_Z - 0.3));
+    }
+
+    @Test
+    void theBackTurnsUpAsTheBodyTipsForward() {
+        // Upright: level, opposite to where the body faces (yaw 0 faces +Z).
+        assertArrayEquals(new double[] {0.0, 0.0, -1.0}, FarPlayerDepthOrder.backDirection(0.0f, 0.0f), 1e-9);
+        assertArrayEquals(new double[] {1.0, 0.0, 0.0}, FarPlayerDepthOrder.backDirection(90.0f, 0.0f), 1e-9);
+        // Level flight: straight up, whichever way the glider heads.
+        assertArrayEquals(new double[] {0.0, 1.0, 0.0}, FarPlayerDepthOrder.backDirection(137.0f, 90.0f), 1e-9);
+        // A dive straight down (tipped 180): the back faces the way the body faced upright.
+        assertArrayEquals(new double[] {0.0, 0.0, 1.0}, FarPlayerDepthOrder.backDirection(0.0f, 180.0f), 1e-9);
+        // The back is always square to the body's axis, and both follow the same tip.
+        for (float yaw : new float[] {0.0f, 45.0f, 200.0f}) {
+            for (float pitch : new float[] {-60.0f, -10.0f, 30.0f, 80.0f}) {
+                for (float progress : new float[] {0.0f, 0.3f, 1.0f}) {
+                    double[] axis = FarPlayerDepthOrder.glideAxis(yaw, pitch, progress);
+                    double[] back = FarPlayerDepthOrder.backDirection(yaw, FarPlayerDepthOrder.tippedDegrees(pitch, progress));
+                    assertEquals(0.0, axis[0] * back[0] + axis[1] * back[1] + axis[2] * back[2], 1e-9,
+                            "yaw " + yaw + " pitch " + pitch + " progress " + progress);
+                    assertEquals(1.0, Math.sqrt(back[0] * back[0] + back[1] * back[1] + back[2] * back[2]), 1e-9);
+                }
+            }
+        }
+    }
+
+    @Test
+    void aBodyIsTippedByItsProgressOfNinetyDegreesAndItsPitch() {
+        assertEquals(0.0f, FarPlayerDepthOrder.tippedDegrees(30.0f, 0.0f));
+        assertEquals(90.0f, FarPlayerDepthOrder.tippedDegrees(0.0f, 1.0f));
+        assertEquals(120.0f, FarPlayerDepthOrder.tippedDegrees(30.0f, 1.0f));
+        assertEquals(60.0f, FarPlayerDepthOrder.tippedDegrees(30.0f, 0.5f));
+        assertEquals(120.0f, FarPlayerDepthOrder.tippedDegrees(30.0f, 4.0f), "past the end is the end");
+        assertEquals(0.0f, FarPlayerDepthOrder.tippedDegrees(30.0f, -1.0f));
+    }
+
+    @Test
+    void wingsSeenFromHalfInFrontAreBehindThoughTheirNearTipIsNearerThanTheAxis() {
+        // The player faces 45 degrees to the camera's side of straight at it. The wing tip on
+        // the camera's side is nearer than the body's axis, and a corner-by-corner rule lifts
+        // it across the near arm. The back decides for the wings as a whole: it faces away.
+        double[] back = FarPlayerDepthOrder.backDirection(45.0f, 0.0f);
+        assertFalse(FarPlayerDepthOrder.facesCamera(back[0], back[1], back[2], AXIS_X, 0.0, AXIS_Z));
+        double tipX = AXIS_X + 0.6 * Math.cos(Math.toRadians(45)) + 0.15 * back[0];
+        double tipZ = AXIS_Z + 0.6 * Math.sin(Math.toRadians(45)) + 0.15 * back[2];
+        assertEquals(-1, corner(tipX, 1.0, tipZ), "premise: this corner alone would be lifted");
     }
 
     @Test

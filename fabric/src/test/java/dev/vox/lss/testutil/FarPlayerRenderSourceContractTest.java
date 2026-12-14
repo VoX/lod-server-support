@@ -130,8 +130,10 @@ class FarPlayerRenderSourceContractTest {
         // skin's own type passes through), the overlay layers are distance-gated.
         assertEquals(2, count(src, "armorLiftBlocks(cameraDistance), proxy.liftTiers, proxy.culledShells,"),
                 tree + ": the armor lift is sized from the CAMERA distance (port-review fold h)");
-        assertEquals(2, count(src, "position.z - cameraPosition.z, proxy.bodyAxis()), light);"),
+        assertEquals(2, count(src, "position.z - cameraPosition.z, proxy.bodyAxis(),"),
                 tree + ": both proxy draws must hand the body's axis to the lifting buffer source");
+        assertEquals(2, count(src, "proxy.wingsType, proxy.wingsBehind(position, cameraPosition)), light);"),
+                tree + ": both proxy draws must hand over the wings' render type and side");
         assertEquals(2, count(src, "new LiftedBufferSource(bufferSource, skinRenderType(dispatcher, proxy),"),
                 tree + ": both proxy draws must go through the lifting buffer source");
         assertTrue(src.contains("if (type == skinType) return delegate.getBuffer(type);")
@@ -166,14 +168,26 @@ class FarPlayerRenderSourceContractTest {
         assertTrue(src.contains("return tier == 2 && axisDirection != null")
                         && src.contains("? new LiftingConsumer(buffer, nearer, lift, axisX, axisY, axisZ, axisDirection)")
                         && src.contains(": new LiftingConsumer(buffer, nearer);")
-                        && src.contains("if (axisDirection != null && FarPlayerDepthOrder.behindAxis(x, y, z, axisX, axisY, axisZ,")
-                        && src.contains("axisDirection[0], axisDirection[1], axisDirection[2], 0.0)) {")
+                        && src.contains("int side = everyCornerFurther ? 1 : axisDirection == null ? -1")
+                        && src.contains(": FarPlayerDepthOrder.cornerSide(x, y, z, axisX, axisY, axisZ,")
+                        && src.contains("axisDirection[0], axisDirection[1], axisDirection[2]);")
+                        && src.contains("if (side > 0) {")
                         && src.contains("float f = FarPlayerDepthOrder.scale(length, step, true);")
+                        && src.contains("if (side == 0) {")
+                        && src.contains("delegate.addVertex(x, y, z);\n                return this;")
+                        // Wings as a whole, by where the back faces.
+                        && src.contains("if (type == wingsType) {")
+                        && src.contains("return wingsBehind ? LiftingConsumer.further(buffer, lift) : new LiftingConsumer(buffer, nearer);")
+                        && src.contains("wingsType = RenderType.armorCutoutNoCull(wings);")
+                        && src.contains("double[] back = FarPlayerDepthOrder.backDirection(this.yBodyRot, tipped);")
+                        && src.contains("return !FarPlayerDepthOrder.facesCamera(back[0], back[1], back[2],")
                         && src.contains("return FarPlayerDepthOrder.glideAxis(this.yBodyRot, this.getXRot(), ticks * ticks / 100.0f);")
                         && src.contains("return this.getPose() == Pose.SWIMMING ? null : UPRIGHT;"),
                 tree + ": what is not armor must go behind the body where it is behind the body's axis");
         assertTrue(src.contains("mountLift > 0.0f ? LiftedBufferSource.uniform(bufferSource, mountLift) : bufferSource,")
-                        && src.contains("float mountLift = mountLiftBlocks(armorLiftBlocks(Math.sqrt(mx * mx + my * my + mz * mz)), mount.entity, proxy);")
+                        && src.contains("float mountLift = mountLiftBlocks(armorLiftBlocks(Math.sqrt(mx * mx + my * my + mz * mz)),")
+                        && src.contains("wireVehicle.typeIdentity(), mount.entity, proxy);")
+                        && src.contains("if (!mountType.startsWith(\"minecraft:\")) return 0.0f;")
                         && src.contains("return FarPlayerDepthOrder.mountLiftBlocks(lift, lift * (1.0f + 0.8f * 1),")
                         && src.contains("!(mount instanceof net.minecraft.world.entity.LivingEntity), everyRiderInFullArmor);")
                         && src.contains("boolean everyRiderInFullArmor = rider.inFullArmor();")

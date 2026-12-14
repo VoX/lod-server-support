@@ -421,7 +421,8 @@ public final class FarPlayerRenderer {
                                 sample.yaw(), partialTick, poseStack, new LiftedBufferSource(bufferSource, skinRenderType(dispatcher, proxy),
                                         armorLiftBlocks(cameraDistance), proxy.liftTiers, proxy.culledShells,
                                         position.x - cameraPosition.x, position.y - cameraPosition.y,
-                                        position.z - cameraPosition.z, proxy.bodyAxis()), light);
+                                        position.z - cameraPosition.z, proxy.bodyAxis(),
+                                        proxy.wingsType, proxy.wingsBehind(position, cameraPosition)), light);
                         drawn++;
                     } else {
                         culled++;
@@ -443,7 +444,8 @@ public final class FarPlayerRenderer {
                             sample.yaw(), partialTick, poseStack, new LiftedBufferSource(bufferSource, skinRenderType(dispatcher, proxy),
                                         armorLiftBlocks(cameraDistance), proxy.liftTiers, proxy.culledShells,
                                         position.x - cameraPosition.x, position.y - cameraPosition.y,
-                                        position.z - cameraPosition.z, proxy.bodyAxis()), light);
+                                        position.z - cameraPosition.z, proxy.bodyAxis(),
+                                        proxy.wingsType, proxy.wingsBehind(position, cameraPosition)), light);
                     drawn++;
                 } else {
                     culled++;
@@ -603,7 +605,8 @@ public final class FarPlayerRenderer {
         // The mount's own layers are not separated from each other (a uniform lift cannot, and
         // their shells are thicker). The whole mount is lifted with its rider's armor, so that
         // a boat's side still hides the legs in it (LiftedBufferSource's comment).
-        float mountLift = mountLiftBlocks(armorLiftBlocks(Math.sqrt(mx * mx + my * my + mz * mz)), mount.entity, proxy);
+        float mountLift = mountLiftBlocks(armorLiftBlocks(Math.sqrt(mx * mx + my * my + mz * mz)),
+                wireVehicle.typeIdentity(), mount.entity, proxy);
         dispatcher.render(mount.entity, mx, my, mz,
                 vSample.yaw(), partialTick, poseStack,
                 mountLift > 0.0f ? LiftedBufferSource.uniform(bufferSource, mountLift) : bufferSource,
@@ -771,7 +774,10 @@ public final class FarPlayerRenderer {
      *  under riders in full armor, every one of them; as far as leggings when they sit on it
      *  (every living mount), as far as outer armor when they sit in it. The tier factors are
      *  the lift's own: leggings tier 0, outer armor tier 1. */
-    private static float mountLiftBlocks(float lift, Entity mount, Proxy rider) {
+    private static float mountLiftBlocks(float lift, String mountType, Entity mount, Proxy rider) {
+        // The game's own mounts only: one from a mod may be drawn by a renderer that expects
+        // the game's own collector or buffers, and it drew unlifted in every release before.
+        if (!mountType.startsWith("minecraft:")) return 0.0f;
         boolean everyRiderInFullArmor = rider.inFullArmor();
         for (Entity passenger : mount.getPassengers()) {
             everyRiderInFullArmor &= passenger instanceof Proxy other && other.inFullArmor();
@@ -866,17 +872,26 @@ public final class FarPlayerRenderer {
      * far-player visual pass; the arithmetic and its reasons are {@link FarPlayerDepthOrder}).
      * Wings and held things are objects of their own, and lifted like shells they were drawn
      * in front of the body from every side: a far player who faced the camera was wings from
-     * neck to knee. So every corner of what is not armor (tier 2) is judged by itself: nearer
-     * the camera than the body's axis, it is lifted; further, it is drawn one step FURTHER,
-     * which hides exactly the part the body covers. A corner moves along its own line of
-     * sight, so the picture of the thing does not change, only what covers what. A shell
-     * around the head (a pumpkin, a skull) splits into a lifted near half and a far half
-     * behind the head; a side wall of it tips from the one to the other, which at these
-     * distances moves its far edge by less than a pixel. A thing that crosses the axis is
-     * drawn in front for most of its width, because the lift is larger than the step back. The axis is {@code Proxy.bodyAxis}:
-     * straight up through the position, or along a glide; a swimmer has none (the game shifts
-     * a swimming body off the line through its position), and what a swimmer wears and holds
-     * is lifted as before.
+     * neck to knee.
+     * <ul>
+     *   <li>Wings are judged as a whole, by where the back faces ({@code Proxy.wingsBehind}):
+     *       lifted when it is turned to the camera, drawn one step FURTHER when it is not.
+     *       Their render type is known ({@code Proxy.wingsType}, picked the way the wings
+     *       layer picks it). Corner by corner would not do: seen from half in front, the
+     *       wing tip on the camera's side is nearer than the body's axis and would be lifted
+     *       across the near arm.</li>
+     *   <li>Everything else that is not armor (tier 2: held things, things on the head) is
+     *       judged corner by corner against the body's axis ({@code Proxy.bodyAxis}: straight
+     *       up through the position, or along a glide). A corner in front of the body is
+     *       lifted; one behind it is drawn a step further, which hides exactly the part the
+     *       body covers; one within the body's own depth stays where it is, so a grip in a
+     *       fist is not lifted across the arm that holds it. A corner moves along its own
+     *       line of sight, so the picture of the thing does not change, only what covers
+     *       what. A shell around the head (a pumpkin, a skull) splits into a lifted near
+     *       half and a far half behind the head.</li>
+     *   <li>A swimmer has no axis (the game shifts a swimming body off the line through its
+     *       position): what a swimmer holds is lifted as before.</li>
+     * </ul>
      *
      * <p>A MOUNT IS LIFTED WITH ITS RIDERS' ARMOR, UNDER RIDERS IN FULL ARMOR (same pass). The
      * rider's armor is lifted and the mount was not, so from about 200 blocks a boat's side no
@@ -904,22 +919,29 @@ public final class FarPlayerRenderer {
         private final double[] axisDirection;
         /** A mount: every render type lifted by {@link #lift} alike, none swapped. */
         private final boolean uniform;
+        /** The render type the wings are drawn with ({@code null}: none worn, or not known),
+         *  and whether the back they are on is turned away from the camera. */
+        private final RenderType wingsType;
+        private final boolean wingsBehind;
 
         /** A mount: everything it draws lifted by {@code lift} blocks. */
         static LiftedBufferSource uniform(MultiBufferSource delegate, float lift) {
             return new LiftedBufferSource(delegate, null, lift, java.util.Collections.emptyMap(),
-                    java.util.Collections.emptyMap(), 0.0, 0.0, 0.0, null, true);
+                    java.util.Collections.emptyMap(), 0.0, 0.0, 0.0, null, null, false, true);
         }
 
         LiftedBufferSource(MultiBufferSource delegate, RenderType skinType, float lift,
                            Map<RenderType, Integer> tiers, Map<RenderType, RenderType> culledShells,
-                           double axisX, double axisY, double axisZ, double[] axisDirection) {
-            this(delegate, skinType, lift, tiers, culledShells, axisX, axisY, axisZ, axisDirection, false);
+                           double axisX, double axisY, double axisZ, double[] axisDirection,
+                           RenderType wingsType, boolean wingsBehind) {
+            this(delegate, skinType, lift, tiers, culledShells, axisX, axisY, axisZ, axisDirection,
+                    wingsType, wingsBehind, false);
         }
 
         private LiftedBufferSource(MultiBufferSource delegate, RenderType skinType, float lift,
                            Map<RenderType, Integer> tiers, Map<RenderType, RenderType> culledShells,
-                           double axisX, double axisY, double axisZ, double[] axisDirection, boolean uniform) {
+                           double axisX, double axisY, double axisZ, double[] axisDirection,
+                           RenderType wingsType, boolean wingsBehind, boolean uniform) {
             this.delegate = delegate;
             this.skinType = skinType;
             this.lift = lift;
@@ -929,6 +951,8 @@ public final class FarPlayerRenderer {
             this.axisY = axisY;
             this.axisZ = axisZ;
             this.axisDirection = axisDirection;
+            this.wingsType = wingsType;
+            this.wingsBehind = wingsBehind;
             this.uniform = uniform;
         }
 
@@ -945,16 +969,21 @@ public final class FarPlayerRenderer {
             // A fresh wrapper per request: a foil item holds TWO consumers at once
             // (VertexMultiConsumer), so a reused wrapper would cross their writes.
             float nearer = lift * (1.0f + 0.8f * tier);
-            // What is not armor is judged corner by corner against the body's axis.
+            // Wings as a whole, by where the back faces; what else is not armor, corner by
+            // corner against the body's axis.
+            if (type == wingsType) {
+                return wingsBehind ? LiftingConsumer.further(buffer, lift) : new LiftingConsumer(buffer, nearer);
+            }
             return tier == 2 && axisDirection != null
                     ? new LiftingConsumer(buffer, nearer, lift, axisX, axisY, axisZ, axisDirection)
                     : new LiftingConsumer(buffer, nearer);
         }
     }
 
-    /** Radial pull toward the origin (the camera) by {@code lift} blocks, or with an axis, for
-     *  a corner behind it, a push of {@code step} blocks away; every other call
-     *  forwards. The abstract six are the whole surface — the interface defaults (the
+    /** Radial pull toward the origin (the camera) by {@code lift} blocks. With an axis, that is
+     *  for a corner in front of the body: one behind it is pushed {@code step} blocks away, and
+     *  one within the body's depth is left where it is. {@link #further} pushes every corner.
+     *  Every other call forwards. The abstract six are the whole surface — the interface defaults (the
      *  11-arg addVertex ModelPart uses, putBulkData for items, the pose overloads) all
      *  route through them, so Sodium's/Iris's fast paths simply see a plain consumer. */
     private static final class LiftingConsumer implements VertexConsumer {
@@ -963,13 +992,26 @@ public final class FarPlayerRenderer {
         private final float step;
         private final double axisX, axisY, axisZ;
         private final double[] axisDirection;
+        private final boolean everyCornerFurther;
 
         LiftingConsumer(VertexConsumer delegate, float lift) {
-            this(delegate, lift, 0.0f, 0.0, 0.0, 0.0, null);
+            this(delegate, lift, 0.0f, 0.0, 0.0, 0.0, null, false);
         }
 
         LiftingConsumer(VertexConsumer delegate, float lift, float step,
                         double axisX, double axisY, double axisZ, double[] axisDirection) {
+            this(delegate, lift, step, axisX, axisY, axisZ, axisDirection, false);
+        }
+
+        /** A thing that is behind the body as a whole: every corner one step further. */
+        static LiftingConsumer further(VertexConsumer delegate, float step) {
+            return new LiftingConsumer(delegate, 0.0f, step, 0.0, 0.0, 0.0, null, true);
+        }
+
+        private LiftingConsumer(VertexConsumer delegate, float lift, float step,
+                        double axisX, double axisY, double axisZ, double[] axisDirection,
+                        boolean everyCornerFurther) {
+            this.everyCornerFurther = everyCornerFurther;
             this.delegate = delegate;
             this.lift = lift;
             this.step = step;
@@ -982,10 +1024,16 @@ public final class FarPlayerRenderer {
         @Override
         public VertexConsumer addVertex(float x, float y, float z) {
             float length = (float) Math.sqrt(x * x + y * y + z * z);
-            if (axisDirection != null && FarPlayerDepthOrder.behindAxis(x, y, z, axisX, axisY, axisZ,
-                    axisDirection[0], axisDirection[1], axisDirection[2], 0.0)) {
+            int side = everyCornerFurther ? 1 : axisDirection == null ? -1
+                    : FarPlayerDepthOrder.cornerSide(x, y, z, axisX, axisY, axisZ,
+                            axisDirection[0], axisDirection[1], axisDirection[2]);
+            if (side > 0) {
                 float f = FarPlayerDepthOrder.scale(length, step, true);
                 delegate.addVertex(x * f, y * f, z * f);
+                return this;
+            }
+            if (side == 0) {
+                delegate.addVertex(x, y, z);
                 return this;
             }
             if (length > lift + 1.0f) {
@@ -1262,6 +1310,22 @@ public final class FarPlayerRenderer {
         }
 
         private static final double[] UPRIGHT = {0.0, 1.0, 0.0};
+        private static final ResourceLocation PLAIN_WINGS = ResourceLocation.withDefaultNamespace("textures/entity/elytra.png");
+        /** The render type the wings layer draws this proxy's wings with: its own choice of
+         *  texture (the skin's wings, else a shown cape, else the plain ones) in the armor
+         *  cutout, which is memoized per texture. {@code null} without wings. */
+        RenderType wingsType;
+
+        /** Whether the back the wings are on is turned away from the camera. The back tips
+         *  up with the body: a glider's by the glide, a swimmer's by the swim. */
+        boolean wingsBehind(Vec3 position, Vec3 camera) {
+            float tipped = this.isFallFlying()
+                    ? FarPlayerDepthOrder.tippedDegrees(this.getXRot(), this.fallFlyTicks * this.fallFlyTicks / 100.0f)
+                    : FarPlayerDepthOrder.tippedDegrees(this.isInWater() ? this.getXRot() : 0.0f, this.getSwimAmount(1.0f));
+            double[] back = FarPlayerDepthOrder.backDirection(this.yBodyRot, tipped);
+            return !FarPlayerDepthOrder.facesCamera(back[0], back[1], back[2],
+                    position.x - camera.x, position.y - camera.y, position.z - camera.z);
+        }
 
         /** The direction of the line through the position that the body lies along, feet to
          *  head: up for a body that stands, sits or sneaks; tipped forward the way the game
@@ -1296,6 +1360,14 @@ public final class FarPlayerRenderer {
         private void refreshLiftTiers() {
             liftTiers.clear();
             culledShells.clear();
+            wingsType = null;
+            if (this.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA)) {
+                var skin = this.getSkin();
+                ResourceLocation wings = skin.elytraTexture() != null ? skin.elytraTexture()
+                        : skin.capeTexture() != null && this.isModelPartShown(net.minecraft.world.entity.player.PlayerModelPart.CAPE)
+                                ? skin.capeTexture() : PLAIN_WINGS;
+                wingsType = RenderType.armorCutoutNoCull(wings);
+            }
             liftTiers.put(Sheets.armorTrimsSheet(true), 1);
             liftTiers.put(Sheets.armorTrimsSheet(false), 1);
             liftTiers.put(RenderType.armorEntityGlint(), 1);
