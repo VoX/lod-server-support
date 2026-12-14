@@ -360,6 +360,9 @@ public class PaperRequestProcessingService {
     /** A probe that returns nothing sooner than this found no loaded chunk: a lookup takes a
      *  fraction of a microsecond, the cheapest serialization some tens. */
     static final long LOOKUP_NANOS = 20_000L;
+    /** Whether the pump's last pass over one player's positions charged the allowance (pump
+     *  only; read right after {@link #probeLoadedChunks} returns). */
+    private boolean lastSyncPassSpentTime;
 
     private LoadedColumnProbe loadedColumnProbe = (level, cx, cz) -> {
         LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
@@ -2451,7 +2454,8 @@ public class PaperRequestProcessingService {
                 if (!unserved.isEmpty()) {
                     loadedUnserved.put(player.getUUID(), unserved);
                     // The pump's time is shared: the next tick's pass starts where this one ran out of it.
-                    this.probeRotation.outOfTimeAt(index, !probes.isEmpty());
+                    // (A player whose columns fail to serialize spends the time too: it has had its turn.)
+                    this.probeRotation.outOfTimeAt(index, this.lastSyncPassSpentTime);
                 }
             }
             if (probes != null && !probes.isEmpty()) {
@@ -2556,6 +2560,7 @@ public class PaperRequestProcessingService {
         var probes = new Long2ObjectOpenHashMap<LoadedColumnData>();
         int probed = 0;
         boolean outOfTime = false;
+        this.lastSyncPassSpentTime = false;
 
         var wantSet = state.peekIncomingBatch();
         if (wantSet == null)
@@ -2609,9 +2614,13 @@ public class PaperRequestProcessingService {
                 // time before a single loaded chunk was served. The Fabric twin asks whether
                 // the chunk is loaded before it asks for time. Here the probe is one call, so
                 // what returned nothing in under LOOKUP_NANOS was a lookup and is free; a
-                // serialization that failed took longer and is charged like any other.
+                // serialization that returned nothing took longer and is charged like any
+                // other. (One that throws ends the pass and the tick with it.)
                 long elapsed = budget.now() - started;
-                if (column != null || elapsed >= LOOKUP_NANOS) budget.charge(elapsed);
+                if (column != null || elapsed >= LOOKUP_NANOS) {
+                    budget.charge(elapsed);
+                    this.lastSyncPassSpentTime = true;
+                }
             }
             if (column != null) {
                 probes.put(packed, capture.bind(column));
@@ -2793,11 +2802,13 @@ public class PaperRequestProcessingService {
             }
             var capture = this.offThreadProcessor.captureLoadedProbe(level.dimension().identifier().toString(), packed, registration);
             long started = budget.now();
-            LoadedColumnData column;
+            LoadedColumnData column = null;
             try {
                 column = this.loadedColumnProbe.probe(level, cx, cz);
             } finally {
-                budget.charge(budget.now() - started);
+                // As on the pump: only serializing is charged, not the lookup that finds nothing.
+                long elapsed = budget.now() - started;
+                if (column != null || elapsed >= LOOKUP_NANOS) budget.charge(elapsed);
             }
             if (column != null) {
                 if (found == null) found = new Long2ObjectOpenHashMap<>();

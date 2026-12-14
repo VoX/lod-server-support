@@ -290,12 +290,16 @@ public class RequestProcessingService {
      *  how many times a request waited a tick for its loaded chunk because of it, and how
      *  many ticks a finished generation waited for it. Null while it has stopped nothing. */
     public String probeDiagLineOrNull() {
-        long limited = this.probeBudget.cutShortTotal();
-        long generation = this.generationService == null ? 0 : this.generationService.getWaitedForTime();
-        if (limited == 0 && generation == 0) return null;
-        return "Loaded serves: time_limited=" + limited
-                + ", waited=" + this.offThreadProcessor.loadedHeldTotal()
-                + ", generation_waited=" + generation;
+        return loadedServesLine(this.probeBudget.cutShortTotal(), this.offThreadProcessor.loadedHeldTotal(),
+                this.generationService == null ? 0 : this.generationService.getWaitedForTime());
+    }
+
+    /** The line itself: printed once the limit has cut a pass short or made a finished
+     *  generation wait, and not before. */
+    static String loadedServesLine(long limited, long waited, long generationWaited) {
+        if (limited == 0 && generationWaited == 0) return null;
+        return "Loaded serves: time_limited=" + limited + ", waited=" + waited
+                + ", generation_waited=" + generationWaited;
     }
     /** Throttle for {@link #serializeProbeContained}'s warn — same 60 s aggregation style as
      *  the disk-timeout warn (a broken foreign mixin fails EVERY probe; per-column lines
@@ -1931,7 +1935,8 @@ public class RequestProcessingService {
             // The loaded chunks this pass had no time for travel with its probes.
             buffers.record(player.getUUID(), pass);
             // The thread's time is shared: the next tick's pass starts where this one ran out of it.
-            if (!pass.unserved().isEmpty()) this.probeRotation.outOfTimeAt(index, !pass.probes().isEmpty());
+            // (A player whose columns fail to serialize spends the time too: it has had its turn.)
+            if (!pass.unserved().isEmpty()) this.probeRotation.outOfTimeAt(index, pass.spentTime());
         }
 
         return new LifecycleResult(buffers, activeCount, toRemove);
@@ -2252,7 +2257,7 @@ public class RequestProcessingService {
         if (batch == null) batch = state.peekWantSet();
         if (batch == null) {
             // nothing pending — converged player, no probe cost
-            return new ProbePass(new Long2ObjectOpenHashMap<>(), it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET);
+            return new ProbePass(new Long2ObjectOpenHashMap<>(), it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET, false);
         }
         // Served-head filter: a payload in the send pipeline, recently sent, or just
         // answered up_to_date means the router resolves this position without the
@@ -2276,7 +2281,8 @@ public class RequestProcessingService {
 
     /** What one pass produced: the columns it serialized, and the positions it found
      *  loaded after the thread's time was spent. */
-    record ProbePass(Long2ObjectMap<LoadedColumnData> probes, it.unimi.dsi.fastutil.longs.LongSet unserved) {}
+    /** {@code spentTime}: the pass serialized, or tried to (a serialization that fails is charged too). */
+    record ProbePass(Long2ObjectMap<LoadedColumnData> probes, it.unimi.dsi.fastutil.longs.LongSet unserved, boolean spentTime) {}
 
     /** Seam for {@link #probeLoaded}: the loaded chunk at a position, or null. */
     @FunctionalInterface
@@ -2313,6 +2319,7 @@ public class RequestProcessingService {
         var probes = new Long2ObjectOpenHashMap<LoadedColumnData>();
         it.unimi.dsi.fastutil.longs.LongOpenHashSet unserved = null;
         boolean outOfTime = false;
+        boolean spentTime = false;
         int probed = 0;
         for (var req : requests) {
             if (probed >= MAX_PROBES_PER_TICK_PER_PLAYER) break;   // per-player examination cap
@@ -2339,6 +2346,7 @@ public class RequestProcessingService {
                 }
                 long started = budget.now();
                 LoadedColumnData data;
+                spentTime = true;
                 try {
                     data = serializer.serialize(chunk, req.cx(), req.cz(), packed);
                 } finally {
@@ -2351,7 +2359,7 @@ public class RequestProcessingService {
             probed++;
         }
 
-        return new ProbePass(probes, unserved == null ? it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET : unserved);
+        return new ProbePass(probes, unserved == null ? it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET : unserved, spentTime);
     }
 
     /** Serializer seam for {@link #serializeProbeContained} — production passes

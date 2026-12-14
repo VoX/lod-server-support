@@ -1186,4 +1186,37 @@ class RegionProbeSchedulingTest {
 
         assertTrue(heldInLastSnapshot(uuid, 2, 2), "the failed column spent the tick's time: the next one waits");
     }
+
+    /** A turn is the time, not the columns. A player whose loaded chunks fail to serialize
+     *  spends the pump's allowance and serves nothing; counted as "got none" it would go
+     *  first again every tick, and the player after it would never be served. */
+    @Test
+    void aPlayerWhoseColumnsFailHasStillHadItsTurn() {
+        service.setRegionizedProbing(false);
+        var clock = new AtomicLong(1_000_000_000L);
+        service.setProbeBudget(new ProbeBudget(clock::get, ProbeBudget.WINDOW_NANOS, ProbeBudget.BUDGET_NANOS));
+        var servedForTheOther = new AtomicInteger();
+        service.setLoadedColumnProbe((level, cx, cz) -> {
+            clock.addAndGet(ProbeBudget.BUDGET_NANOS);      // every column is a tick's whole allowance
+            if (cx == 101) return null;                     // this player's chunks do not serialize
+            servedForTheOther.incrementAndGet();
+            return column(cx, cz);
+        });
+        service.setLoadedChunkCheck((level, cx, cz) -> true);
+        var level = level(Level.OVERWORLD);
+        for (int p = 0; p < 5; p++) {
+            var state = service.registerPlayer(playerIn(UUID.randomUUID(), level), 1);
+            if (p != 1 && p != 3) continue;
+            var wanted = new IncomingRequest[30];
+            for (int k = 0; k < wanted.length; k++) wanted[k] = new IncomingRequest(100 + p, k, -1);
+            publish(state, wanted);
+        }
+
+        for (int tick = 0; tick < 20; tick++) {
+            service.tick();
+            clock.addAndGet(ProbeBudget.WINDOW_NANOS);
+        }
+
+        assertEquals(10, servedForTheOther.get(), "every second tick is the other player's");
+    }
 }

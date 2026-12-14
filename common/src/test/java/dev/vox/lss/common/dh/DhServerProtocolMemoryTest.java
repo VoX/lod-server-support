@@ -123,4 +123,17 @@ class DhServerProtocolMemoryTest {
         DhServerProtocolMemory.remember(root, "play.example.org", DhProfile.OFFICIAL_16);
         assertEquals("17", Files.readString(victim), "the file the links point at is untouched");
     }
+
+    /** A temporary file that a dead game left behind is swept by the next write; one that is fresh
+     *  may belong to a write under way and stays. */
+    @Test void anOldTemporaryFileIsSweptAndAFreshOneIsLeft() throws Exception {
+        DhServerProtocolMemory.remember(root, "play.example.org", DhProfile.OFFICIAL_16);
+        Path directory = root.resolve(DhServerProtocolMemory.DIRECTORY);
+        Path old = Files.writeString(directory.resolve(".protocol-123.tmp"), "17");
+        Files.setLastModifiedTime(old, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 3_600_000L));
+        Path fresh = Files.writeString(directory.resolve(".protocol-456.tmp"), "17");
+        DhServerProtocolMemory.remember(root, "other.example.org", DhProfile.OFFICIAL_17);
+        assertFalse(Files.exists(old), "left by a game that died an hour ago");
+        assertTrue(Files.exists(fresh), "a minute has not passed: it may be someone's write");
+    }
 }

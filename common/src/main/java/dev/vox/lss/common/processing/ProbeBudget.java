@@ -84,9 +84,12 @@ public final class ProbeBudget {
      *  flag is not set or is not such a number. */
     static Long configuredMicros(String flag) {
         if (flag == null) return null;
+        String digits = flag.trim();
         try {
-            return Long.parseLong(flag.trim());
-        } catch (NumberFormatException notANumber) {
+            return Long.parseLong(digits);
+        } catch (NumberFormatException notALong) {
+            // More digits than a long holds is still a number: far out of range, on one side.
+            if (digits.matches("[+-]?\\d+")) return digits.startsWith("-") ? Long.MIN_VALUE : Long.MAX_VALUE;
             return null;
         }
     }

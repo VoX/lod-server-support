@@ -85,6 +85,19 @@ public final class DhServerProtocolMemory {
 
     /** One small file per server address ever answered; a LAN host is a new address at every port. Keep the ones used last. */
     private static void prune(Path directory) throws IOException {
+        // A game that died between creating a temporary file and moving it left the file
+        // behind, under a name nothing reuses. Anything of that kind older than a minute
+        // belongs to no write that is still under way.
+        long stale = System.currentTimeMillis() - 60_000L;
+        try (var listing = Files.list(directory)) {
+            for (Path p : (Iterable<Path>) listing::iterator) {
+                String name = p.getFileName().toString();
+                if (name.startsWith(".protocol-") && name.endsWith(".tmp") && Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)
+                        && Files.getLastModifiedTime(p, LinkOption.NOFOLLOW_LINKS).toMillis() < stale) {
+                    Files.deleteIfExists(p);
+                }
+            }
+        }
         java.util.List<Path> files;
         try (var listing = Files.list(directory)) {
             files = listing.filter(p -> p.getFileName().toString().endsWith(SUFFIX)

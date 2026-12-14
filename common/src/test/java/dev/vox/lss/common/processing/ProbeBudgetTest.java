@@ -187,6 +187,13 @@ class ProbeBudgetTest {
         assertEquals(null, ProbeBudget.configuredMicros("3ms"));
         assertEquals(null, ProbeBudget.configuredMicros("1e4"));
         assertEquals(null, ProbeBudget.configuredMicros(""));
+        assertEquals(null, ProbeBudget.configuredMicros("0x10"));
+        assertEquals(5L, ProbeBudget.configuredMicros("+5"));
+        assertEquals(Long.MAX_VALUE, ProbeBudget.configuredMicros("99999999999999999999"), "too long for a long, still a number");
+        assertEquals(0L, ProbeBudget.budgetNanos(ProbeBudget.configuredMicros("-99999999999999999999")), "and far below zero is off");
+        assertEquals("Time limit for sending loaded chunks: 25000 microseconds per tick "
+                        + "(-Dlss.loadedServeBudgetMicros=99999999999999999999; the least is 100 and the most 25000)",
+                ProbeBudget.describeFlag("99999999999999999999"));
     }
 
     /** An operator who sets the flag is told what it came to; a flag that is not set says nothing. */

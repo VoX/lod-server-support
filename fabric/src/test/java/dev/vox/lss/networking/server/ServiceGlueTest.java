@@ -244,10 +244,10 @@ class ServiceGlueTest {
         // One call records what a probe pass found: its columns, and the loaded chunks it had
         // no time for. Held positions that do not reach the snapshot are read from disk.
         var held = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(new long[]{POS_1 + 1});
-        tick1.record(uuid, new RequestProcessingService.ProbePass(probes, held));
+        tick1.record(uuid, new RequestProcessingService.ProbePass(probes, held, true));
         var nothing = UUID.randomUUID();
         tick1.record(nothing, new RequestProcessingService.ProbePass(
-                new Long2ObjectOpenHashMap<>(), it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET));
+                new Long2ObjectOpenHashMap<>(), it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET, false));
 
         var snapshot = tick1.toSnapshot(7);
         assertSame(tick1.loadedUnserved(), snapshot.loadedUnserved(),
