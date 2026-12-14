@@ -32,6 +32,7 @@ LSS error. Rows marked *view* also lift the player to height 230 and photograph 
 | Fabric 1.21.1: Fabric API 0.116.19, Sodium 0.8.15, Xaero's World Map 1.47.0 | pass |
 | NeoForge 1.21.1 21.1.266 and 21.1.268, C2ME, ScalableLux; NeoForge client on a Fabric server | pass |
 | Map-mod binding and parity tests against JourneyMap 6.0.12 and Xaero's World Map 1.47.3, both loaders | pass (41 tests) |
+| The same tests on each support line against that line's newest builds, both loaders (1.21.1: JourneyMap 6.0.11; 26.2: JourneyMap 6.0.12, Xaero's World Map 1.47.3; 1.21.11: Xaero's World Map 1.47.2) | pass; pinned on the lines (#466, #467, #468) |
 | Build and game tests against NeoForge 26.3.0.119 (pinned: 26.3.0.76) | pass (8 game tests) |
 | Build, unit and game tests against Fabric API 0.169.0 and loader 0.20.1 (pinned: 0.162.0, 0.19.5) | pass (103 game tests) |
 | Fabric 26.3 server with Distant Horizons 3.3.4 and no LSS; Voxy client with LSS | pass: "receiving distant terrain from this server's Distant Horizons", 2,479 columns |
@@ -60,13 +61,16 @@ runs a newer Distant Horizons than this version of the mod supports; update the 
 telling the player to have the server updated. After a server moves from DH 3.3 to 3.4 its
 terrain is downloaded once more (receipts are kept per protocol; 3.4 regenerates it anyway).
 
-**Seen on a Distant Horizons server, not fixed here.** Looking straight down from where the
-player stood right after joining, the DH-fed terrain has a chunk-sized hole and thin raised
-walls near the chunks the client first loaded (pictures `D1`, `D4`, `D5` in the review's
-results). It is there with DH 3.3.4 and 3.4.1 alike and with the unchanged 0.24.1-beta.1 jar, so
-it is older than this change: the adapter never writes over chunks the client loaded itself
-during the connection, and a teleport right after the join leaves some of those without Voxy
-data. The native LSS path on the same spot has no such hole. It needs its own look.
+**Seen on a Distant Horizons server, not fixed here.** Far terrain is cut open (the top of the
+columns is missing) in the ring of chunks the client has loaded but vanilla does not draw, just
+outside the render distance, and in chunk-wide strips around the place of joining (pictures
+`D1`, `D4`, `D5`, `F-D16`, `F-D17`). DH 3.3.4 and 3.4.1 alike, before and after the change above.
+It is there without any teleport, and it mostly heals once the chunks have unloaded (the player
+goes away and comes back). The adapter never writes DH data over a chunk the client loaded
+itself, and until such a chunk unloads Voxy knows only part of it. The native LSS path does not
+show it, because the server sends those chunks as well. A player walking into new terrain on a
+DH server has this ring ahead of them. It needs its own change (who may write a loaded chunk is
+a pinned decision), on the next train.
 
 **A limit that stays.** The remembered protocol is per server address. Behind a proxy whose
 backends run different DH versions, only the backends on the version answered last work without
