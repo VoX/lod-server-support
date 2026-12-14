@@ -128,11 +128,11 @@ class FarPlayerRenderSourceContractTest {
                 tree + ": glide flag/ticks, swim amount and the water flag must be faked per tick on the proxy");
         // Fold (e): armor/held items are depth-lifted through the wrapping buffer source (the
         // skin's own type passes through), the overlay layers are distance-gated.
-        assertEquals(2, count(src, "armorLiftBlocks(cameraDistance), proxy.liftTiers), light);"),
+        assertEquals(2, count(src, "armorLiftBlocks(cameraDistance), proxy.liftTiers, proxy.culledShells), light);"),
                 tree + ": the armor lift is sized from the CAMERA distance (port-review fold h)");
         assertEquals(2, count(src, "new LiftedBufferSource(bufferSource, skinRenderType(dispatcher, proxy),"),
                 tree + ": both proxy draws must go through the lifting buffer source");
-        assertTrue(src.contains("if (type == skinType) return buffer;")
+        assertTrue(src.contains("if (type == skinType) return delegate.getBuffer(type);")
                         && src.contains("Math.clamp(distance * distance * 6e-6, 0.02, 4.0)")
                         && src.contains("OVERLAY_MAX_DISTANCE_BLOCKS = 80.0")
                         && src.contains("(byte) (elytra ? 0x7F : 0x7E)"),
@@ -145,6 +145,15 @@ class FarPlayerRenderSourceContractTest {
                         && src.contains("boolean inner = slot == EquipmentSlot.LEGS;")
                         && src.contains("liftTiers.put(RenderType.armorCutoutNoCull(layer.texture(inner)), inner ? 0 : 1);"),
                 tree + ": overlapping armor pieces must sit on different lift tiers");
+        // A lifted shell is drawn without its far side (2026-12-13: a far player in a helmet
+        // had no face from about 220 blocks out, because the helmet's far wall was pulled in
+        // front of it). The twin is the same texture with face culling.
+        assertTrue(src.contains("culledShells.put(RenderType.armorCutoutNoCull(layer.texture(inner)),")
+                        && src.contains("RenderType.entityCutout(layer.texture(inner)));")
+                        && src.contains("VertexConsumer buffer = delegate.getBuffer(farSideCulled(culledShells, type));")
+                        && src.contains("return culledShells.getOrDefault(requested, requested);")
+                        && src.contains("culledShells.clear();"),
+                tree + ": a lifted armor shell must be drawn with back faces culled");
         // Fold (D1): the pass runs above a sentinel pose and every containment restores to it.
         assertTrue(src.contains("passMark = poseStack == null ? null : markPose(poseStack);")
                         && src.contains("if (passMark != null) unwindPose(poseStack, passMark);")
