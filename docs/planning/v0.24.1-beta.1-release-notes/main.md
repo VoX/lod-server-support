@@ -1,12 +1,16 @@
 ### Bug Fixes
 
-- **Server lag with anti-xray** — Sending terrain that is loaded around players no longer stalls servers that hide ores: Paper, Folia and their forks with anti-xray on, and Fabric or NeoForge with an anti-xray mod. A Folia region could freeze for seconds after one teleport.
-- **Chunk saves are never skipped** — If anything inside the mod fails while the server saves a chunk, the save still goes through (Fabric, NeoForge, Sponge).
+- **Server lag with anti-xray** — On servers that hide ores (Paper, Folia and their forks with anti-xray on; Fabric or NeoForge with an anti-xray mod), sending the terrain that is loaded around players could take most of a tick, and a Folia region could freeze for seconds after one teleport. That work now takes a fraction of the time (a twelfth in our test flight) and has a time limit.
 - **Distant Horizons 3.4 servers** — With Voxy on a server that runs Distant Horizons 3.4 (and not this mod), distant terrain arrives again. The first time you join such a server the mod asks you to rejoin once.
 
 ### Changed
 
-- **A time limit on sending loaded chunks** — Terrain that is loaded on the server is sent within 3 ms per tick, shared by all players (on Folia, per region thread). When many players arrive at once it can fill in a little later around players, more so with anti-xray; nothing is left out. `/lsslod diag` shows `Loaded serves: time_limited=` when the limit acts, and the JVM flag `-Dlss.loadedServeBudgetMicros` changes it, in microseconds (`3000` is the default, `0` turns it off).
+- **A time limit on sending loaded chunks** — The server spends about 3 ms of each tick, at most, on sending terrain that is loaded around players, shared by all players (on Folia, by the players each region thread serves). When many players arrive at once that terrain can take a few seconds longer to fill in, more so with anti-xray. `/lsslod diag` shows `Loaded serves: time_limited=` once the limit has acted, and the JVM flag `-Dlss.loadedServeBudgetMicros` changes it, in microseconds (`3000` is the default, `100` to `25000` are accepted, `0` turns it off).
+- **Chunk saves are shielded from the mod** — A failure inside the mod while the server saves a chunk can no longer stop that save (Fabric, NeoForge, Sponge). None has been reported; this closes the possibility.
+
+### Known Issues
+
+- **Distant Horizons servers** — With Voxy on a server that runs Distant Horizons, a ring of terrain just outside your render distance can be cut open. A fix is planned.
 
 ### Support
 
