@@ -27,13 +27,22 @@ public final class FaultCounters {
         PERMISSION_CHECK("permission.check"),
         VANISH_CHECK("vanish.check"),
         CLIENT_CACHE_LOAD("client.cache_load"),
-        SAVE_HOOK("save.hook"),
-        LOAD_HOOK("load.hook");
+        SAVE_HOOK("save.hook", "The chunk itself was saved as usual; only its distant terrain may be out of date. Please report this line."),
+        LOAD_HOOK("load.hook", "The chunk itself loaded as usual. Please report this line.");
 
         public final String label;
+        /** What the failure means for the operator who reads the line, where that is not
+         *  plain from the site: a failure inside the game's own save or load reads as a
+         *  threat to the world, and these two are contained so that it is not one. */
+        final String meaning;
 
         Site(String label) {
+            this(label, null);
+        }
+
+        Site(String label, String meaning) {
             this.label = label;
+            this.meaning = meaning;
         }
     }
 
@@ -85,7 +94,8 @@ public final class FaultCounters {
                 described = "a failure that could not be described";
             }
             this.log.accept("Survived a failure in " + site.label + (released > 1 ? " (" + released + " since the last report)" : "")
-                    + ": " + described + ". Total so far: " + count(site) + ".");
+                    + ": " + described + ". Total so far: " + count(site) + "."
+                    + (site.meaning == null ? "" : " " + site.meaning));
         }
     }
 

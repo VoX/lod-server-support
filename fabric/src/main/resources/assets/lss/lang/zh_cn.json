@@ -208,6 +208,7 @@
   "lss.status.dh.activity.idle": "空闲；范围内地形已是最新",
   "lss.status.dh.activity.stopped": "已停止",
   "lss.status.dh.notice.stopped": "Distant Horizons 地形已停止：%s。运行 /%s diag 查看详情。",
+  "lss.status.dh.notice.rejoin": "请重新加入此服务器一次，以开始接收其 Distant Horizons 地形。通常每个服务器只需这样做一次。",
   "lss.status.verdict.working": "工作正常：正在从此服务器接收远处地形。",
   "lss.status.verdict.working_dh": "工作正常：正在从此服务器的 Distant Horizons 接收远处地形。",
   "lss.status.verdict.waiting": "尚未就绪：仍在为此服务器准备远处地形。",

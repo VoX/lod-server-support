@@ -35,9 +35,13 @@ public final class ProbeBudget {
     public static final long WINDOW_NANOS = 50_000_000L;
     /** 3 ms of each window: six percent of the thread. */
     public static final long BUDGET_NANOS = 3_000_000L;
-    /** {@code -Dlss.loadedServeBudgetMicros}: the budget in microseconds, for an operator
-     *  who wants more or less of a tick spent here; {@code 0} removes the time limit and
-     *  leaves the count caps alone, as before 0.24.1. Read once, when the service starts. */
+    /** {@code -Dlss.loadedServeBudgetMicros}: the budget in microseconds (a plain whole
+     *  number), for an operator who wants more or less of a tick spent here; {@code 0}
+     *  removes the time limit and leaves the count caps alone. Read once, when the service
+     *  starts, which logs what a flag that is set came to. Without the limit the pass is
+     *  not quite 0.24.0's: it still skips positions whose disk read is under way, Folia
+     *  tasks still take at most 64 handed-back claims, and on Fabric a generated chunk
+     *  that is ready is served even past its timeout. */
     public static final String BUDGET_PROPERTY = "lss.loadedServeBudgetMicros";
     private static final long MIN_BUDGET_MICROS = 100;
     /** The most a thread can owe, in budgets. Paying that back and filling up again takes
@@ -65,7 +69,45 @@ public final class ProbeBudget {
     private final LongAdder cutShort = new LongAdder();
 
     public ProbeBudget() {
-        this(System::nanoTime, WINDOW_NANOS, budgetNanos(Long.getLong(BUDGET_PROPERTY)));
+        this(System::nanoTime, WINDOW_NANOS, budgetNanos(configuredMicros(System.getProperty(BUDGET_PROPERTY))));
+        // An operator who sets the flag gets told what it came to: a value that is not a
+        // number used to become the default without a word, and nothing said "off".
+        String flag = System.getProperty(BUDGET_PROPERTY);
+        String said = describeFlag(flag);
+        if (said != null) {
+            if (configuredMicros(flag) == null) dev.vox.lss.common.LSSLogger.warn(said);
+            else dev.vox.lss.common.LSSLogger.info(said);
+        }
+    }
+
+    /** The flag's value as a whole number of microseconds, in plain decimal; null when the
+     *  flag is not set or is not such a number. */
+    static Long configuredMicros(String flag) {
+        if (flag == null) return null;
+        String digits = flag.trim();
+        try {
+            return Long.parseLong(digits);
+        } catch (NumberFormatException notALong) {
+            // More digits than a long holds is still a number: far out of range, on one side.
+            if (digits.matches("[+-]?\\d+")) return digits.startsWith("-") ? Long.MIN_VALUE : Long.MAX_VALUE;
+            return null;
+        }
+    }
+
+    /** One line for the log about a flag that is set: the limit in force, and why when
+     *  that is not the number given. Null when the flag is not set. */
+    static String describeFlag(String flag) {
+        if (flag == null) return null;
+        String given = "-D" + BUDGET_PROPERTY + "=" + flag;
+        Long micros = configuredMicros(flag);
+        if (micros == null) {
+            return "Time limit for sending loaded chunks: " + given + " is not a whole number of microseconds; the default of "
+                    + BUDGET_NANOS / 1_000L + " applies";
+        }
+        long inForce = budgetNanos(micros) / 1_000L;
+        if (inForce == 0) return "Time limit for sending loaded chunks: off (" + given + ")";
+        return "Time limit for sending loaded chunks: " + inForce + " microseconds per tick (" + given
+                + (inForce == micros ? ")" : "; the least is " + MIN_BUDGET_MICROS + " and the most " + MAX_BUDGET_MICROS + ")");
     }
 
     /** The budget for a configured number of microseconds: the default when none is
