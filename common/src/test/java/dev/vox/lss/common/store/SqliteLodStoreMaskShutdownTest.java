@@ -133,6 +133,40 @@ class SqliteLodStoreMaskShutdownTest {
      *  part of the rows gone, and a backfill that walks only regions without a mark. */
     @Test void anInterruptedMaskDropHasAlreadyForgottenTheBackfillProgress() throws Exception {
         Path region = Files.createDirectories(tmp.resolve("region"));
+        interruptAMaskDropAfterItsFirstBatch(region);
+        // The operator takes the setting back: no drift, so this start drops nothing.
+        var revertedSetting = open("old-policy", d -> region);
+        try {
+            assertTrue(revertedSetting.awaitSweep(10_000));
+            assertFalse(revertedSetting.isBackfillRegionDone(DIM, 0, 0),
+                    "4096 rows of the region are gone: it must be walked again, and nothing"
+                            + " after the interrupted drop would have un-marked it");
+        } finally { revertedSetting.shutdown(); }
+    }
+
+    /** The start after it finishes the drop. It forgets no mark itself (the interrupted start
+     *  did, and was shut down before it could log anything), yet a walk of the whole dimension
+     *  follows it. Its line used to read the count of marks deleted in this run, found 0 and
+     *  said only "Columns are stored again as players load terrain". */
+    @Test void theStartAfterAnInterruptedMaskDropStillSaysTheBackfillFillsTheStore() throws Exception {
+        Path region = Files.createDirectories(tmp.resolve("region"));
+        interruptAMaskDropAfterItsFirstBatch(region);
+        var resumed = open("new-policy", d -> region);
+        try {
+            assertTrue(resumed.awaitSweep(10_000));
+            assertFalse(resumed.isBackfillRegionDone(DIM, 0, 0), "premise: no mark is left");
+            String line = resumed.lastDimensionDropLineForTest(DIM);
+            assertEquals(SqliteLodStore.maskDropLine(DIM, 1, false, false, false), line,
+                    "the resumed start removed the last row and says so");
+            assertTrue(line.contains("filled again from the world's region files by the backfill"),
+                    line);
+        } finally { resumed.shutdown(); }
+    }
+
+    /** A store with 4097 rows and one finished region under "old-policy", then a start under
+     *  "new-policy" whose drop is shut down after its first committed batch: the marks are
+     *  forgotten, one row is left, the stored fingerprint is still the old one. */
+    private void interruptAMaskDropAfterItsFirstBatch(Path region) throws Exception {
         var original = open("old-policy", d -> region);
         try {
             assertTrue(original.awaitSweep(10_000));
@@ -187,13 +221,5 @@ class SqliteLodStoreMaskShutdownTest {
                 assertEquals(1, rs.getInt(1), "premise: one committed batch, one surviving row");
             }
         }
-        // The operator takes the setting back: no drift, so this start drops nothing.
-        var revertedSetting = open("old-policy", d -> region);
-        try {
-            assertTrue(revertedSetting.awaitSweep(10_000));
-            assertFalse(revertedSetting.isBackfillRegionDone(DIM, 0, 0),
-                    "4096 rows of the region are gone: it must be walked again, and nothing"
-                            + " after the interrupted drop would have un-marked it");
-        } finally { revertedSetting.shutdown(); }
     }
 }
