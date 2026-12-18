@@ -15,6 +15,10 @@
       "tier": "full",
       "branch": "main"
     },
+    "26.4": {
+      "tier": "full",
+      "branch": "support/mc26.4"
+    },
     "1.21.1": {
       "tier": "full",
       "branch": "support/mc1.21.1"
