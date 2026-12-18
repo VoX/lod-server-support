@@ -528,8 +528,12 @@ public class RequestProcessingService {
                 // transient boots. A per-boot nonce never matches across boots, so
                 // the affected dimension drops-and-re-warms instead (the safe
                 // direction; churn only while the engine keeps resolving late).
+                // The store makes the nonce: it has to know one from a settled
+                // fingerprint, because a settled one that changed also sends the
+                // backfill over the dimension again, and that must not happen at
+                // every start of a server whose engine resolves late.
                 if (!XrayMaskManager.isTerminalForActive(level)) {
-                    maskFp = "transient:" + Long.toHexString(System.nanoTime());
+                    maskFp = dev.vox.lss.common.store.SqliteLodStore.perBootMaskFingerprint();
                 }
                 maskFingerprints.put(dim, maskFp);
             }

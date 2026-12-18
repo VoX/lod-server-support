@@ -84,7 +84,15 @@ class StoreEnvironmentContractTest {
                 "the store's mask-fingerprint snapshot must consult probe terminality"
                         + " (review B11 — fingerprinting the transient fallback could"
                         + " keep engine-masked rows under a config label)");
-        assertTrue(source.contains("\"transient:\""),
-                "the non-terminal snapshot must be the per-boot nonce sentinel");
+        // The sentinel is the store's own (it was the literal "transient:" here until the
+        // store had to tell it from a settled fingerprint): a home-made one reads as settled,
+        // and a settled fingerprint that differs from the stored one makes the backfill walk
+        // the dimension again, which on such a server would be at every start.
+        assertTrue(Pattern.compile("isTerminalForActive\\(level\\)\\)\\s*\\{\\s*maskFp = "
+                        + "dev\\.vox\\.lss\\.common\\.store\\.SqliteLodStore\\.perBootMaskFingerprint\\(\\);")
+                        .matcher(source).find(),
+                "the non-terminal snapshot must be the per-boot nonce sentinel, made by the store");
+        assertTrue(!source.contains("\"transient:\""),
+                "no second spelling of the sentinel beside the store's");
     }
 }
