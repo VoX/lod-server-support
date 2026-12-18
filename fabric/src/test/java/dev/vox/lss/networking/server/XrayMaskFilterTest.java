@@ -1001,6 +1001,58 @@ class XrayMaskFilterTest {
     }
 
     /**
+     * The widest handover: a source of 8 bits a cell with all 256 entries in use and kept,
+     * and a replacement that is none of them. The 257th state takes vanilla to the global
+     * palette, where a cell holds a registry id: the cells already stored must be written
+     * again at that width, and the replacement learned again as its registry id. The random
+     * test cannot reach this (its state pool never fills 256 entries with air as the only
+     * thing that is not hidden; its global results all come from global sources, which the
+     * cell-by-cell way serves), so it stands here (review, 2026-12-18).
+     */
+    @Test
+    void twoHundredFiftySixKeptStatesAndAFillerReplacement() {
+        var notes = Blocks.NOTE_BLOCK.getStateDefinition().getPossibleStates();
+        assertTrue(notes.size() >= 253, "premise: enough states of one hidden block");
+        var cells = new BlockState[4096];
+        BlockState[] airs = {Blocks.AIR.defaultBlockState(), Blocks.CAVE_AIR.defaultBlockState(),
+                Blocks.VOID_AIR.defaultBlockState()};
+        for (int i = 0; i < 4096; i++) {
+            // Air below, 253 note-block states above the cutoff: hidden, and kept.
+            cells[i] = i < 4 << 8 ? airs[(i >> 4) % 3] : notes.get((i >> 3) % 253);
+        }
+        for (boolean fromDisk : new boolean[] {false, true}) {
+            var states = written(cells, List.of());
+            if (fromDisk) states = reread(states);
+            assertEquals(8, states.bitsPerEntry());
+            assertEquals(256, entriesOf(states));
+            var section = new LevelChunkSection(states, FACTORY.createForBiomes());
+            // sectionY 0, cutoff 4: the note blocks (y 4 and up) stay, and there is one of
+            // them under the cutoff in the second round.
+            for (boolean hiddenBelow : new boolean[] {false, true}) {
+                if (hiddenBelow) section.setBlockState(5, 1, 5, notes.get(0));
+                var mask = mask(4, "note_block");
+                int[] replaced = new int[1];
+                int[] referenceReplaced = new int[1];
+                var actual = XrayMaskFilter.mask(section, 0, mask, FallbackKind.OVERWORLD, FACTORY, replaced);
+                var reference = referenceMask(section, 0, mask, FallbackKind.OVERWORLD, referenceReplaced);
+                assertNotSame(section, actual);
+                assertTrue(actual.getStates().bitsPerEntry() > 8,
+                        "256 kept states and the filler: 257, past the widest palette (" + actual.getStates().bitsPerEntry() + " bits)");
+                assertEquals(reference.getStates().bitsPerEntry(), actual.getStates().bitsPerEntry());
+                assertArrayEquals(sectionBytes(reference), sectionBytes(actual),
+                        "masked bytes (from disk " + fromDisk + ", hidden below " + hiddenBelow + ")");
+                assertEquals(hiddenBelow ? 1 : 0, replaced[0]);
+                assertEquals(referenceReplaced[0], replaced[0]);
+                // And through the way the serve paths take: the states and the two counts.
+                var served = XrayMaskFilter.maskStates(section.getStates(), section.hasOnlyAir(), 0, mask, FallbackKind.OVERWORLD, FACTORY);
+                assertNotNull(served);
+                var rebuilt = new LevelChunkSection(served.states(), FACTORY.createForBiomes());
+                assertArrayEquals(sectionBytes(reference), sectionBytes(rebuilt));
+            }
+        }
+    }
+
+    /**
      * The serve paths build no section out of the masked states, so nothing counts the
      * blocks and the fluids for the header that leads a section on the wire: the mask
      * hands the two counts over ({@code Masked}). They must be the counts of the MASKED

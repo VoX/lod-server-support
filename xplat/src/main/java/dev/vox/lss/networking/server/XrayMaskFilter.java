@@ -215,16 +215,17 @@ public final class XrayMaskFilter {
      * {@link #maskStates} for a caller that wants a section: the section itself when
      * untouched, or a new one with the masked states and the source's biomes (by
      * reference). The section constructor counts the blocks again, so nothing that
-     * serves goes this way; the tests do.
+     * serves goes this way; the tests do, which is why it is not public: a serve path
+     * that built sections again would pay for the count twice.
      */
-    public static LevelChunkSection mask(LevelChunkSection section, int sectionY, MaskSet mask, FallbackKind kind,
+    static LevelChunkSection mask(LevelChunkSection section, int sectionY, MaskSet mask, FallbackKind kind,
                                           PalettedContainerFactory factory) {
         return mask(section, sectionY, mask, kind, factory, new int[1]);
     }
 
     /** As above, reporting how many cells were actually REPLACED in {@code replacedCellsOut[0]}
      *  ({@link Masked#replacedCells}). */
-    public static LevelChunkSection mask(LevelChunkSection section, int sectionY, MaskSet mask, FallbackKind kind,
+    static LevelChunkSection mask(LevelChunkSection section, int sectionY, MaskSet mask, FallbackKind kind,
                                           PalettedContainerFactory factory, int[] replacedCellsOut) {
         return mask(section, sectionY, mask, kind, factory, replacedCellsOut, false);
     }
