@@ -138,14 +138,17 @@ public final class FarPlayerRenderer {
      *  renderer-only options where it does not — sodium-options-page-generations-plan.md
      *  implementation review). The NeoForge twin's render path is a no-op stub.
      *
-     *  <p><b>LINE STATE (26.4): OFF.</b> Far players do not render on this line yet (26.4
-     *  line plan 3.3: "if the render phase cannot be made right in the train, far players
-     *  ship off on 26.4 with a note, never broken"). The renderer below COMPILES against
-     *  26.4 and its Fabric API, and is not registered ({@link #initRenderer}): what is
-     *  open is listed there. Flip this to true together with the registration, never
-     *  alone. As on the NeoForge twin, the tracker, the wire channels and the capability
-     *  bit are untouched (the bit carries the player's sharing preference). */
-    public static final boolean RENDER_AVAILABLE = false;
+     *
+     *  <p><b>LINE STATE (26.4): on, and UNSEEN.</b> The renderer is ported to 26.4 and
+     *  registered at a phase verified against the game's bytecode ({@link #initRenderer}
+     *  has the facts). Nobody has looked at it yet: the far-player visual rows and a
+     *  real-GPU look are its acceptance (26.4 line plan 3.3), and until they pass the
+     *  rule there holds, "far players ship off on 26.4 with a note, never broken". Off
+     *  is this constant set to false: {@link #initRenderer} then registers nothing, the
+     *  renderer-only options are hidden, and, as on the NeoForge twin, the tracker, the
+     *  wire channels and the capability bit stay as they are (the bit carries the
+     *  player's sharing preference). */
+    public static final boolean RENDER_AVAILABLE = true;
 
     /** Proxy entity-id base: far above vanilla's server-assigned counter AND disjoint
      *  from common mod-assigned blocks. Each id is
@@ -1761,23 +1764,22 @@ public final class FarPlayerRenderer {
      * UNLOAD needs no hook, the per-frame real-present conjunct picks it up next pass).
      */
     public static void initRenderer() {
-        // LINE STATE (26.4): not registered, so nothing renders (RENDER_AVAILABLE is
-        // false). Open before this line may register it (26.4 line plan 3.3, B7 to B9):
-        //  1. The phase. Fabric API 30 split the old LevelRenderContext; COLLECT_SUBMITS
-        //     still exists and hands out a LevelSubmitContext with the same three things
-        //     this pass reads (pose stack, submit collector, level state). Whether it still
-        //     fires before 26.4's submit-storage drain is NOT verified against
-        //     LevelRenderer's bytecode (surfaces row 15: the event NAME is not the
-        //     invariant).
-        //  2. The proxy's water state (Proxy.isInWater / isInSwimmableLiquid) and the Mesh
-        //     twin of submitItem compile and are unseen.
-        //  3. The far-player visual rows, then a real-GPU look.
+        // Off on a line that sets RENDER_AVAILABLE to false: nothing is registered.
         if (!RENDER_AVAILABLE) return;
         var renderer = new FarPlayerRenderer();
         FarPlayerRenderer.install(renderer);
         // PER-LINE INVARIANT (surfaces row 15): the event must fire BEFORE this
         // line's submit-storage drain — verify against LevelRenderer bytecode on a
         // port; the event NAME is not the invariant and flips meaning across lines.
+        // LINE FACT (26.4, javap 2026-12-18; Fabric API 0.169.4+26.4, fabric-rendering-v1
+        // 30.0.3): LevelRendererMixin.afterCollectSubmits invokes COLLECT_SUBMITS at
+        // LevelRenderer.submitFeatures RETURN, and LevelRenderer.render calls
+        // submitFeatures (offset 83) before featureRenderDispatcher.prepareFrame(
+        // submitNodeStorage) (offset 104), which is the drain. That is 26.3's shape
+        // exactly (27.0.14: the same injection; offsets 79 and 100). The vanilla submit
+        // interfaces (OrderedSubmitNodeCollector, SubmitNodeCollector), AvatarRenderState
+        // and CameraRenderState have the same members on 26.3 and 26.4. Not seen on a
+        // screen yet.
         net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents
                 .COLLECT_SUBMITS.register(renderer::render);
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents
