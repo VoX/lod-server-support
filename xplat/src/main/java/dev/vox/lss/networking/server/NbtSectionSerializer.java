@@ -50,9 +50,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * palette histogram instead of the ctor's per-cell hashmap recount, and the containers
  * write themselves ({@code section.write} is exactly the two shorts + the two container
  * writes — pinned by the headless-vs-section fuzz test). Palette-entry block-state decode
- * goes through {@link MemoizedNbtCodec}. The MASKED path still constructs real sections:
- * mask semantics deliberately rely on the counting ctor for the masked headers
- * (fluid-in/fluid-out replacement makes them non-adjustable — see XrayMaskFilter).
+ * goes through {@link MemoizedNbtCodec}. The MASKED path constructs none either: the mask
+ * hands the headers of the masked states over with them ({@code XrayMaskFilter.Masked}),
+ * counted anew out of its own tally of the cells — never the parsed section's counts
+ * adjusted, which fluid-in/fluid-out replacement rules out. Until 0.24.1 a real section
+ * was built before the mask and another after it, for the counting ctor: two passes over
+ * 4096 cells, which was most of what a masked section cost once the mask read in bulk.
  *
  * <p>Round-2 transcode (docs/planning/nbt-transcode-design.md, {@code useNbtTranscode}):
  * the default disk path now skips the container codec entirely — {@link #transcodeSection}
@@ -514,32 +517,30 @@ final class NbtSectionSerializer {
 
         if (parsed.isEmpty()) return new byte[0];
 
-        // Masked path: parsed sections are throwaway — construct real sections and mask in
-        // place, inside the same choke point the live path masks in, so disk and live
-        // serves stay byte-identical. Mask semantics rely on the counting ctor for the
-        // masked headers (they can only be recomputed, never adjusted — the fluid gotcha
-        // cuts both ways), so this branch keeps the pre-headless shape wholesale.
+        // Masked path: the parsed states go through the same mask the live path masks
+        // with, so disk and live serves stay byte-identical. The masked headers come
+        // with the masked states (XrayMaskFilter.Masked: counted anew, never the parsed
+        // section's adjusted — the fluid gotcha cuts both ways); a section the mask
+        // leaves alone (null here) is written as the unmasked branch writes it.
         // Transcoded sections are SKIPPED here by construction: the transcode pre-gate
         // routed every section the filter would touch through the object path, so a
-        // transcoded entry is one mask() provably returns unchanged. The counter
+        // transcoded entry is one the mask provably leaves alone. The counter
         // attributes to whatever manager is current at COMPLETION time (a read
         // straddling a service restart credits the successor) — diag-only cosmetics;
         // the mask itself always comes from the immutable submit-time entry.
-        LevelChunkSection[] maskedSections = null;
+        XrayMaskFilter.Masked[] maskedSections = null;
         if (maskEntry != null) {
-            maskedSections = new LevelChunkSection[parsed.size()];
-            int[] replacedCells = new int[1];
+            maskedSections = new XrayMaskFilter.Masked[parsed.size()];
             for (int i = 0; i < parsed.size(); i++) {
                 var p = parsed.get(i);
                 if (p.transcoded() != null) continue;
-                var section = dev.vox.lss.platform.SectionConstruction.fromContainers(p.states(), p.biomes(), factory);
-                var masked = XrayMaskFilter.mask(section, p.sectionY(),
-                        maskEntry.mask(), maskEntry.kind(), factory, replacedCells);
+                var masked = XrayMaskFilter.maskStates(p.states(), p.nonEmptyCount() == 0, p.sectionY(),
+                        maskEntry.mask(), maskEntry.kind(), factory);
                 maskedSections[i] = masked;
                 // Count only when cells were actually hidden: a stale-palette rebuild
-                // (mined-out section still listing its ore) swaps the section for the
+                // (mined-out section still listing its ore) swaps the states for the
                 // palette prune but masks nothing.
-                if (masked != section && replacedCells[0] > 0) {
+                if (masked != null && masked.replacedCells() > 0) {
                     var manager = XrayMaskManager.current();
                     if (manager != null) manager.countMaskedSection();
                 }
@@ -577,8 +578,8 @@ final class NbtSectionSerializer {
             size += 1 // sectionY byte
                     + (p.transcoded() != null
                             ? dev.vox.lss.common.wire.NativeSectionShape.NATIVE_COUNT_SHORTS * 2 + p.transcoded().serializedSize()
-                            : maskedSections != null
-                                    ? maskedSections[i].getSerializedSize()
+                            : maskedSections != null && maskedSections[i] != null
+                                    ? maskedSections[i].serializedSize(p.biomes())
                                     : dev.vox.lss.common.wire.NativeSectionShape.NATIVE_COUNT_SHORTS * 2 + p.states().getSerializedSize() + p.biomes().getSerializedSize())
                     + 1 + (p.litByBlock() ? 2048 : 0)
                     + 1 + (p.litBySky() ? 2048 : 0);
@@ -595,8 +596,9 @@ final class NbtSectionSerializer {
                     // container bytes emitted straight from the disk descriptors.
                     writeNativeCountHeader(buf, p.nonEmptyCount(), p.fluidCount());
                     p.transcoded().write(buf);
-                } else if (maskedSections != null) {
-                    maskedSections[i].write(buf);
+                } else if (maskedSections != null && maskedSections[i] != null) {
+                    // The masked states under their own header, and the parsed biomes.
+                    maskedSections[i].write(buf, p.biomes());
                 } else {
                     // Headless section write — exactly LevelChunkSection.write's shape:
                     // the count header, then the two containers.
@@ -1148,7 +1150,7 @@ final class NbtSectionSerializer {
      *  pair verbatim (matching {@code LevelChunkSection.write}); a 1-short line writes
      *  the family fold (1.21.11: {@code nonEmpty + fluid}). Both headless write sites
      *  route here so a port edits the DESCRIPTOR, not the sites. */
-    private static void writeNativeCountHeader(FriendlyByteBuf buf, int nonEmpty, int fluid) {
+    static void writeNativeCountHeader(FriendlyByteBuf buf, int nonEmpty, int fluid) {
         if (dev.vox.lss.common.wire.NativeSectionShape.NATIVE_COUNT_SHORTS == 2) {
             buf.writeShort(nonEmpty);
             buf.writeShort(fluid);

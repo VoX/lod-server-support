@@ -47,8 +47,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * per-cell recount (on Paper the ctor is even costlier — Moonrise's recalc also builds
  * per-state coordinate lists the wire never needs), and the containers write themselves.
  * Palette-entry block-state decode goes through {@link PaperMemoizedNbtCodec}. The MASKED
- * path still constructs real sections: mask semantics rely on the counting ctor for the
- * masked headers (see PaperXrayMaskFilter).
+ * path constructs none either: the mask hands the headers of the masked states over with
+ * them ({@code PaperXrayMaskFilter.Masked}), counted anew out of its own tally of the
+ * cells, never the parsed section's counts adjusted (see the Fabric twin).
  *
  * <p>Round-2 transcode (docs/planning/nbt-transcode-design.md, {@code useNbtTranscode} —
  * see the Fabric twin for the full invariant): the default disk path skips the container
@@ -342,28 +343,25 @@ final class PaperNbtSectionSerializer {
 
         if (parsed.isEmpty()) return new byte[0];
 
-        // Masked path — see the Fabric twin: real sections, the same choke point the live
-        // path masks in; mask headers can only be recomputed by the counting ctor, never
-        // adjusted. Transcoded sections are SKIPPED here by construction: the transcode
-        // pre-gate routed every section the filter would touch through the object path,
-        // so a transcoded entry is one mask() provably returns unchanged. Counter
-        // attribution at COMPLETION time is diag-only cosmetics.
-        LevelChunkSection[] maskedSections = null;
+        // Masked path — see the Fabric twin: the parsed states through the same mask the
+        // live path masks with; the masked headers come with the masked states
+        // (PaperXrayMaskFilter.Masked: counted anew, never adjusted), and a section the
+        // mask leaves alone (null here) is written as the unmasked branch writes it.
+        // Transcoded sections are SKIPPED here by construction: the transcode pre-gate
+        // routed every section the filter would touch through the object path, so a
+        // transcoded entry is one the mask provably leaves alone. Counter attribution
+        // at COMPLETION time is diag-only cosmetics.
+        PaperXrayMaskFilter.Masked[] maskedSections = null;
         if (maskEntry != null) {
-            maskedSections = new LevelChunkSection[parsed.size()];
-            int[] replacedCells = new int[1];
+            maskedSections = new PaperXrayMaskFilter.Masked[parsed.size()];
             for (int i = 0; i < parsed.size(); i++) {
                 var p = parsed.get(i);
                 if (p.transcoded() != null) continue;
-                // Construction (incl. the RW-narrow + factory fallback) lives in the
-                // S2 seam — see PaperSectionConstruction.fromContainers.
-                var section = PaperSectionConstruction.fromContainers(
-                        p.states(), p.biomes(), factory);
-                var masked = PaperXrayMaskFilter.mask(section, p.sectionY(),
-                        maskEntry.mask(), maskEntry.kind(), factory, replacedCells);
+                var masked = PaperXrayMaskFilter.maskStates(p.states(), p.nonEmptyCount() == 0, p.sectionY(),
+                        maskEntry.mask(), maskEntry.kind(), factory);
                 maskedSections[i] = masked;
                 // Count only when cells were actually hidden — see the Fabric twin.
-                if (masked != section && replacedCells[0] > 0) {
+                if (masked != null && masked.replacedCells() > 0) {
                     var manager = PaperXrayMaskManager.current();
                     if (manager != null) manager.countMaskedSection();
                 }
@@ -394,8 +392,8 @@ final class PaperNbtSectionSerializer {
             size += 1 // sectionY byte
                     + (p.transcoded() != null
                             ? dev.vox.lss.common.wire.NativeSectionShape.NATIVE_COUNT_SHORTS * 2 + p.transcoded().serializedSize()
-                            : maskedSections != null
-                                    ? maskedSections[i].getSerializedSize()
+                            : maskedSections != null && maskedSections[i] != null
+                                    ? maskedSections[i].serializedSize(p.biomes())
                                     : dev.vox.lss.common.wire.NativeSectionShape.NATIVE_COUNT_SHORTS * 2 + p.states().getSerializedSize() + p.biomes().getSerializedSize())
                     + 1 + (p.litByBlock() ? 2048 : 0)
                     + 1 + (p.litBySky() ? 2048 : 0);
@@ -412,8 +410,9 @@ final class PaperNbtSectionSerializer {
                     // container bytes emitted straight from the disk descriptors.
                     writeNativeCountHeader(buf, p.nonEmptyCount(), p.fluidCount());
                     p.transcoded().write(buf);
-                } else if (maskedSections != null) {
-                    maskedSections[i].write(buf);
+                } else if (maskedSections != null && maskedSections[i] != null) {
+                    // The masked states under their own header, and the parsed biomes.
+                    maskedSections[i].write(buf, p.biomes());
                 } else {
                     // Headless section write — exactly LevelChunkSection.write's shape:
                     // the two count shorts, then the two containers.
@@ -1047,7 +1046,7 @@ final class PaperNbtSectionSerializer {
      *  26.x: the two-short pair verbatim; a 1-short line writes the family fold
      *  (1.21.11: {@code nonEmpty} alone — Moonrise's recalc, a DIFFERENT fold from
      *  Fabric's on the same line). Both headless write sites route here. */
-    private static void writeNativeCountHeader(net.minecraft.network.FriendlyByteBuf buf,
+    static void writeNativeCountHeader(net.minecraft.network.FriendlyByteBuf buf,
                                                int nonEmpty, int fluid) {
         if (dev.vox.lss.common.wire.NativeSectionShape.NATIVE_COUNT_SHORTS == 2) {
             buf.writeShort(nonEmpty);
