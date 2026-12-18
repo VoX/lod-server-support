@@ -28,7 +28,8 @@ public final class FaultCounters {
         VANISH_CHECK("vanish.check"),
         CLIENT_CACHE_LOAD("client.cache_load"),
         SAVE_HOOK("save.hook", "The chunk itself was saved as usual; only its distant terrain may be out of date. Please report this line."),
-        LOAD_HOOK("load.hook", "The chunk itself loaded as usual. Please report this line.");
+        LOAD_HOOK("load.hook", "The chunk itself loaded as usual. Please report this line."),
+        BIOME_SHAPE("biome.shape", "The world is untouched; that section's distant terrain has the default biome's colours. Please report this line.");
 
         public final String label;
         /** What the failure means for the operator who reads the line, where that is not
@@ -121,6 +122,13 @@ public final class FaultCounters {
 
     public long count(Site site) {
         return this.counts.get(site).sum();
+    }
+
+    /** Test seam: forgets what one site has counted. {@link #global()} is process-wide, so
+     *  a test that makes production code record into it would otherwise leave that count
+     *  on every diagnostics line printed later in the same JVM. */
+    public void forgetForTest(Site site) {
+        this.counts.get(site).reset();
     }
 
     /** {@code "Recovered errors: store.maintenance=2 permission.check=1"}, or an empty string when nothing failed. */

@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "reference_commit": "8f7157c39d6488e9feceb3f9fd336598dcc5f7bb",
+  "reference_commit": "aefd302b4f0d47c9f1a09a26ed8a03d4a3891368",
   "adapted": [
     ".github/line.env",
     ".github/workflows/build.yml",
@@ -73,6 +73,7 @@
     "fabric/src/test/java/dev/vox/lss/networking/client/WalkAnimationStopTest.java",
     "fabric/src/test/java/dev/vox/lss/networking/payloads/SessionConfigFlagsWireTest.java",
     "fabric/src/test/java/dev/vox/lss/networking/server/ChunkDiskReaderTest.java",
+    "fabric/src/test/java/dev/vox/lss/networking/server/ChunkFormatSeamsTest.java",
     "fabric/src/test/java/dev/vox/lss/networking/server/CompressedColumnsExperimentTool.java",
     "fabric/src/test/java/dev/vox/lss/networking/server/CorpusRegistryAccess.java",
     "fabric/src/test/java/dev/vox/lss/networking/server/IdentityTablesTest.java",
@@ -117,6 +118,7 @@
     "paper/src/main/java/dev/vox/lss/paper/PaperNbtSectionSerializer.java",
     "paper/src/main/java/dev/vox/lss/paper/PaperRequestProcessingService.java",
     "paper/src/main/resources/plugin.yml",
+    "paper/src/test/java/dev/vox/lss/paper/ChunkFormatSeamsTest.java",
     "paper/src/test/java/dev/vox/lss/paper/CorpusRegistryAccess.java",
     "paper/src/test/java/dev/vox/lss/paper/NbtSectionSerializerTest.java",
     "paper/src/test/java/dev/vox/lss/paper/PaperChunkGenerationServiceTest.java",

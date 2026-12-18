@@ -412,7 +412,17 @@ final class NbtSectionSerializer {
                                     XrayMaskManager.MaskEntry maskEntry,
                                     int minSectionY, int maxSectionY, boolean useNbtTranscode,
                                     ColumnDecodeNotes notes) {
-        var statusStr = chunkNbt.getStringOr("Status", null);
+        // The root status key is "status" from Minecraft 26.4 (its chunk fix renames it)
+        // and "Status" before. Every line reads both: this path reads region files
+        // without the DataFixer, so a world holds chunks of whichever version saved them
+        // last, and a chunk whose status is not found reads as "not generated" (a
+        // generation ticket for terrain that is there). The line's own spelling first
+        // (NativeSectionShape): where the game wrote its key, that key is the status,
+        // and a root string of the other name is not this line's to interpret. (What a
+        // 26.4 upgrade leaves in the VALUE, minecraft:noise_biomes with a retrogen
+        // target, is not handled here: per-version-surfaces.md, row 26.)
+        var statusStr = chunkNbt.getStringOr(dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY, null);
+        if (statusStr == null) statusStr = chunkNbt.getStringOr(dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY_OTHER, null);
         if (statusStr == null || ChunkStatus.byName(statusStr) != ChunkStatus.FULL) return null;
 
         var scoped = scopedFor(registryAccess);
@@ -454,11 +464,13 @@ final class NbtSectionSerializer {
                         maskEntry, blockLightData, skyLightData, fallback, usedHardError);
                 if (fallback[0]) {
                     result = parseSection(sectionTag, sectionY, blockStateCodec, biomeCodec,
-                            factory, blockLightData, skyLightData, unparseable, usedHardError);
+                            factory, blockLightData, skyLightData, unparseable, usedHardError,
+                            scoped.biomeResolver());
                 }
             } else {
                 result = parseSection(sectionTag, sectionY, blockStateCodec, biomeCodec,
-                        factory, blockLightData, skyLightData, unparseable, usedHardError);
+                        factory, blockLightData, skyLightData, unparseable, usedHardError,
+                        scoped.biomeResolver());
             }
             if (result != null) {
                 parsed.add(result);
@@ -756,9 +768,10 @@ final class NbtSectionSerializer {
         // ---- biomes: any imperfection resolves to the DEFAULT single-entry container —
         // the object path's strict result() collapses unknown names, bad palettes, and
         // missing/mis-sized data the same way. Only two shapes leave the transcoder: a
-        // >8-entry palette (Global config — vanilla repacks) and a present-but-non-long-
-        // array data tag (NbtOps' generic stream could legally parse it), plus the
-        // valueless empty palette; all three take the object path. ----
+        // palette wider than the native shape indexes (more than 8 entries where a
+        // section holds 64 biomes: Global config — vanilla repacks) and a present-but-
+        // non-long-array data tag (NbtOps' generic stream could legally parse it), plus
+        // the valueless empty palette; all three take the object path. ----
         int biomeBits = 0;
         int[] biomeIds = null;
         long[] biomeData = EMPTY_LONGS;
@@ -767,7 +780,7 @@ final class NbtSectionSerializer {
             var bt = biomesOpt.get();
             var palette = bt.getList("palette").orElse(null);
             int n = palette == null ? -1 : palette.size();
-            if (n == 0 || n > 8) {
+            if (n == 0 || n > 1 << dev.vox.lss.common.wire.NativeSectionShape.NATIVE_BIOME_PALETTE_MAX_BITS) {
                 fallback[0] = true;
                 return null;
             }
@@ -791,12 +804,25 @@ final class NbtSectionSerializer {
                         }
                         long[] data = bt.getLongArray("data").orElse(null);
                         int vpl = 64 / bits;
-                        if (data != null && data.length == (64 + vpl - 1) / vpl) {
+                        if (data != null && data.length == (dev.vox.lss.common.wire.NativeSectionShape.NATIVE_BIOME_ENTRIES + vpl - 1) / vpl) {
                             biomeBits = bits;
                             biomeIds = ids;
                             biomeData = data;
+                        } else {
+                            // Not this line's layout. The other one vanilla has (64 entries
+                            // up to 26.3, 4096 from 26.4; told apart by the data length
+                            // alone, never by DataVersion) is read by LSS and re-shaped to
+                            // the native container. The result is indexed: it keeps no
+                            // more entries than the palette had, and the gate above let
+                            // only an indexed palette in. Data of neither layout is
+                            // counted (biome.shape) and leaves the default container.
+                            var other = dev.vox.lss.common.wire.SectionBiomes.otherForm(ids, data, sectionY);
+                            if (other != null) {
+                                biomeBits = other.bits();
+                                biomeIds = other.pick(ids);
+                                biomeData = other.data();
+                            }
                         }
-                        // absent or mis-sized data: fall through to the default container
                     }
                 }
             }
@@ -848,7 +874,7 @@ final class NbtSectionSerializer {
             Codec<PalettedContainerRO<Holder<Biome>>> biomeCodec,
             PalettedContainerFactory factory,
             byte[] blockLightData, byte[] skyLightData, int[] unparseable,
-            String[] usedHardError) {
+            String[] usedHardError, BiomeIdResolver biomeResolver) {
 
         var blockStatesOpt = sectionTag.getCompound("block_states");
         PalettedContainer<BlockState> blockStates;
@@ -897,6 +923,7 @@ final class NbtSectionSerializer {
         if (optBiomes.isPresent()) {
             var biomesResult = biomeCodec.parse(NbtOps.INSTANCE, optBiomes.get());
             biomes = biomesResult.result().orElse(null);
+            if (biomes == null) biomes = otherFormBiomes(sectionTag, biomeCodec, biomeResolver, sectionY);
         }
         if (biomes == null) {
             biomes = factory.createForBiomes();
@@ -914,6 +941,45 @@ final class NbtSectionSerializer {
 
         return new ParsedSection(sectionY, null, blockStates, biomes, nonEmpty, fluid,
                 blockLightData, skyLightData, litByBlock, litBySky);
+    }
+
+    /**
+     * The second reading of a {@code biomes} tag the line's own codec refused: the tag
+     * may be in the OTHER layout vanilla has (64 entries, one per 4x4x4 cell, up to
+     * Minecraft 26.3; 4096, one per block, from 26.4), which this path meets wherever a
+     * chunk was last saved by a version on the other side of that change (region files
+     * are read without the DataFixer). {@code SectionBiomes} tells the two apart by the
+     * data length alone and re-shapes the cells to this line's container; the result is
+     * handed to the same codec as a tag in the line's own layout, so no version-specific
+     * decoder is called and the object path and the transcoder agree byte for byte.
+     *
+     * <p>Null leaves the caller's default (plains), silently for everything that was a
+     * silent default before: no palette, one entry, a name this server does not know.
+     * Data that fits neither layout is counted there ({@code biome.shape} in diag).
+     */
+    private static PalettedContainerRO<Holder<Biome>> otherFormBiomes(
+            CompoundTag sectionTag, Codec<PalettedContainerRO<Holder<Biome>>> biomeCodec,
+            BiomeIdResolver biomeResolver, int sectionY) {
+        if (!(sectionTag.get("biomes") instanceof CompoundTag bt)
+                || !(bt.get("palette") instanceof ListTag palette) || palette.size() < 2) {
+            return null;
+        }
+        int[] ids = new int[palette.size()];
+        for (int i = 0; i < ids.length; i++) {
+            ids[i] = palette.get(i) instanceof StringTag st ? biomeResolver.idFor(st.value()) : -1;
+            if (ids[i] < 0) return null;
+        }
+        var dataTag = bt.get("data");
+        long[] data = dataTag == null ? null : NbtOps.INSTANCE.getLongStream(dataTag)
+                .result().map(java.util.stream.LongStream::toArray).orElse(null);
+        var other = dev.vox.lss.common.wire.SectionBiomes.otherForm(ids, data, sectionY);
+        if (other == null) return null;
+        var nativeForm = new CompoundTag();
+        var names = new ListTag();
+        for (int index : other.order()) names.add(palette.get(index));
+        nativeForm.put("palette", names);
+        if (other.bits() != 0) nativeForm.putLongArray("data", other.data());
+        return biomeCodec.parse(NbtOps.INSTANCE, nativeForm).result().orElse(null);
     }
 
     /**

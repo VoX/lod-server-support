@@ -15,7 +15,8 @@ import java.util.List;
  * <pre>
  * VarInt sectionCount
  * repeat: byte sectionY; short nonEmptyBlockCount; short fluidCount;
- *         blocks container(4096 entries); biomes container(64 entries);
+ *         blocks container(4096 entries); biomes container(64 entries; 4096
+ *         where the line's {@link NativeSectionShape#NATIVE_BIOMES} says so);
  *         bool hasBlockLight [+2048 B]; bool hasSkyLight [+2048 B]
  * container: byte bits;
  *   bits==0            -> VarInt single palette value, no data words
@@ -65,9 +66,11 @@ public final class WireSectionCursor {
     public enum Layout { NATIVE, V20 }
 
     static final int BLOCK_ENTRIES = 4096;
-    static final int BIOME_ENTRIES = 64;
+    /** v20 carries one biome per 4x4x4 cell on EVERY line (wire spec: a literal, like
+     *  the v20 widths below). The NATIVE count and its indexed width are line data
+     *  ({@link NativeSectionShape#NATIVE_BIOMES}) and reach the walk as an argument. */
+    static final int V20_BIOME_ENTRIES = 64;
     static final int NATIVE_BLOCK_PALETTE_MAX_BITS = 8;
-    static final int NATIVE_BIOME_PALETTE_MAX_BITS = 3;
     /** Indexed block containers exist only at 4-8 bits in vanilla's shape table —
      *  1-3 desync a real {@code section.read} (blocks only; biome linear shapes
      *  cover 1-3). Shared by both layouts: v20 keeps the same floor (§2.1). */
@@ -103,8 +106,17 @@ public final class WireSectionCursor {
     // ---- parse ----------------------------------------------------------------
 
     public static WireColumn parse(byte[] body, Layout layout) {
+        return parse(body, layout, NativeSectionShape.NATIVE_BIOMES);
+    }
+
+    /**
+     * {@link #parse(byte[], Layout)} with the NATIVE biome shape given instead of the
+     * line's own: what lets a line read (and its tests pin) the native layout of the
+     * shape it does not have. The shape plays no part in the V20 layout.
+     */
+    public static WireColumn parse(byte[] body, Layout layout, BiomeShape nativeBiomes) {
         var in = new WireBytes.Reader(body);
-        WireColumn column = readColumn(in, layout);
+        WireColumn column = readColumn(in, layout, nativeBiomes);
         if (in.remaining() != 0) {
             throw new WireFormatException(in.remaining() + " trailing bytes after section array");
         }
@@ -123,11 +135,12 @@ public final class WireSectionCursor {
 
     public static int scan(byte[] body, int offset, int limit, Layout layout) {
         var in = new WireBytes.Reader(body, offset, limit);
-        readColumn(in, layout);
+        readColumn(in, layout, NativeSectionShape.NATIVE_BIOMES);
         return in.position() - offset;
     }
 
-    private static WireColumn readColumn(WireBytes.Reader in, Layout layout) {
+    private static WireColumn readColumn(WireBytes.Reader in, Layout layout,
+                                         BiomeShape nativeBiomes) {
         List<String> dictionary = List.of();
         if (layout == Layout.V20) {
             int dictCount = in.readVarIntCount("dictCount");
@@ -162,8 +175,11 @@ public final class WireSectionCursor {
             // both (line-invariant wire spec, never descriptor-derived).
             int fluid = (layout == Layout.V20
                     || NativeSectionShape.NATIVE_COUNT_SHORTS == 2) ? in.readShort() : 0;
-            WireContainer blocks = readContainer(in, layout, BLOCK_ENTRIES, true, dictSize);
-            WireContainer biomes = readContainer(in, layout, BIOME_ENTRIES, false, dictSize);
+            WireContainer blocks = readContainer(in, layout, BLOCK_ENTRIES, true, dictSize,
+                    NATIVE_BLOCK_PALETTE_MAX_BITS);
+            WireContainer biomes = readContainer(in, layout,
+                    layout == Layout.V20 ? V20_BIOME_ENTRIES : nativeBiomes.entries(),
+                    false, dictSize, nativeBiomes.maxIndexedBits());
             byte[] blockLight = in.readByte() != 0 ? in.readBytes(LIGHT_BYTES) : null;
             byte[] skyLight = in.readByte() != 0 ? in.readBytes(LIGHT_BYTES) : null;
             sections.add(new WireSection(sectionY, nonEmpty, fluid, blocks, biomes,
@@ -173,7 +189,8 @@ public final class WireSectionCursor {
     }
 
     private static WireContainer readContainer(WireBytes.Reader in, Layout layout,
-                                               int entries, boolean isBlocks, int dictSize) {
+                                               int entries, boolean isBlocks, int dictSize,
+                                               int paletteThreshold) {
         int bits = in.readUnsignedByte();
         checkWidth(bits, layout, isBlocks);
         if (bits == 0) {
@@ -181,7 +198,6 @@ public final class WireSectionCursor {
                     new int[] { readPaletteValue(in, layout, isBlocks, dictSize) }, EMPTY_DATA);
         }
         int[] palette = null;
-        int paletteThreshold = isBlocks ? NATIVE_BLOCK_PALETTE_MAX_BITS : NATIVE_BIOME_PALETTE_MAX_BITS;
         if (layout == Layout.V20 || bits <= paletteThreshold) {
             int count = in.readVarIntCount("paletteCount");
             if (count == 0 || count > entries) {
@@ -233,6 +249,12 @@ public final class WireSectionCursor {
     // ---- emit -----------------------------------------------------------------
 
     public static byte[] emit(WireColumn column, Layout layout) {
+        return emit(column, layout, NativeSectionShape.NATIVE_BIOMES);
+    }
+
+    /** {@link #emit(WireColumn, Layout)} with the NATIVE biome shape given (see
+     *  {@link #parse(byte[], Layout, BiomeShape)}). */
+    public static byte[] emit(WireColumn column, Layout layout, BiomeShape nativeBiomes) {
         var out = new WireBytes.Writer(estimateSize(column));
         int dictSize = column.dictionary().size();
         if (layout == Layout.V20) {
@@ -275,8 +297,11 @@ public final class WireSectionCursor {
                 checkShortRange(folded, "foldedCount");
                 out.writeShort(folded);
             }
-            writeContainer(out, s.blocks(), layout, BLOCK_ENTRIES, true, dictSize);
-            writeContainer(out, s.biomes(), layout, BIOME_ENTRIES, false, dictSize);
+            writeContainer(out, s.blocks(), layout, BLOCK_ENTRIES, true, dictSize,
+                    NATIVE_BLOCK_PALETTE_MAX_BITS);
+            writeContainer(out, s.biomes(), layout,
+                    layout == Layout.V20 ? V20_BIOME_ENTRIES : nativeBiomes.entries(),
+                    false, dictSize, nativeBiomes.maxIndexedBits());
             writeLight(out, s.blockLight());
             writeLight(out, s.skyLight());
         }
@@ -290,7 +315,8 @@ public final class WireSectionCursor {
     }
 
     private static void writeContainer(WireBytes.Writer out, WireContainer c, Layout layout,
-                                       int entries, boolean isBlocks, int dictSize) {
+                                       int entries, boolean isBlocks, int dictSize,
+                                       int paletteThreshold) {
         int bits = c.bits();
         if (layout == Layout.V20 && c.isDirect()) {
             throw new WireFormatException("v20 has no DIRECT mode");
@@ -305,8 +331,6 @@ public final class WireSectionCursor {
             return;
         }
         if (!c.isDirect()) {
-            int paletteThreshold = isBlocks
-                    ? NATIVE_BLOCK_PALETTE_MAX_BITS : NATIVE_BIOME_PALETTE_MAX_BITS;
             if (layout == Layout.NATIVE && bits > paletteThreshold) {
                 // Asymmetry guard (review C1-16): parse treats bits>threshold as DIRECT,
                 // so an indexed container at that width would re-parse as garbage.
