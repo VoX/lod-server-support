@@ -17,6 +17,7 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.PalettedContainerFactory;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -80,6 +81,13 @@ class ChunkFormatSeamsTest {
         names.remove(PLAINS); // the default: a fixture that holds it could not tell a fallback
         BIOMES = List.copyOf(names);
         assertTrue(BIOMES.size() >= 65, "premise: more biomes than v20's 64 cells, got " + BIOMES.size());
+    }
+
+    /** The counter these cases move is the process-wide one that diagnostics print.
+     *  What they record must not stay on the line other suites of this JVM read. */
+    @AfterEach
+    void forgetWhatWasCounted() {
+        FaultCounters.global().forgetForTest(FaultCounters.Site.BIOME_SHAPE);
     }
 
     // ---- fixtures: raw NBT, by hand ------------------------------------------------
@@ -242,5 +250,210 @@ class ChunkFormatSeamsTest {
         var unfinished = chunk("status", "minecraft:features", section(0, biomes));
         unfinished.putString("Status", "minecraft:full");
         assertNull(serve(unfinished, true));
+    }
+
+    // ---- biomes: the two forms ---------------------------------------------------------
+
+    @Test
+    void perBlockBiomesAreServedAsTheBiomeAtEachCellsCentre() {
+        // A chunk 26.4 saved: 4096 biome entries. Three biomes at the cell centres, two
+        // more everywhere else. Plains (the default every unreadable shape falls back
+        // to) is nowhere in it.
+        var names = BIOMES.subList(0, 3);
+        int[] cells = cellsOver(3, 1);
+        var chunk = fullChunk(section(0, perBlock(names, cells, BIOMES.subList(10, 12), 2)));
+        long faults = shapeFaults();
+        for (boolean transcode : new boolean[] {true, false}) {
+            byte[] served = serve(chunk, transcode);
+            assertCells(names, cells, served, 0, "transcode " + transcode);
+            var dictionary = WireSectionCursor.parse(served, WireSectionCursor.Layout.V20).dictionary();
+            assertFalse(dictionary.contains(PLAINS), "nothing fell back to the default biome");
+            assertFalse(dictionary.contains(BIOMES.get(10)) || dictionary.contains(BIOMES.get(11)),
+                    "a biome at no cell centre is not in the column: " + dictionary);
+        }
+        assertArrayEquals(serve(chunk, false), serve(chunk, true), "transcoder and object path");
+        assertEquals(faults, shapeFaults(), "a known form is no recovered error");
+    }
+
+    @Test
+    void cellBiomesAreServedCellForCell() {
+        // A chunk saved before 26.4: 64 entries.
+        var names = BIOMES.subList(0, 5);
+        int[] cells = cellsOver(5, 3);
+        var chunk = fullChunk(section(0, biomes(names, cells)));
+        long faults = shapeFaults();
+        assertCells(names, cells, serve(chunk, true), 0, "transcoder");
+        assertCells(names, cells, serve(chunk, false), 0, "object path");
+        assertArrayEquals(serve(chunk, false), serve(chunk, true), "transcoder and object path");
+        assertEquals(faults, shapeFaults());
+    }
+
+    @Test
+    void aPerBlockChunkIsServedWithTheBytesOfTheCellChunkThatHoldsItsCentres() {
+        // The whole rule in one comparison. Two saves of "the same" section: one holds
+        // 64 cells, the other 4096 blocks whose cell centres hold those cells' biomes
+        // and whose other blocks hold biomes no cell has, behind a palette in another
+        // order. They must be the same column, byte for byte, by both routes: the cell
+        // read at 4q+2, the unused palette entries gone, the palette in first-use order.
+        // Serving plains, reading another block of the cell, or keeping the per-block
+        // palette would each change a byte.
+        long faults = shapeFaults();
+        long direct = PaperNbtSectionSerializer.DIRECT_V20_EMITS.get();
+        for (int n : new int[] {2, 5, 8, 12, 40, 64}) {
+            var names = BIOMES.subList(0, n);
+            int[] cells = cellsOver(n, 10 + n);
+            var asCells = fullChunk(section(0, biomes(names, cells)), section(1, biomes(names, cells)));
+            var asBlocks = fullChunk(section(0, perBlock(names, cells, BIOMES.subList(64, 65), 20 + n)),
+                    section(1, perBlock(names, cells, BIOMES.subList(64, BIOMES.size()), 30 + n)));
+            byte[] expected = serve(asCells, true);
+            assertCells(names, cells, expected, 0, n + " biomes, cell form");
+            assertArrayEquals(expected, serve(asCells, false), n + " biomes, cell form, object path");
+            assertArrayEquals(expected, serve(asBlocks, true), n + " biomes, per-block form");
+            assertArrayEquals(expected, serve(asBlocks, false), n + " biomes, per-block form, object path");
+            byte[] plains = serve(fullChunk(section(0, null), section(1, null)), true);
+            assertFalse(Arrays.equals(plains, expected), "premise: this is not the default-biome column");
+        }
+        assertTrue(PaperNbtSectionSerializer.DIRECT_V20_EMITS.get() > direct,
+                "premise: some of these columns took the direct route, so both routes were compared");
+        assertEquals(faults, shapeFaults());
+    }
+
+    @Test
+    void aPerBlockPaletteWiderThanV20AllowsIsReducedToWhatTheCellsUse() {
+        // Every vanilla biome but plains in one section: a per-block palette of 7 bits
+        // or more, where v20 has 6. The 64 cells cannot use more than 64 of them.
+        int[] cells = cellsOver(64, 7);
+        var names = BIOMES.subList(0, 64);
+        var chunk = fullChunk(section(0, perBlock(names, cells, BIOMES.subList(64, BIOMES.size()), 8)));
+        assertTrue(BIOMES.size() > 64, "premise: the saved palette (every name) needs more than six bits");
+        for (boolean transcode : new boolean[] {true, false}) {
+            byte[] served = serve(chunk, transcode);
+            assertCells(names, cells, served, 0, "transcode " + transcode);
+            var container = WireSectionCursor.parse(served, WireSectionCursor.Layout.V20)
+                    .sections().get(0).biomes();
+            assertEquals(6, container.bits(), "64 biomes: ceillog2 = 6, v20's widest");
+            assertEquals(64, container.palette().length);
+            assertEquals(64, new LinkedHashSet<>(Arrays.stream(container.palette()).boxed().toList()).size(),
+                    "no entry twice, none unused");
+        }
+        assertArrayEquals(serve(chunk, false), serve(chunk, true));
+    }
+
+    @Test
+    void aOneEntryPaletteIsUniformInEitherForm() {
+        // One name and no data is how both forms save a section of one biome. Stray
+        // data of either length changes nothing: there is no index to read.
+        var name = List.of(BIOMES.get(9));
+        var bare = paletteOnly(name);
+        var withCellData = paletteOnly(name);
+        withCellData.putLongArray("data", new long[] {-1L});
+        var withBlockData = paletteOnly(name);
+        withBlockData.putLongArray("data", new long[64]);
+        long faults = shapeFaults();
+        byte[] expected = serve(fullChunk(section(0, bare)), true);
+        assertCells(name, new int[64], expected, 0, "one entry");
+        for (var tag : List.of(bare, withCellData, withBlockData)) {
+            assertArrayEquals(expected, serve(fullChunk(section(0, tag)), true));
+            assertArrayEquals(expected, serve(fullChunk(section(0, tag)), false));
+        }
+        assertEquals(faults, shapeFaults());
+    }
+
+    @Test
+    void everyWriterOfASectionsBiomesKnowsBothForms() {
+        // A masked column: the section with the hidden ore is rebuilt by the mask and
+        // written with its biomes beside it; the section without is transcoded; a mixed
+        // column takes the translate route. Each of those writes the section's biomes.
+        var mask = new PaperXrayMaskManager.MaskEntry(
+                PaperXrayMaskFilter.MaskSet.resolve(List.of("diamond_ore"), 64),
+                dev.vox.lss.common.XrayMaskPolicy.FallbackKind.OVERWORLD, "test");
+        // Five biomes and three decoys: eight palette entries, which the transcoder of
+        // a line with 64 native entries still takes (more would go to the object path).
+        var names = BIOMES.subList(0, 5);
+        int[] low = cellsOver(5, 40);
+        int[] high = cellsOver(5, 41);
+        var asBlocks = fullChunk(section(0, true, perBlock(names, low, BIOMES.subList(20, 23), 42)),
+                section(1, false, perBlock(names, high, BIOMES.subList(20, 23), 43)));
+        var asCells = fullChunk(section(0, true, biomes(names, low)), section(1, false, biomes(names, high)));
+        long direct = PaperNbtSectionSerializer.DIRECT_V20_EMITS.get();
+        byte[] served = serve(asBlocks, mask, true);
+        assertEquals(direct, PaperNbtSectionSerializer.DIRECT_V20_EMITS.get(),
+                "premise: the masked section keeps this column off the direct route");
+        assertCells(names, low, served, 0, "the masked section");
+        assertCells(names, high, served, 1, "the transcoded section beside it");
+        assertArrayEquals(served, serve(asBlocks, mask, false), "all sections by the object path");
+        assertArrayEquals(serve(asCells, mask, true), served, "the same column saved in the cell form");
+        byte[] unmasked = serve(asBlocks, null, true);
+        assertFalse(Arrays.equals(unmasked, served), "premise: the mask changed the column");
+        assertCells(names, low, unmasked, 0, "unmasked");
+    }
+
+    // ---- biomes: what is neither form ---------------------------------------------------
+
+    @Test
+    void biomeDataOfNeitherFormIsCountedAndServedWithTheDefault() {
+        // Three biomes pack at two bits: 2 longs for 64 entries, 128 for 4096. Three
+        // longs, or none, are a layout LSS does not know. The section is still served,
+        // with the default biome, and the event is in diagnostics instead of nowhere.
+        var names = BIOMES.subList(0, 3);
+        var threeLongs = paletteOnly(names);
+        threeLongs.putLongArray("data", new long[3]);
+        var noData = paletteOnly(names);
+        for (var tag : List.of(threeLongs, noData)) {
+            for (boolean transcode : new boolean[] {true, false}) {
+                long before = shapeFaults();
+                byte[] served = serve(fullChunk(section(0, tag), section(1, tag)), transcode);
+                assertNotNull(served);
+                for (int s = 0; s < 2; s++) {
+                    for (String cell : cells(served, s)) {
+                        assertEquals(PLAINS, cell);
+                    }
+                }
+                assertEquals(before + 2, shapeFaults(), "one for each section, transcode " + transcode);
+            }
+        }
+        assertTrue(FaultCounters.global().diagLine().contains("biome.shape="),
+                "the count is on the diagnostics line: " + FaultCounters.global().diagLine());
+    }
+
+    @Test
+    void anUnknownBiomeNameStaysTheQuietDefault() {
+        // A biome of a mod that was removed. That was a silent default before, in a
+        // world that is otherwise fine, and it stays one, whichever form the data has.
+        var names = List.of(BIOMES.get(0), "removedmod:lost_biome");
+        int[] cells = cellsOver(2, 5);
+        long before = shapeFaults();
+        for (var tag : List.of(biomes(names, cells),
+                perBlock(names, cells, List.of(BIOMES.get(1)), 6),
+                paletteOnly(List.of("removedmod:lost_biome")))) {
+            for (boolean transcode : new boolean[] {true, false}) {
+                byte[] served = serve(fullChunk(section(0, tag)), transcode);
+                for (String cell : cells(served, 0)) {
+                    assertEquals(PLAINS, cell);
+                }
+            }
+        }
+        assertEquals(before, shapeFaults(), "an unknown name is not an unknown shape");
+    }
+
+    @Test
+    void aTagWithoutAPaletteStaysTheQuietDefault() {
+        // No palette, or no biomes tag at all (vanilla's light-only cap sections): the
+        // defaults these always were. Only a palette of two or more known biomes with
+        // data of neither form is the counted case. (An EMPTY palette is not a default
+        // on this path and never was: the game's codec accepts it and the container
+        // then fails on write, which the reader treats as a read error. Unchanged.)
+        var noPalette = new CompoundTag();
+        noPalette.putLongArray("data", new long[2]);
+        long before = shapeFaults();
+        for (var tag : Arrays.asList(noPalette, null)) {
+            for (boolean transcode : new boolean[] {true, false}) {
+                byte[] served = serve(fullChunk(section(0, tag)), transcode);
+                for (String cell : cells(served, 0)) {
+                    assertEquals(PLAINS, cell);
+                }
+            }
+        }
+        assertEquals(before, shapeFaults());
     }
 }
