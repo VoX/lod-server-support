@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "reference_commit": "c36b0d85fc462b5dae326a3cc3b7aa1627030112",
+  "reference_commit": "26aef3a64a840ab2c00db39a798d29f9d12eec25",
   "adapted": [
     ".github/line.env",
     "common/src/main/java/dev/vox/lss/common/wire/NativeSectionShape.java",
@@ -55,6 +55,7 @@
     "xplat/src/main/java/dev/vox/lss/seed/ClientWorldSeed.java"
   ],
   "absent": [
+    "tools/realstack/*",
     "xplat/src/main/java/dev/vox/lss/mixin/AccessorBiomeManager.java"
   ]
 }
