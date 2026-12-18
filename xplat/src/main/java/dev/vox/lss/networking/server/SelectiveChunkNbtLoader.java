@@ -42,7 +42,7 @@ import java.util.Set;
  * {@code NbtIo.read} over a fresh wrap of the same compressed buffer.
  *
  * <p>{@link #ROOT_KEY_WHITELIST} is source-regex-pinned against the serializer's root
- * accessors ({@code ChannelAccessorContractTest}): a new root-level getter in
+ * accessors ({@code SelectiveChunkNbtLoaderTest}): a new root-level getter in
  * {@code NbtSectionSerializer} without a whitelist update fails the build.
  * {@code DataVersion} is unread BY DECISION (the R2-1 amendment — gating on it would
  * turn every upgraded-world disc into a generation storm) and must never become a gate.
@@ -51,8 +51,13 @@ final class SelectiveChunkNbtLoader {
     private SelectiveChunkNbtLoader() {}
 
     /** The serializer's complete consumed root-key set (plan-audited: both platforms'
-     *  serializers read exactly these; minSectionY/maxSectionY come from the level). */
-    static final Set<String> ROOT_KEY_WHITELIST = Set.of("Status", "sections");
+     *  serializers read exactly these; minSectionY/maxSectionY come from the level).
+     *  The chunk status has two spellings, "status" from Minecraft 26.4 and "Status"
+     *  before; the serializer reads both on every line (the line's own first), so both
+     *  are kept, named by the same line data the serializers read them by. */
+    static final Set<String> ROOT_KEY_WHITELIST = Set.of(
+            dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY,
+            dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY_OTHER, "sections");
 
     static CompoundTag load(DataInput input) throws IOException {
         var accounter = NbtAccounter.unlimitedHeap();

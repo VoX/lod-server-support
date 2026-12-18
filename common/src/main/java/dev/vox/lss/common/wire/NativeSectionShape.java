@@ -87,4 +87,48 @@ public final class NativeSectionShape {
     public static boolean familiesFoldIdentically() {
         return NATIVE_COUNT_SHORTS == 2;
     }
+
+    /**
+     * Fifth LINE-level field (the 26.4 line plan §3.1): how many biome entries a NATIVE
+     * section carries. 64 up to 26.3 (one per 4x4x4 cell); 4096 from 26.4 (one per
+     * block: vanilla's {@code Strategy.createForBiomes} went from 2 to 4 bits an axis,
+     * and {@code LevelChunkSection.write} carries that container). Consumed by the
+     * cursor's NATIVE parse+emit, by both translators (v20 keeps 64 on every line, so
+     * 4096 are reduced on the way in and 64 expanded on the way out) and by both NBT
+     * serializers. Change it together with {@link #NATIVE_BIOME_PALETTE_MAX_BITS}:
+     * {@link BiomeShape} refuses a pair vanilla never had.
+     */
+    public static final int NATIVE_BIOME_ENTRIES = 64;
+
+    /**
+     * The widest INDEXED native biome container; a wider one holds registry ids
+     * directly. 3 with 64 entries (up to 26.3), 8 with 4096 (26.4: linear up to 4
+     * bits, hashmap from 5 to 8).
+     */
+    public static final int NATIVE_BIOME_PALETTE_MAX_BITS = 3;
+
+    /** The two fields above as the one argument the cursor and the translators take.
+     *  Their overloads without it use this, so a line's code never names a shape. */
+    public static final BiomeShape NATIVE_BIOMES =
+            new BiomeShape(NATIVE_BIOME_ENTRIES, NATIVE_BIOME_PALETTE_MAX_BITS);
+
+    /**
+     * LINE-level, and no part of the section layout (it is kept here because this is
+     * the file a port edits): the root key under which THIS line's Minecraft saves a
+     * chunk's status. {@code Status} up to 26.3; {@code status} from 26.4, whose chunk
+     * fix renames it. Both NBT serializers read this key first and
+     * {@link #CHUNK_STATUS_KEY_OTHER} only where it is absent, and the selective root
+     * parse keeps both. The line's own key comes first so that a chunk this line's game
+     * wrote is judged by the key the game itself reads: on a line that never writes the
+     * other spelling, a root string of that name is somebody else's, and must not make a
+     * finished chunk look unfinished.
+     */
+    public static final String CHUNK_STATUS_KEY = "Status";
+
+    /**
+     * The status key of the lines on the other side of the 26.4 rename: read only where
+     * {@link #CHUNK_STATUS_KEY} is absent. Region files are read without the DataFixer,
+     * so a world holds chunks of whichever version saved them last.
+     */
+    public static final String CHUNK_STATUS_KEY_OTHER = "status";
 }

@@ -2837,28 +2837,39 @@ public class PaperRequestProcessingService {
             int cx = PositionUtil.unpackX(packed);
             int cz = PositionUtil.unpackZ(packed);
             var claim = claims.get(packed);
-            if (!outOfTime && !budget.hasRemaining()) {
-                outOfTime = true;
-                budget.noteCutShort();
+            // What another request serialized of this chunk in the last moments stands in while
+            // it is current, unless a change to it is already known. It is asked first: it
+            // costs this thread no serialization, so it needs none of its time (a region that
+            // has spent its time used to send such a position to disk, for an older copy than
+            // the one waiting here). Only for a chunk this region owns, as everything it
+            // publishes. A miss is one array read.
+            LoadedColumnData column = null;
+            dev.vox.lss.common.processing.LoadedProbeGuard.Capture capture = null;
+            if (this.loadedShare.mayHold(regionDimension, packed)
+                    && this.regionOwnershipCheck.ownsChunk(level, cx, cz)
+                    && !this.dirtyTracker.isPending(regionDimension, packed)) {
+                capture = this.offThreadProcessor.captureLoadedProbe(regionDimension, packed, registration);
+                column = this.loadedShare.reuse(regionDimension, packed, capture, System.nanoTime());
             }
-            if (outOfTime) {
-                // This thread has spent its time for in-memory serves in this tick. An
-                // unprobed position is an ordinary probe miss and is answered from disk;
-                // a claimed late probe goes back to be claimed again.
-                if (claim != null) capturedState.releaseLateProbe(claim);
-                continue;
-            }
-            if (!this.regionOwnershipCheck.ownsChunk(level, cx, cz)) {
-                if (claim != null) capturedState.completeLateProbe(claim, null);
-                continue;
-            }
-            var capture = this.offThreadProcessor.captureLoadedProbe(regionDimension, packed, registration);
-            // As on the pump: another request's serialization of this chunk stands in while current.
-            // (Here it is asked after the time check and the ownership check, which were left as they are.)
-            LoadedColumnData column = this.loadedShare.mayHold(regionDimension, packed) && !this.dirtyTracker.isPending(regionDimension, packed)
-                    ? this.loadedShare.reuse(regionDimension, packed, capture, System.nanoTime()) : null;
             boolean reused = column != null;
             if (!reused) {
+                if (!outOfTime && !budget.hasRemaining()) {
+                    outOfTime = true;
+                    budget.noteCutShort();
+                }
+                if (outOfTime) {
+                    // This thread has spent its time for in-memory serves in this tick. An
+                    // unprobed position is an ordinary probe miss and is answered from disk;
+                    // a claimed late probe goes back to be claimed again.
+                    if (claim != null) capturedState.releaseLateProbe(claim);
+                    continue;
+                }
+                if (!this.regionOwnershipCheck.ownsChunk(level, cx, cz)) {
+                    if (claim != null) capturedState.completeLateProbe(claim, null);
+                    continue;
+                }
+                // The capture precedes the serialization (one taken for a reuse that missed is earlier still).
+                if (capture == null) capture = this.offThreadProcessor.captureLoadedProbe(regionDimension, packed, registration);
                 long started = budget.now();
                 try {
                     column = this.loadedColumnProbe.probe(level, cx, cz);
