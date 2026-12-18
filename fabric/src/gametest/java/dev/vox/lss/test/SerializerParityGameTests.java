@@ -388,7 +388,7 @@ public class SerializerParityGameTests {
                     }
                     if (pending.isDone()) {
                         var tag = pending.join();
-                        String status = tag.isPresent() ? tag.get().getStringOr("Status", "missing") : "absent";
+                        String status = tag.isPresent() ? tag.get().getStringOr(dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY, "missing") : "absent";
                         nativeReadyStatus.set(status);
                         if (tag.isPresent() && net.minecraft.world.level.chunk.status.ChunkStatus.byName(status)
                                 == net.minecraft.world.level.chunk.status.ChunkStatus.FULL) {

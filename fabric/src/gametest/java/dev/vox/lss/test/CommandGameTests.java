@@ -96,15 +96,24 @@ public class CommandGameTests {
         var stripped = new CommandSourceStack(recorder(lines), Vec3.ZERO, Vec2.ZERO, level,
                 PermissionSet.NO_PERMISSIONS, Component.literal("lss-test"), server);
 
-        var strippedParse = commands.getDispatcher().parse("lsslod diag", stripped);
-        helper.assertTrue(strippedParse.getContext().getNodes().isEmpty(),
+        // LINE FLAVOR (26.4): Commands no longer hands out its dispatcher; a command is
+        // parsed by the ParseBox. Result.isEmpty() is "consumed no node" and unpack() is
+        // the game's own "valid and complete" check.
+        var strippedParse = commands.parseBox().parse("lsslod diag",
+                net.minecraft.commands.ParseContext.of(stripped));
+        helper.assertTrue(strippedParse.isEmpty(),
                 "a non-gamemaster source must not see the lsslod root (deleting the requires "
                         + "gate makes this parse consume nodes)");
 
-        var fullParse = commands.getDispatcher().parse("lsslod diag",
-                server.createCommandSourceStack());
-        helper.assertTrue(!fullParse.getContext().getNodes().isEmpty()
-                        && fullParse.getExceptions().isEmpty(),
+        var fullParse = commands.parseBox().parse("lsslod diag",
+                net.minecraft.commands.ParseContext.of(server.createCommandSourceStack()));
+        boolean fullParsesCleanly = !fullParse.isEmpty();
+        try {
+            fullParse.unpack();
+        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
+            fullParsesCleanly = false;
+        }
+        helper.assertTrue(fullParsesCleanly,
                 "control: a full-permission source must parse lsslod cleanly");
 
         commands.performPrefixedCommand(stripped, "lsslod diag");
@@ -447,21 +456,30 @@ public class CommandGameTests {
         var server = helper.getLevel().getServer();
         var commands = server.getCommands();
         var source = server.createCommandSourceStack();
-        commands.getDispatcher().register(net.minecraft.commands.Commands.literal("lss_soak_test_failure")
-                .executes(context -> { throw new com.mojang.brigadier.exceptions.SimpleCommandExceptionType(
-                        Component.literal("deliberate soak handler failure")).create(); }));
+        // LINE FLAVOR (26.4): a Commands builds its parse and suggestion boxes once, from
+        // the tree its constructor is given, and hands out no dispatcher to register on
+        // afterwards. The two probe commands live in a Commands of their own; the real
+        // rule below still goes through the server's.
+        var probes = new net.minecraft.commands.Commands(dispatcher -> {
+            dispatcher.register(net.minecraft.commands.Commands.literal("lss_soak_test_failure")
+                    .executes(context -> { throw new com.mojang.brigadier.exceptions.SimpleCommandExceptionType(
+                            Component.literal("deliberate soak handler failure")).create(); }));
+            dispatcher.register(net.minecraft.commands.Commands.literal("lss_soak_test_readback")
+                    .executes(context -> 1)
+                    // 26.4: an argument of a server command must be one of the game's own
+                    // serializable argument types (a bare brigadier IntegerArgumentType is
+                    // refused: "Invalid argument type: integer()").
+                    .then(net.minecraft.commands.Commands.argument("value", net.minecraft.commands.arguments.IntegerArgument.integer())
+                            .executes(context -> net.minecraft.commands.arguments.IntegerArgument.getInteger(context, "value"))));
+        });
         helper.assertTrue(!dev.vox.lss.benchmark.SoakCommandExecutor.executeForResult(
-                        commands, source, "lss_soak_test_failure").success(),
+                        probes, source, "lss_soak_test_failure").success(),
                 "command failure callback must remain false");
         helper.assertTrue(dev.vox.lss.benchmark.SoakCommandExecutor.dispatch(
-                        commands, source, "lss_soak_test_failure"),
+                        probes, source, "lss_soak_test_failure"),
                 "generic cleanup retains parse/dispatch semantics, not mandatory effects");
-        commands.getDispatcher().register(net.minecraft.commands.Commands.literal("lss_soak_test_readback")
-                .executes(context -> 1)
-                .then(net.minecraft.commands.Commands.argument("value", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
-                        .executes(context -> com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "value"))));
         helper.assertTrue(!dev.vox.lss.benchmark.SoakCommandExecutor.setGamerule(
-                        commands, source, "lss_soak_test_readback 0"),
+                        probes, source, "lss_soak_test_readback 0"),
                 "successful zero-valued setter cannot hide wrong readback");
         // 26.3 fails a setter whose value is already set; the readback still proves the rule.
         var current = dev.vox.lss.benchmark.SoakCommandExecutor.executeForResult(

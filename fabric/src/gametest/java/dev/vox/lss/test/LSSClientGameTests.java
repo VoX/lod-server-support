@@ -97,8 +97,9 @@ public class LSSClientGameTests implements FabricClientGameTest {
             runs.incrementAndGet();
             feedback.accept(net.minecraft.network.chat.Component.literal("gametest clear"));
         };
-        var enter = new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0);
-        var escape = new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE, 0, 0);
+        // LINE FLAVOR (26.4): KeyEvent gained a fourth component, repeat.
+        var enter = new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN, 0, 0, false);
+        var escape = new net.minecraft.client.input.KeyEvent(com.mojang.blaze3d.platform.InputConstants.KEY_ESCAPE, 0, 0, false);
         String failure = context.computeOnClient(client -> {
             var original = client.gui.screen();
             var parent = new net.minecraft.client.gui.screens.Screen(
@@ -534,8 +535,9 @@ public class LSSClientGameTests implements FabricClientGameTest {
                             + x + ", 4, " + z + "), got " + section.getBlockState(x, 4, z));
                 }
             }
-            if (!section.getNoiseBiome(0, 0, 0).is(Biomes.PLAINS)) {
-                throw new AssertionError(at + ": expected plains biome, got " + section.getNoiseBiome(0, 0, 0));
+            // LINE FLAVOR (26.4): one biome per block (getNoiseBiome is gone).
+            if (!section.getBiome(0, 0, 0).is(Biomes.PLAINS)) {
+                throw new AssertionError(at + ": expected plains biome, got " + section.getBiome(0, 0, 0));
             }
 
             var skyLight = sectionData.skyLight();

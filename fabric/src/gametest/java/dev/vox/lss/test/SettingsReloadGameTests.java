@@ -54,8 +54,15 @@ public class SettingsReloadGameTests {
                             "Pending reader-pool size must not become active");
                     check(lines.stream().anyMatch(line -> line.contains("Restart required:")), "Reply must report pending reader pool");
                     assertHandshakeAndRange(helper, world);
-                    var root = server.getCommands().getDispatcher().getRoot().getChild("lsslod");
-                    check(root.getChild("set") == null && root.getChild("preset") == null,
+                    // LINE FLAVOR (26.4): Commands hands out no dispatcher. The children of
+                    // /lsslod, as this source may use them, are the keys of the usage map
+                    // the ParseBox gives for the node a parse of "lsslod" ends in.
+                    var parseBox = server.getCommands().parseBox();
+                    var parseContext = net.minecraft.commands.ParseContext.of(source);
+                    var children = parseBox.getSmartUsage(parseBox.parse("lsslod", parseContext), parseContext)
+                            .keySet().stream().map(node -> node.getName()).collect(java.util.stream.Collectors.toSet());
+                    check(children.contains("diag"), "premise: /lsslod's children are listed: " + children);
+                    check(!children.contains("set") && !children.contains("preset"),
                             "Removed mutation commands must not be registered");
                 });
                 // 0 = no LOD service in this dimension, through the real reload path.

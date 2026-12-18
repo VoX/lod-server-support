@@ -32,13 +32,20 @@ public class LSSGameTests {
 
     @GameTest(structure = "fabric-gametest-api-v1:empty")
     public void lsslodCommandRegistered(GameTestHelper helper) {
-        var dispatcher = helper.getLevel().getServer().getCommands().getDispatcher();
-        var result = dispatcher.parse(
+        // LINE FLAVOR (26.4): Commands hands out no dispatcher; the ParseBox parses, and
+        // unpack() is the game's own "valid and complete" check.
+        var result = helper.getLevel().getServer().getCommands().parseBox().parse(
                 "lsslod diag",
-                helper.getLevel().getServer().createCommandSourceStack()
+                net.minecraft.commands.ParseContext.of(helper.getLevel().getServer().createCommandSourceStack())
         );
+        boolean parsed = !result.isEmpty();
+        try {
+            result.unpack();
+        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
+            parsed = false;
+        }
         helper.assertTrue(
-                result.getExceptions().isEmpty(),
+                parsed,
                 "lsslod diag command should parse without errors"
         );
         helper.succeed();
