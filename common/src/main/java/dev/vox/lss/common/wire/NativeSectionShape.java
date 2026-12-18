@@ -98,4 +98,28 @@ public final class NativeSectionShape {
     public static boolean familiesFoldIdentically() {
         return NATIVE_COUNT_SHORTS == 2;
     }
+
+    /**
+     * Fifth LINE-level field (the 26.4 line plan §3.1): how many biome entries a NATIVE
+     * section carries. 64 up to 26.3 (one per 4x4x4 cell); 4096 from 26.4 (one per
+     * block: vanilla's {@code Strategy.createForBiomes} went from 2 to 4 bits an axis,
+     * and {@code LevelChunkSection.write} carries that container). Consumed by the
+     * cursor's NATIVE parse+emit, by both translators (v20 keeps 64 on every line, so
+     * 4096 are reduced on the way in and 64 expanded on the way out) and by both NBT
+     * serializers. Change it together with {@link #NATIVE_BIOME_PALETTE_MAX_BITS}:
+     * {@link BiomeShape} refuses a pair vanilla never had.
+     */
+    public static final int NATIVE_BIOME_ENTRIES = 64;
+
+    /**
+     * The widest INDEXED native biome container; a wider one holds registry ids
+     * directly. 3 with 64 entries (up to 26.3), 8 with 4096 (26.4: linear up to 4
+     * bits, hashmap from 5 to 8).
+     */
+    public static final int NATIVE_BIOME_PALETTE_MAX_BITS = 3;
+
+    /** The two fields above as the one argument the cursor and the translators take.
+     *  Their overloads without it use this, so a line's code never names a shape. */
+    public static final BiomeShape NATIVE_BIOMES =
+            new BiomeShape(NATIVE_BIOME_ENTRIES, NATIVE_BIOME_PALETTE_MAX_BITS);
 }

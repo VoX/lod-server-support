@@ -20,6 +20,14 @@ import java.util.function.IntFunction;
  *     first-seen scan order, repack at the v20 width — blocks
  *     {@code n==1 -> 0, else clamp(ceillog2(n), 4, 12)}, biomes
  *     {@code ceillog2(n)} (0-6).</li>
+ * <li>PER-BLOCK biomes (a line whose native section holds 4096 biome entries,
+ *     {@link BiomeShape#PER_BLOCK}) are REDUCED to the 64 cells v20 carries on every
+ *     line: a cell takes the biome of the block at its centre
+ *     ({@link SectionBiomes#sampleIndex}), and the 64 results are palettized like a
+ *     DIRECT container (first-seen scan order, {@code ceillog2(n)} bits). Entries no
+ *     cell uses are gone with that, which is also what brings a palette of up to 8
+ *     bits under v20's 6. A uniform container (one entry, no data) needs no
+ *     reduction. A line with 64 native entries never takes this rule.</li>
  * <li>The two count shorts and the light layers pass through verbatim (pinned
  *     version-neutral wire fields — recomputation is the live v20 EMITTER's concern,
  *     not the translator's).</li>
@@ -44,12 +52,26 @@ public final class NativeToV20Translator {
     public static byte[] translate(byte[] nativeBody,
                                    IntFunction<String> blockIdentity,
                                    IntFunction<String> biomeIdentity) {
-        var column = WireSectionCursor.parse(nativeBody, WireSectionCursor.Layout.NATIVE);
+        return translate(nativeBody, blockIdentity, biomeIdentity, NativeSectionShape.NATIVE_BIOMES);
+    }
+
+    /**
+     * {@link #translate(byte[], IntFunction, IntFunction)} for a native body whose
+     * biome containers have the given shape instead of the line's own.
+     */
+    public static byte[] translate(byte[] nativeBody,
+                                   IntFunction<String> blockIdentity,
+                                   IntFunction<String> biomeIdentity,
+                                   BiomeShape nativeBiomes) {
+        var column = WireSectionCursor.parse(nativeBody, WireSectionCursor.Layout.NATIVE, nativeBiomes);
         var dict = new IdentityDictionary();
         var sections = new ArrayList<WireSectionCursor.WireSection>(column.sections().size());
         for (var s : column.sections()) {
             var blocks = convert(s.blocks(), WireSectionCursor.BLOCK_ENTRIES, true, dict, blockIdentity);
-            var biomes = convert(s.biomes(), WireSectionCursor.BIOME_ENTRIES, false, dict, biomeIdentity);
+            var biomes = nativeBiomes.perBlock() && s.biomes().bits() != 0
+                    ? reduceBiomes(s.biomes().bits(), s.biomes().palette(), s.biomes().data(),
+                            dict, biomeIdentity)
+                    : convert(s.biomes(), WireSectionCursor.V20_BIOME_ENTRIES, false, dict, biomeIdentity);
             sections.add(new WireSectionCursor.WireSection(s.sectionY(), s.nonEmptyBlockCount(),
                     s.fluidCount(), blocks, biomes, s.blockLight(), s.skyLight()));
         }
@@ -72,7 +94,29 @@ public final class NativeToV20Translator {
         }
         // DIRECT: synthesize a palette from the packed ids (the ViaVersion
         // PaletteType1_18.readValues maneuver), then repack at the v20 width.
-        int[] ids = WireSectionCursor.unpack(c.data(), c.bits(), entries);
+        return palettize(WireSectionCursor.unpack(c.data(), c.bits(), entries), isBlocks,
+                dict, identity);
+    }
+
+    /**
+     * The 64 cells of a per-block biome container (indexed, or DIRECT with a null
+     * palette), palettized for v20. One function for both routes: {@link #translate}
+     * calls it with what the cursor parsed and {@link #convertIndexed} with the
+     * transcoder's descriptor, so the two cannot differ by a byte.
+     */
+    private static WireSectionCursor.WireContainer reduceBiomes(int bits, int[] palette,
+                                                                long[] data,
+                                                                IdentityDictionary dict,
+                                                                IntFunction<String> identity) {
+        return palettize(SectionBiomes.sampleCells(data, bits, palette), false, dict, identity);
+    }
+
+    /** A container out of one id per entry: distinct ids in first-seen scan order,
+     *  repacked at the v20 width for their number. */
+    private static WireSectionCursor.WireContainer palettize(int[] ids, boolean isBlocks,
+                                                             IdentityDictionary dict,
+                                                             IntFunction<String> identity) {
+        int entries = ids.length;
         // Box-free first-seen remap (thousands of these run per store-migration row —
         // a Map<Integer,Integer> boxes one Integer per voxel lookup).
         var seen = new IntFirstSeen(entries);
@@ -104,17 +148,35 @@ public final class NativeToV20Translator {
                                                                  long[] data, boolean isBlocks,
                                                                  IdentityDictionary dict,
                                                                  IntFunction<String> identity) {
+        return convertIndexed(bits, paletteIds, data, isBlocks, dict, identity,
+                NativeSectionShape.NATIVE_BIOMES);
+    }
+
+    /**
+     * {@link #convertIndexed(int, int[], long[], boolean, IdentityDictionary, IntFunction)}
+     * with the NATIVE biome shape given instead of the line's own. A biome descriptor
+     * of the per-block shape is reduced to v20's 64 cells exactly as {@link #translate}
+     * reduces the same container; the shape plays no part for blocks.
+     */
+    public static WireSectionCursor.WireContainer convertIndexed(int bits, int[] paletteIds,
+                                                                 long[] data, boolean isBlocks,
+                                                                 IdentityDictionary dict,
+                                                                 IntFunction<String> identity,
+                                                                 BiomeShape nativeBiomes) {
         // The byte-identity claim rests on the descriptor width sitting INSIDE the
         // native indexed thresholds — beyond them, parse would classify the same bytes
         // DIRECT and translate() would take the re-palettize branch (or throw the
         // C1-16 asymmetry guard), silently diverging from this path. Enforced, not
         // assumed: a transcoder that relaxes its fallback gate must red here.
         int maxBits = isBlocks ? WireSectionCursor.NATIVE_BLOCK_PALETTE_MAX_BITS
-                : WireSectionCursor.NATIVE_BIOME_PALETTE_MAX_BITS;
+                : nativeBiomes.maxIndexedBits();
         if (bits > maxBits) {
             throw new IllegalArgumentException("convertIndexed given "
                     + (isBlocks ? "block" : "biome") + " width " + bits
                     + " beyond the native indexed threshold " + maxBits);
+        }
+        if (!isBlocks && nativeBiomes.perBlock() && bits != 0) {
+            return reduceBiomes(bits, paletteIds, data, dict, identity);
         }
         int[] palette = new int[paletteIds.length];
         for (int i = 0; i < palette.length; i++) {
