@@ -589,6 +589,58 @@ class ChunkFormatSeamsTest {
     }
 
     @Test
+    void aBiomeIndexBeyondThePaletteWhereACellIsReadIsTheDefaultBiomeAndCounted() {
+        // A 4096-entry tag with three names packs at two bits, so the value 3 points at
+        // nothing: bit-rot, or a region an editor wrote. Minecraft's own unpack keeps such
+        // an array as it is (the object path below goes through it), so a loaded chunk
+        // holds the index too and writes it out again. Read at a cell's block it used to
+        // fail the whole column on every serve, and from disk that failure can end in
+        // generation over terrain that is fine. The column is served: that cell has the
+        // default biome and the section is counted once. Where no cell is read the index
+        // changes nothing.
+        var names = BIOMES.subList(0, 3);
+        int[] cells = cellsOver(3, 4);
+        var rng = new Random(9);
+        int[] blocks = new int[4096];
+        for (int b = 0; b < 4096; b++) blocks[b] = rng.nextInt(3);
+        for (int c = 0; c < 64; c++) blocks[centreOf(c)] = cells[c];
+        int[] rotten = blocks.clone();
+        rotten[centreOf(21)] = 3;
+        int[] unsampled = blocks.clone();
+        unsampled[0] = 3;
+        unsampled[4095] = 3;
+        boolean native4096 = NativeSectionShape.NATIVE_BIOMES.perBlock();
+
+        byte[] bothPaths = null;
+        for (boolean transcode : new boolean[] {true, false}) {
+            String what = "transcode " + transcode;
+            byte[] clean = serve(fullChunk(section(0, biomes(names, blocks))), transcode);
+            assertCells(names, cells, clean, 0, what + ", the premise");
+
+            long before = shapeFaults();
+            assertArrayEquals(clean, serve(fullChunk(section(0, biomes(names, unsampled))), transcode),
+                    what + ": an index no cell reads changes nothing");
+            assertEquals(before, shapeFaults(), what + ": and counts nothing");
+
+            byte[] served = serve(fullChunk(section(0, biomes(names, rotten))), transcode);
+            assertNotNull(served, what + ": the column is served");
+            String[] servedCells = cells(served, 0);
+            assertEquals(PLAINS, servedCells[21], what + ": the cell read at the index has the default biome");
+            for (int c = 0; c < 64; c++) {
+                if (c == 21) continue;
+                // Where the tag is this line's own layout the other cells keep their
+                // biomes. Where it is the other layout (a line with 64 native entries)
+                // the older rule for a tag LSS re-shapes holds: the whole section has
+                // the default.
+                assertEquals(native4096 ? names.get(cells[c]) : PLAINS, servedCells[c], what + ", cell " + c);
+            }
+            assertEquals(before + 1, shapeFaults(), what + ": counted once for the section");
+            if (bothPaths == null) bothPaths = served;
+            assertArrayEquals(bothPaths, served, "transcoder and object path");
+        }
+    }
+
+    @Test
     void anUnknownBiomeNameStaysTheQuietDefault() {
         // A biome of a mod that was removed. That was a silent default before, in a
         // world that is otherwise fine, and it stays one, whichever form the data has.
