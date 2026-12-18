@@ -15,7 +15,9 @@ public final class StartupWarmUp {
     private StartupWarmUp() {}
 
     /**
-     * Runs {@code build} on a daemon thread of lowest priority. A failure is logged once and
+     * Runs {@code build} on a daemon thread. Its priority is the ordinary one: the game thread
+     * may come to wait for this very build, and must not wait behind a thread the system
+     * schedules last (Windows honours priorities). A failure is logged once and
      * otherwise left alone: the first real use runs the same build and fails the way it always
      * did, where the code around it knows what that means.
      */
@@ -29,7 +31,6 @@ public final class StartupWarmUp {
             }
         }, "LSS Warm-up");
         thread.setDaemon(true);
-        thread.setPriority(Thread.MIN_PRIORITY);
         thread.start();
         return thread;
     }

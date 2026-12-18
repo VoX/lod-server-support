@@ -982,6 +982,48 @@ class DhClientSessionTest {
         assertNotNull(request);assertEquals(near,request.position());
     }
 
+    /**
+     * The refetch after a live update re-lights a tile the client already has. On a busy server
+     * live updates arrive all the time and each refetch is a whole tile from the server's
+     * database: it waits for the missing terrain, as it always did.
+     */
+    @Test void aRefetchOfATileThatIsAlreadyThereWaitsForTheMissingTerrain() throws Exception {
+        long now=System.nanoTime();var near=new DhPosition(6,1,0);
+        var s=nearRingsDoneExcept(null,now);
+        policy(s).refetchAfterPush(near,now-DhSessionPolicy.PUSH_REFETCH_DELAY_NANOS-1);
+        assertEquals(1,policy(s).acquisitionPriority(near));assertTrue(policy(s).due(near,now));
+        assertTrue(policy(s).holdsTerrain(near),"premise: the tile was accepted whole before the update");
+        var request=scan(s,now);
+        assertNotNull(request);assertNotEquals(near,request.position());
+        assertEquals(2,Math.max(Math.abs(request.position().x()),Math.abs(request.position().z())),"the untouched frontier first");
+        assertEquals(0,(int)read(s,SESSION,"retryBurst"));
+    }
+
+    /** So does a second update that arrives while the first one's refetch still waits: the session
+     *  drops the tile's receipt then, and the knowledge that the terrain is there is handed back. */
+    @Test void aSecondLiveUpdateKeepsTheRefetchBehindTheMissingTerrain() throws Exception {
+        long now=System.nanoTime();var near=new DhPosition(6,1,0);
+        var s=nearRingsDoneExcept(null,now);
+        policy(s).refetchAfterPush(near,now-3*DhSessionPolicy.PUSH_REFETCH_DELAY_NANOS);
+        long acceptedBefore=policy(s).acceptedAt(near);assertTrue(acceptedBefore>0);
+        policy(s).invalidate(near);                                         // what the session does for a pushed tile without a clean snapshot
+        policy(s).refetchAfterPush(near,now-DhSessionPolicy.PUSH_REFETCH_DELAY_NANOS-1,acceptedBefore);
+        assertTrue(policy(s).holdsTerrain(near));assertTrue(policy(s).due(near,now));
+        var request=scan(s,now);
+        assertNotNull(request);assertNotEquals(near,request.position());
+    }
+
+    /** A near tile that waits and is not due yet does not stop the scan: the frontier behind it is asked for. */
+    @Test void aNearTileStillCoolingDownLetsTheScanReachTheFrontier() throws Exception {
+        long now=System.nanoTime();var near=new DhPosition(6,1,0);
+        var s=nearRingsDoneExcept(near,now);
+        policy(s).cooldown(near,now);
+        assertFalse(policy(s).due(near,now));
+        var request=scan(s,now);
+        assertNotNull(request);
+        assertEquals(2,Math.max(Math.abs(request.position().x()),Math.abs(request.position().z())));
+    }
+
     /** A run of failing tiles cannot keep the frontier waiting: after three retries in a row the untouched tiles go first for a scan. */
     @Test void afterThreeRetriesInARowTheUntouchedFrontierGetsItsTurn() throws Exception {
         long now=System.nanoTime();var near=new DhPosition(6,1,0);

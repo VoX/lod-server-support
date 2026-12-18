@@ -254,4 +254,30 @@ class DhSessionPolicyTest {
         assertFalse(p.due(tile,1_000+3*delay-1),"after the refetch time passed, a new push starts a new window");
     }
 
+    /** What a tile's wait is for: missing terrain, or better terrain. The order of requests rests on it. */
+    @Test void aTileHoldsTerrainFromItsFirstWholeAcceptanceUntilThatKnowledgeIsDropped() {
+        var p=new DhSessionPolicy(); var tile=new DhPosition(6,0,0); long delay=DhSessionPolicy.PUSH_REFETCH_DELAY_NANOS;
+        assertFalse(p.holdsTerrain(tile));
+        p.refetchAfterPush(tile,1_000);
+        assertFalse(p.holdsTerrain(tile),"a live update that reached the tile first wrote a few chunks of it: the rest is missing");
+        p.cooldown(tile,2_000); assertFalse(p.holdsTerrain(tile));
+        p.accepted(tile,1,1,42,3_000); assertTrue(p.holdsTerrain(tile)); assertEquals(3_000,p.acceptedAt(tile));
+        p.refetchAfterPush(tile,4_000); assertTrue(p.holdsTerrain(tile),"a refetch after a live update re-lights what is there");
+        p.cooldown(tile,5_000); assertTrue(p.holdsTerrain(tile),"a failed refresh leaves the old terrain in place");
+        p.defer(tile,6_000); assertTrue(p.holdsTerrain(tile));
+        p.invalidate(tile); assertFalse(p.holdsTerrain(tile));
+    }
+
+    /** The session drops a pushed tile's receipt when it has no clean snapshot; what was known comes back with the refetch. */
+    @Test void aRefetchTakesBackWhatWasKnownBeforeThePushDroppedTheReceipt() {
+        var p=new DhSessionPolicy(); var tile=new DhPosition(6,0,0);
+        p.accepted(tile,1,1,42,3_000); p.refetchAfterPush(tile,4_000);
+        long before=p.acceptedAt(tile); p.invalidate(tile);
+        p.refetchAfterPush(tile,5_000,before);
+        assertTrue(p.holdsTerrain(tile)); assertEquals(3_000,p.acceptedAt(tile)); assertEquals(1,p.acquisitionPriority(tile));
+        var never=new DhPosition(6,1,0);
+        p.refetchAfterPush(never,5_000,p.acceptedAt(never));
+        assertFalse(p.holdsTerrain(never),"nothing was known, nothing comes back");
+    }
+
 }
