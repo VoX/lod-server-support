@@ -12,10 +12,14 @@ import dev.vox.lss.common.FaultCounters;
  * <p><b>The two directions.</b>
  * <ul>
  *   <li>4096 to 64 ({@link #sampleIndex}): a cell takes the biome of the block at
- *       section-local {@code 4q+2} on each axis, the cell's centre under vanilla's
- *       fuzzy zoom (which subtracts 2 before it shifts). Vanilla has no inverse of its
- *       own: this is exact for data that was expanded from 64 cells, and a choice for
- *       real per-block data (visible only where a biome border runs through a cell).</li>
+ *       section-local {@code 4q+2} on each axis. Exact for data that was expanded from
+ *       64 cells. For real per-block data it is a choice, and vanilla has no inverse to
+ *       hold it to: 26.4 fills a block's biome through its seeded fuzzy zoom ({@code
+ *       BiomeManager.getBiome}: subtract 2, shift, then the nearest of the eight
+ *       surrounding noise cells after a seeded random offset on each of them). The
+ *       block at {@code 4q+2} sits on noise cell {@code q} before the offsets, so
+ *       {@code q} is the likeliest source of its biome, not a certain one. Visible
+ *       only where a biome border runs through a cell.</li>
  *   <li>64 to 4096 ({@link #cellOf}): every block takes its cell's biome.</li>
  * </ul>
  * A reduction of an expansion gives the cells back.

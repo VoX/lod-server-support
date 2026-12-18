@@ -61,9 +61,11 @@ class SectionBiomesTest {
 
     @Test
     void aCellIsReadAtTheBlockInItsCentre() {
-        // Section-local 4q+2 on each axis: the cell's centre under vanilla's fuzzy zoom,
-        // which subtracts 2 before it shifts. Literals first, so that a rule that is off
-        // by one block on any axis has no way to agree with its own arithmetic.
+        // Section-local 4q+2 on each axis: the block that sits on noise cell q before
+        // vanilla's fuzzy zoom adds its seeded offsets (the likeliest source of that
+        // block's biome, not a certain one; exact for data expanded from 64 cells).
+        // Literals first, so that a rule that is off by one block on any axis has no way
+        // to agree with its own arithmetic.
         assertEquals(546, SectionBiomes.sampleIndex(0), "cell (0,0,0) reads block (2,2,2)");
         assertEquals(550, SectionBiomes.sampleIndex(1), "cell (1,0,0) reads block (6,2,2)");
         assertEquals(610, SectionBiomes.sampleIndex(4), "cell (0,0,1) reads block (2,2,6)");

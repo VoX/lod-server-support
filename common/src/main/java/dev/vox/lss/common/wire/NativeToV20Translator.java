@@ -22,8 +22,9 @@ import java.util.function.IntFunction;
  *     {@code ceillog2(n)} (0-6).</li>
  * <li>PER-BLOCK biomes (a line whose native section holds 4096 biome entries,
  *     {@link BiomeShape#PER_BLOCK}) are REDUCED to the 64 cells v20 carries on every
- *     line: a cell takes the biome of the block at its centre
- *     ({@link SectionBiomes#sampleIndex}), and the 64 results are palettized like a
+ *     line: a cell takes the biome of the block at section-local {@code 4q+2} on
+ *     each axis ({@link SectionBiomes#sampleIndex}; {@link SectionBiomes} says what
+ *     that choice can promise), and the 64 results are palettized like a
  *     DIRECT container (first-seen scan order, {@code ceillog2(n)} bits). Entries no
  *     cell uses are gone with that, which is also what brings a palette of up to 8
  *     bits under v20's 6. A uniform container (one entry, no data) needs no
