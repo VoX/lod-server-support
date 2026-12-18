@@ -19,7 +19,9 @@ import java.util.*;
 final class DhColumnConverter {
     /** {@code carryLoss}: 0, or the sky light one voxel of this block costs when light is
      *  carried down through it (see {@link #carryLoss(BlockState)}). */
-    private record Material(BlockState state, Holder<Biome> biome, int waterSkyLoss, int carryLoss) {}
+    /** {@code air}: the very state an empty section is made of. Writing it into a voxel that was
+     *  never written changes nothing, and air is most of a column. */
+    private record Material(BlockState state, Holder<Biome> biome, int waterSkyLoss, int carryLoss, boolean air) {}
     private final net.minecraft.core.Registry<Biome> biomes;
     // 1.21.11 line flavor: empty sections come from a PalettedContainerFactory.
     private final PalettedContainerFactory factory;
@@ -79,7 +81,10 @@ final class DhColumnConverter {
                 int floor=floorLight(tile,index,span,materials);
                 for(int y=span.bottom();y<span.bottom()+span.height();y++) {
                     var section=sections[y/16];
-                    section.section().setBlockState(x,y&15,z,material.state,false);
+                    // A complete column's spans tile its height without overlap, so each voxel is
+                    // written once into a section that starts as air: an air span leaves the blocks
+                    // alone (its light is still written below).
+                    if(!material.air) section.section().setBlockState(x,y&15,z,material.state,false);
                     section.blockLight().set(x,y&15,z,span.blockLight());
                     section.skyLight().set(x,y&15,z,floor>=0?floor&15
                             :carry>0?Math.max(0,carry-material.carryLoss*(span.bottom()+span.height()-y))
@@ -108,7 +113,8 @@ final class DhColumnConverter {
             int waterSkyLoss=!state.getFluidState().isEmpty()
                     ?Math.max(1,state.getLightBlock()):0;
             materials.add(new Material(state,
-                    biomes.asHolderIdMap().byId(resolver.biomeIdFor(m.biome())),waterSkyLoss,carryLoss(state)));
+                    biomes.asHolderIdMap().byId(resolver.biomeIdFor(m.biome())),waterSkyLoss,carryLoss(state),
+                    state==net.minecraft.world.level.block.Blocks.AIR.defaultBlockState()));
         }
         return materials;
     }

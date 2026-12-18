@@ -1222,6 +1222,60 @@ class PaperRequestProcessingServiceTest {
                         + "starve whoever trails once the global budget exhausts mid-pass");
     }
 
+    /**
+     * A change to a loaded chunk is announced to every client whose terrain covers it, and
+     * each asks for the column again; so does every player who arrives where others are. The
+     * pump serializes such a chunk once, and the next player's request within the next
+     * moments takes the same bytes under that player's own capture (LoadedProbeShare).
+     */
+    @Test
+    void twoPlayersWantingTheSameLoadedChunkSerializeItOnce() {
+        var uuidA = UUID.randomUUID();
+        var uuidB = UUID.randomUUID();
+        var stateA = service.registerPlayer(playerIn(uuidA, level(Level.OVERWORLD)), 1);
+        var stateB = service.registerPlayer(playerIn(uuidB, level(Level.OVERWORLD)), 1);
+        publish(stateA, new IncomingRequest(5, 5, -1L));
+        publish(stateB, new IncomingRequest(5, 5, -1L));
+        var serialized = new AtomicInteger();
+        service.setLoadedColumnProbe((lvl, cx, cz) -> {
+            serialized.incrementAndGet();
+            return new LoadedColumnData(cx, cz, new byte[]{7}, 1);
+        });
+
+        service.tick();
+
+        assertEquals(1, serialized.get(), "the second player's request must not serialize the chunk again");
+        long position = PositionUtil.packPosition(5, 5);
+        var probes = processor.snapshots.get(0).loadedChunkProbes();
+        var a = probes.get(uuidA).get(position);
+        var b = probes.get(uuidB).get(position);
+        assertNotNull(a);
+        assertNotNull(b);
+        assertSame(a.serializedSections(), b.serializedSections());
+        assertNotSame(a.probeCapture(), b.probeCapture(), "each column carries its own player's capture");
+        assertEquals("In-memory serves: serialized=1, reused=1", service.sharedServesDiagLineOrNull());
+    }
+
+    /** With sharing switched off ({@code -Dlss.loadedShareMillis=0}) every request serializes, as before. */
+    @Test
+    void withSharingOffEachPlayersRequestSerializesTheChunk() {
+        service.setLoadedShare(new dev.vox.lss.common.processing.LoadedProbeShare(0, 1 << 20));
+        var stateA = service.registerPlayer(playerIn(UUID.randomUUID(), level(Level.OVERWORLD)), 1);
+        var stateB = service.registerPlayer(playerIn(UUID.randomUUID(), level(Level.OVERWORLD)), 1);
+        publish(stateA, new IncomingRequest(5, 5, -1L));
+        publish(stateB, new IncomingRequest(5, 5, -1L));
+        var serialized = new AtomicInteger();
+        service.setLoadedColumnProbe((lvl, cx, cz) -> {
+            serialized.incrementAndGet();
+            return new LoadedColumnData(cx, cz, new byte[]{7}, 1);
+        });
+
+        service.tick();
+
+        assertEquals(2, serialized.get());
+        assertNull(service.sharedServesDiagLineOrNull(), "with sharing off nothing is counted");
+    }
+
     // ---- PP-038 (service leg): shutdown with queued work; late disk submits are inert ----
 
     @Test

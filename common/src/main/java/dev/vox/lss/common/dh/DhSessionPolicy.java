@@ -77,12 +77,29 @@ public final class DhSessionPolicy {
     public boolean syncAllowed(DhPosition p, boolean synchronize, int syncRate) {
         return !snapshot(p) || synchronize && syncRate>0;
     }
-    private long acceptedAt(DhPosition p) { var r=receipts.get(p); return r==null ? 0 : r.acceptedAt; }
+    /** When the whole tile was last accepted; 0 when it never was, or when that knowledge was dropped ({@link #invalidate}). */
+    public long acceptedAt(DhPosition p) { var r=receipts.get(p); return r==null ? 0 : r.acceptedAt; }
+    /**
+     * The whole tile was accepted once and is still on the client: what waits for it now (a
+     * refetch after a live update, a retry of a failed refresh) improves terrain that is there.
+     * False for a tile that was never accepted whole: its terrain, or part of it, is missing.
+     */
+    public boolean holdsTerrain(DhPosition p) { return acceptedAt(p)>0; }
     private int failures(DhPosition p) { var r=receipts.get(p); return r==null ? 0 : r.failures; }
     /** One missing sync is enough when generation cannot resolve it. Movement may restore reachability. */
     public void absent(DhPosition p, long now, boolean generationAllowed) {
         put(p, new Receipt(timestamp(p),acceptedAt(p), generationAllowed ? now+2_000_000_000L : Long.MAX_VALUE,
                 generationAllowed,snapshot(p),held(p) || !generationAllowed,failures(p),!generationAllowed,false));
+    }
+    /**
+     * A synchronization reply described part of the tile and every chunk it described was
+     * written. That is an answer, so it takes no strike; what it left out needs generation,
+     * as frontier work, or parks while generation is out of reach. The tile no longer
+     * matches a whole snapshot (part of it is newer), so the next request asks for full data.
+     */
+    public void describedInPart(DhPosition p, long now, boolean generationAllowed) {
+        put(p, new Receipt(0, acceptedAt(p), generationAllowed ? now+2_000_000_000L : Long.MAX_VALUE,
+                generationAllowed, false, !generationAllowed, failures(p), !generationAllowed, false));
     }
     /** Unpark only missing, reachable generation work, never a rejected or successful held snapshot. */
     public void reconcileGeneration(DhPosition p, boolean reachable, long now) {
@@ -132,10 +149,18 @@ public final class DhSessionPolicy {
      * once the burst settles. An already-scheduled refetch is never postponed, so a steady
      * push stream cannot starve it.
      */
-    public void refetchAfterPush(DhPosition p, long now) {
+    public void refetchAfterPush(DhPosition p, long now) { refetchAfterPush(p, now, 0); }
+    /**
+     * {@code acceptedBefore}: {@link #acceptedAt} as it was before this push was admitted. The
+     * session drops the receipt of a pushed tile that has no clean snapshot (a second push
+     * while the first one's refetch waits is one), and with it the knowledge that the tile is
+     * on the client; handed back here, it keeps the refetch where it belongs in the order of
+     * requests: with the refreshes of terrain that is there, not with the terrain that is missing.
+     */
+    public void refetchAfterPush(DhPosition p, long now, long acceptedBefore) {
         var r=receipts.get(p);
         boolean scheduled=r!=null && !r.snapshot && !r.held && r.timestamp==0 && r.due>now;
-        put(p,new Receipt(0,acceptedAt(p),scheduled?r.due:now+PUSH_REFETCH_DELAY_NANOS,r!=null && r.generate,
+        put(p,new Receipt(0,Math.max(acceptedAt(p),acceptedBefore),scheduled?r.due:now+PUSH_REFETCH_DELAY_NANOS,r!=null && r.generate,
                 false,failures(p)>=MAX_REJECTED_ATTEMPTS,failures(p),false,false));
     }
     /** Every eligible MC column must have been accepted. Accepted snapshots are held until a load check or server update. */

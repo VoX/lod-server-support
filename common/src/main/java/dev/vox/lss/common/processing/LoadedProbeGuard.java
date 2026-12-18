@@ -40,6 +40,12 @@ public final class LoadedProbeGuard {
         private Capture(LoadedProbeGuard guard,String dimension,long position,RequestRegistration registration,Object token) {
             this.guard=guard;this.dimension=dimension;this.position=position;this.registration=registration;this.token=token;
         }
+        /** True when no invalidation touched the position between the two captures: the same
+         *  guard, dimension and position, and the epoch read by both is one and the same. */
+        public boolean sameEpoch(Capture other) {
+            return other != null && guard == other.guard && position == other.position
+                    && dimension.equals(other.dimension) && token == other.token;
+        }
         public LoadedColumnData bind(LoadedColumnData data) {
             if(data==null)return null;
             if(data.probeCapture()!=null || PositionUtil.packPosition(data.cx(),data.cz())!=position)
