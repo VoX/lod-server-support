@@ -311,31 +311,51 @@ final class PaperXrayMaskFilter {
 
     // 1.21.1 line, Paper only: the container's field {@code data} is public here, but its
     // record class is not (it became public with Moonrise's later builds), and a plugin has no
-    // access widener. The record's two accessors are reached through method handles, bound
-    // once; constant handles cost what the call costs. Should the binding ever fail (a fork
-    // that changed the record), every section goes the cell-by-cell way, as through 0.24.1:
-    // slower, and the same bytes.
+    // access widener. The field and the record's two accessors are reached through method
+    // handles, bound once; constant handles cost what the call costs. Should the binding
+    // ever fail (a fork that changed the record, or hid or renamed the field), every section
+    // goes the cell-by-cell way, as through 0.24.1: slower, and the same bytes. Nothing in
+    // this class names the field or the record directly, so a server where they differ can
+    // still load it and mask.
+    private static final java.lang.invoke.MethodHandle CONTAINER_DATA;
     private static final java.lang.invoke.MethodHandle DATA_STORAGE;
     private static final java.lang.invoke.MethodHandle DATA_PALETTE;
     /** False when the container's packed storage could not be reached: everything is masked cell by cell. */
     static final boolean BULK;
     static {
-        java.lang.invoke.MethodHandle storage = null, palette = null;
+        java.lang.invoke.MethodHandle field = null, storage = null, palette = null;
         try {
             Class<?> data = Class.forName("net.minecraft.world.level.chunk.PalettedContainer$Data", false,
                     PalettedContainer.class.getClassLoader());
+            field = java.lang.invoke.MethodHandles.privateLookupIn(PalettedContainer.class, java.lang.invoke.MethodHandles.lookup())
+                    .findGetter(PalettedContainer.class, "data", data)
+                    .asType(java.lang.invoke.MethodType.methodType(Object.class, PalettedContainer.class));
             var lookup = java.lang.invoke.MethodHandles.privateLookupIn(data, java.lang.invoke.MethodHandles.lookup());
             storage = lookup.findVirtual(data, "storage", java.lang.invoke.MethodType.methodType(BitStorage.class))
                     .asType(java.lang.invoke.MethodType.methodType(BitStorage.class, Object.class));
             palette = lookup.findVirtual(data, "palette",
                             java.lang.invoke.MethodType.methodType(net.minecraft.world.level.chunk.Palette.class))
                     .asType(java.lang.invoke.MethodType.methodType(net.minecraft.world.level.chunk.Palette.class, Object.class));
-        } catch (ReflectiveOperationException | RuntimeException failure) {
-            storage = null; palette = null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            // A LinkageError too: left uncaught it would fail this class's initialization, and
+            // every later call would throw instead of masking the slower way.
+            field = null; storage = null; palette = null;
             dev.vox.lss.common.LSSLogger.warn("X-ray masking: the section storage could not be reached on this server, "
                     + "so sections are masked the slower way (the result is the same)", failure);
         }
-        DATA_STORAGE = storage; DATA_PALETTE = palette; BULK = storage != null && palette != null;
+        CONTAINER_DATA = field; DATA_STORAGE = storage; DATA_PALETTE = palette;
+        BULK = field != null && storage != null && palette != null;
+    }
+
+    /** The container's {@code data} (its palette and storage as one pair); only called when {@link #BULK}. */
+    private static Object dataOf(PalettedContainer<BlockState> container) {
+        try {
+            return (Object) CONTAINER_DATA.invokeExact((PalettedContainer) container);
+        } catch (RuntimeException | Error failure) {
+            throw failure;
+        } catch (Throwable failure) {
+            throw new IllegalStateException(failure);
+        }
     }
 
     private static BitStorage storageOf(Object data) {
@@ -402,7 +422,8 @@ final class PaperXrayMaskFilter {
         try {
             // One read of the pair: a palette and the storage that indexes it.
             if (!BULK) cellByCell = true;
-            var data = states.data; // public on Paper; access-widened on the Fabric twin
+            // Read only on the bulk ways: the cell-by-cell way must not need it.
+            Object data = cellByCell ? null : dataOf(states);
             BitStorage storage = cellByCell ? null : storageOf(data);
             int bits = cellByCell ? 0 : storage.getBits();
             if (cellByCell || bits > BULK_BITS_LIMIT || storage.getSize() != 4096) {
@@ -565,7 +586,7 @@ final class PaperXrayMaskFilter {
         }
         // Nothing learned: every cell is the replacement, which the fresh container is
         // full of. Else learn() has made sure of the storage's width and layout.
-        if (learned) System.arraycopy(freshLongs, 0, storageOf(fresh.data).getRaw(), 0, LONGS_OF_FOUR_BITS);
+        if (learned) System.arraycopy(freshLongs, 0, storageOf(dataOf(fresh)).getRaw(), 0, LONGS_OF_FOUR_BITS);
         return fresh;
     }
 
@@ -576,7 +597,7 @@ final class PaperXrayMaskFilter {
      */
     private static int learn(PalettedContainer<BlockState> fresh, int cell, int id, Scratch scratch) {
         fresh.set(cell & 15, cell >> 8, (cell >> 4) & 15, scratch.stateOf[id]);
-        BitStorage storage = storageOf(fresh.data);
+        BitStorage storage = storageOf(dataOf(fresh));
         if (storage.getBits() != 4 || storage.getClass() != SimpleBitStorage.class
                 || storage.getRaw().length != LONGS_OF_FOUR_BITS) {
             return -1;
@@ -609,7 +630,7 @@ final class PaperXrayMaskFilter {
         PalettedContainer<BlockState> fresh =
                 new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, replacement,
                         PalettedContainer.Strategy.SECTION_STATES) /* 1.21.1 line: no PalettedContainerFactory; this is the same container */;
-        var freshData = fresh.data;
+        Object freshData = dataOf(fresh);
         // The fresh container holds the replacement in every cell, as id 0 until its
         // palette changes form.
         learnAgain(scratch, entries, replacement, 0);
@@ -626,8 +647,9 @@ final class PaperXrayMaskFilter {
             store(storageOf(freshData), freshIds, stored, i);
             fresh.set(i & 15, i >> 8, (i >> 4) & 15, scratch.stateOf[id]);
             stored = i + 1;
-            if (fresh.data != freshData) {
-                freshData = fresh.data;
+            Object dataNow = dataOf(fresh);
+            if (dataNow != freshData) {
+                freshData = dataNow;
                 learnAgain(scratch, entries, replacement, stored < 4096 ? storageOf(freshData).get(stored) : 0);
             }
             learned(scratch, id, storageOf(freshData).get(i));
