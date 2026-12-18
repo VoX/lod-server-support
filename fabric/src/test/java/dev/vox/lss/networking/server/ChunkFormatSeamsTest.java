@@ -237,11 +237,19 @@ class ChunkFormatSeamsTest {
         var biomes = paletteOnly(List.of(BIOMES.get(3)));
         for (String key : new String[] {"Status", "status"}) {
             assertNull(serve(chunk(key, "minecraft:features", section(0, biomes)), true), key);
-            assertNull(serve(chunk(key, "minecraft:noise_biomes", section(0, biomes)), true),
-                    key + ": what an upgrade to 26.4 leaves a chunk at until its biomes are rerun");
+            assertNull(serve(chunk(key, "minecraft:light", section(0, biomes)), true), key);
+            assertNull(serve(chunk(key, "minecraft:empty", section(0, biomes)), true), key);
             assertNull(serve(chunk(key, "not a status", section(0, biomes)), true), key);
         }
         assertNull(serve(chunk(null, null, section(0, biomes)), true), "no status at all");
+        // minecraft:noise_biomes is left out of this list on purpose. 26.4's chunk fix
+        // (MoveNoiseBiomesFix) leaves EVERY finished chunk it upgrades at that status,
+        // with retrogen.target_status naming the status it had and each section's biomes
+        // moved to noise_biomes; --forceUpgrade and Optimize World write that back. Such
+        // a chunk is terrain that is there, and a 26.4 line has to serve it. How (the
+        // target status, the moved key, the selective parse's list) is the follower's to
+        // design on a force-upgraded world; "not served" pinned here would pin the load
+        // storm. See per-version-surfaces.md, row 26.
     }
 
     @Test
