@@ -72,6 +72,28 @@ class DhSessionPolicyTest {
         assertFalse(p.due(tile,Long.MAX_VALUE),"Movement cannot reset exhausted rejection retries");
         p.clearReceipts();assertTrue(p.due(tile,700));
     }
+    @Test void aTileDescribedInPartIsFrontierWorkForGenerationAndHoldsNoSnapshot() {
+        var p=new DhSessionPolicy();var tile=new DhPosition(6,3,0);
+        // A whole snapshot, revalidated on load; the server then describes only part of the tile.
+        assertTrue(p.accepted(tile,0xffff,0xffff,12,10));p.revalidate(tile,20);assertEquals(12,p.syncTimestamp(tile));
+        p.describedInPart(tile,30,true);
+        assertFalse(p.hasSnapshot(tile));assertEquals(0,p.syncTimestamp(tile),"part of the tile is newer: the next request asks for full data");
+        assertTrue(p.generationNeeded(tile));assertEquals(0,p.acquisitionPriority(tile),"frontier work, not a retry behind every untouched tile");
+        assertFalse(p.due(tile,2_000_000_029L));assertTrue(p.due(tile,2_000_000_030L));
+        assertFalse(p.retryExhausted(tile));assertFalse(p.parked(tile));
+    }
+    @Test void aTileDescribedInPartParksWhileGenerationIsOutOfReachAndKeepsItsStrikes() {
+        var p=new DhSessionPolicy();var tile=new DhPosition(6,20,0);
+        p.describedInPart(tile,0,false);
+        assertFalse(p.due(tile,Long.MAX_VALUE));assertTrue(p.parked(tile),"missing work, shown as such");
+        p.reconcileGeneration(tile,false,100);assertFalse(p.due(tile,Long.MAX_VALUE));
+        p.reconcileGeneration(tile,true,200);assertTrue(p.due(tile,200));assertTrue(p.generationNeeded(tile));
+        assertEquals(0,p.acquisitionPriority(tile));
+        // Strikes from real failures are not forgiven by a later partial answer.
+        for(int i=0;i<DhSessionPolicy.MAX_REJECTED_ATTEMPTS-1;i++)p.cooldown(tile,300);
+        p.describedInPart(tile,400,true);assertEquals(1,p.acquisitionPriority(tile));assertFalse(p.retryExhausted(tile));
+        p.cooldown(tile,500);assertTrue(p.retryExhausted(tile));
+    }
     @Test void emptyGenerationRetriesUseTheRejectionBudgetInsteadOfBecomingUntouchedAgain() {
         var p=new DhSessionPolicy();var tile=new DhPosition(6,1,1);
         p.absent(tile,0,true);assertEquals(0,p.acquisitionPriority(tile));

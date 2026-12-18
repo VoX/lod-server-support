@@ -84,6 +84,16 @@ public final class DhSessionPolicy {
         put(p, new Receipt(timestamp(p),acceptedAt(p), generationAllowed ? now+2_000_000_000L : Long.MAX_VALUE,
                 generationAllowed,snapshot(p),held(p) || !generationAllowed,failures(p),!generationAllowed,false));
     }
+    /**
+     * A synchronization reply described part of the tile and every chunk it described was
+     * written. That is an answer, so it takes no strike; what it left out needs generation,
+     * as frontier work, or parks while generation is out of reach. The tile no longer
+     * matches a whole snapshot (part of it is newer), so the next request asks for full data.
+     */
+    public void describedInPart(DhPosition p, long now, boolean generationAllowed) {
+        put(p, new Receipt(0, acceptedAt(p), generationAllowed ? now+2_000_000_000L : Long.MAX_VALUE,
+                generationAllowed, false, !generationAllowed, failures(p), !generationAllowed, false));
+    }
     /** Unpark only missing, reachable generation work, never a rejected or successful held snapshot. */
     public void reconcileGeneration(DhPosition p, boolean reachable, long now) {
         var r=receipts.get(p);
