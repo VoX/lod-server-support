@@ -292,6 +292,9 @@ public class PaperCommands implements CommandExecutor, TabCompleter {
         // The time limit on serving loaded chunks from memory. Absent until it has acted.
         String loadedServes = service.probeDiagLineOrNull();
         if (loadedServes != null) sender.sendMessage(loadedServes);
+        // Loaded chunks serialized for a request, and requests that reused one. Absent until there was one.
+        String sharedServes = service.sharedServesDiagLineOrNull();
+        if (sharedServes != null) sender.sendMessage(sharedServes);
         // Failures the mod survived and counted. Absent when there were none.
         String recovered = dev.vox.lss.common.FaultCounters.global().diagLine();
         if (!recovered.isEmpty()) sender.sendMessage(recovered);
