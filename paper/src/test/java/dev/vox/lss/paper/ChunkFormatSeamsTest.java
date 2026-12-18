@@ -309,6 +309,54 @@ class ChunkFormatSeamsTest {
         }
     }
 
+    /**
+     * The other half of the upgraded-chunk rule: nothing THIS Minecraft writes below FULL
+     * is served. Every chunk status in the game's own registry, FULL aside, under either
+     * spelling of the key: alone; with the entry a world from before 1.18 carries
+     * ({@code below_zero_retrogen}, targeting full); and with a stranger's root
+     * {@code retrogen} of exactly the upgrade's form plus {@code noise_biomes} in the
+     * section. The rule asks for the status first, so only the status
+     * {@code noise_biomes} with that entry is served, and only a game from 26.4 on has
+     * that status at all.
+     */
+    @Test
+    void noUnfinishedStatusOfThisMinecraftIsServed() {
+        var names = BIOMES.subList(0, 2);
+        int[] cells = new int[64];
+        for (int i = 0; i < 64; i++) cells[i] = i % 2;
+        var registry = net.minecraft.core.registries.BuiltInRegistries.CHUNK_STATUS;
+        int statuses = 0;
+        for (var status : registry) {
+            if (status == net.minecraft.world.level.chunk.status.ChunkStatus.FULL) continue;
+            String name = registry.getKey(status).toString();
+            boolean theUpgradesOwnState = name.equals("minecraft:noise_biomes");
+            for (String key : new String[] {"Status", "status"}) {
+                for (boolean transcode : new boolean[] {true, false}) {
+                    String what = name + " under " + key + " (transcode " + transcode + ")";
+                    assertNull(serve(chunk(key, name, section(0, biomes(names, cells))), transcode), what);
+
+                    var before118 = chunk(key, name, section(0, biomes(names, cells)));
+                    var belowZero = new CompoundTag();
+                    belowZero.putString("target_status", "minecraft:full");
+                    before118.put("below_zero_retrogen", belowZero);
+                    assertNull(serve(before118, transcode), what + " with below_zero_retrogen");
+
+                    var section = section(0, biomes(names, cells));
+                    section.put("noise_biomes", biomes(names, cells));
+                    var withAStrangersEntry = chunk(key, name, section);
+                    withAStrangersEntry.put("retrogen", retrogen("minecraft:full", "minecraft:biomes"));
+                    if (theUpgradesOwnState) {
+                        assertNotNull(serve(withAStrangersEntry, transcode), what + ": the state the upgrade leaves");
+                    } else {
+                        assertNull(serve(withAStrangersEntry, transcode), what + " with a stranger's retrogen");
+                    }
+                }
+            }
+            statuses++;
+        }
+        assertTrue(statuses >= 8, "this game's statuses below full: " + statuses);
+    }
+
     @Test
     void theLinesOwnSpellingDecidesWhereAChunkHoldsBoth() {
         // No Minecraft writes both. A chunk that holds both was written by this line's
