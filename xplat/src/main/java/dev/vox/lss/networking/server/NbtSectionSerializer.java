@@ -418,12 +418,20 @@ final class NbtSectionSerializer {
         // last, and a chunk whose status is not found reads as "not generated" (a
         // generation ticket for terrain that is there). The line's own spelling first
         // (NativeSectionShape): where the game wrote its key, that key is the status,
-        // and a root string of the other name is not this line's to interpret. (What a
-        // 26.4 upgrade leaves in the VALUE, minecraft:noise_biomes with a retrogen
-        // target, is not handled here: per-version-surfaces.md, row 26.)
+        // and a root string of the other name is not this line's to interpret.
         var statusStr = chunkNbt.getStringOr(dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY, null);
         if (statusStr == null) statusStr = chunkNbt.getStringOr(dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY_OTHER, null);
-        if (statusStr == null || ChunkStatus.byName(statusStr) != ChunkStatus.FULL) return null;
+        if (statusStr == null) return null;
+        // One other status is finished terrain: a chunk that Minecraft 26.4 upgraded in
+        // place and has not loaded since (ChunkStatusNbt; after --forceUpgrade that is
+        // every chunk of the world, and none of them says FULL). Its blocks and light
+        // are untouched and its biomes are under noise_biomes, per 4x4x4 cell. Served
+        // like a FULL chunk; without this each one would go to generation.
+        String biomesKey = dev.vox.lss.common.wire.ChunkStatusNbt.SECTION_BIOMES_KEY;
+        if (ChunkStatus.byName(statusStr) != ChunkStatus.FULL) {
+            if (!finishedAwaitingBiomes(chunkNbt, statusStr)) return null;
+            biomesKey = dev.vox.lss.common.wire.ChunkStatusNbt.SECTION_NOISE_BIOMES_KEY;
+        }
 
         var scoped = scopedFor(registryAccess);
         var factory = scoped.factory();
@@ -461,16 +469,17 @@ final class NbtSectionSerializer {
             if (useNbtTranscode) {
                 fallback[0] = false;
                 result = transcodeSection(sectionTag, sectionY, scoped.biomeResolver(),
-                        maskEntry, blockLightData, skyLightData, fallback, usedHardError);
+                        maskEntry, blockLightData, skyLightData, fallback, usedHardError,
+                        biomesKey);
                 if (fallback[0]) {
                     result = parseSection(sectionTag, sectionY, blockStateCodec, biomeCodec,
                             factory, blockLightData, skyLightData, unparseable, usedHardError,
-                            scoped.biomeResolver());
+                            scoped.biomeResolver(), biomesKey);
                 }
             } else {
                 result = parseSection(sectionTag, sectionY, blockStateCodec, biomeCodec,
                         factory, blockLightData, skyLightData, unparseable, usedHardError,
-                        scoped.biomeResolver());
+                        scoped.biomeResolver(), biomesKey);
             }
             if (result != null) {
                 parsed.add(result);
@@ -653,6 +662,29 @@ final class NbtSectionSerializer {
     }
 
     /**
+     * True for a chunk whose status is not FULL and whose terrain is finished all the
+     * same: one that Minecraft 26.4's chunk fix took back to {@code noise_biomes} with a
+     * {@code retrogen} entry that targets {@code full} and re-runs the biome step only
+     * ({@link dev.vox.lss.common.wire.ChunkStatusNbt#finishedAwaitingBiomes}, which
+     * holds the rule and the evidence). Reads the root {@code retrogen} entry, which the
+     * selective root parse keeps for this.
+     */
+    private static boolean finishedAwaitingBiomes(CompoundTag chunkNbt, String statusStr) {
+        if (!dev.vox.lss.common.wire.ChunkStatusNbt.NOISE_BIOMES.equals(statusStr)) return false;
+        var retrogen = chunkNbt.getCompound("retrogen").orElse(null);
+        if (retrogen == null) return false;
+        java.util.List<String> rerun = null;
+        if (retrogen.get(dev.vox.lss.common.wire.ChunkStatusNbt.RETROGEN_RERUN_KEY) instanceof ListTag list) {
+            rerun = new java.util.ArrayList<>(list.size());
+            for (var step : list) rerun.add(step instanceof StringTag st ? st.value() : null);
+        }
+        return dev.vox.lss.common.wire.ChunkStatusNbt.finishedAwaitingBiomes(statusStr,
+                retrogen.getStringOr(dev.vox.lss.common.wire.ChunkStatusNbt.RETROGEN_TARGET_KEY, null),
+                retrogen.getBooleanOr(dev.vox.lss.common.wire.ChunkStatusNbt.RETROGEN_BELOW_ZERO_KEY, false),
+                rerun);
+    }
+
+    /**
      * The transcode descriptor pass: palette global ids via the memo, counts via a raw
      * bit-storage histogram, light presence — no containers, no codecs. Returns a
      * transcoded {@link ParsedSection}; or null with {@code fallback[0]} SET for shapes
@@ -665,7 +697,7 @@ final class NbtSectionSerializer {
     private static ParsedSection transcodeSection(CompoundTag sectionTag, int sectionY,
             BiomeIdResolver biomeResolver, XrayMaskManager.MaskEntry maskEntry,
             byte[] blockLightData, byte[] skyLightData, boolean[] fallback,
-            String[] usedHardError) {
+            String[] usedHardError, String biomesKey) {
 
         // ---- blocks: palette ids + the two count headers off the raw long array ----
         int blockBits = 0;
@@ -775,7 +807,7 @@ final class NbtSectionSerializer {
         int biomeBits = 0;
         int[] biomeIds = null;
         long[] biomeData = EMPTY_LONGS;
-        var biomesOpt = sectionTag.getCompound("biomes");
+        var biomesOpt = sectionTag.getCompound(biomesKey);
         if (biomesOpt.isPresent()) {
             var bt = biomesOpt.get();
             var palette = bt.getList("palette").orElse(null);
@@ -874,7 +906,7 @@ final class NbtSectionSerializer {
             Codec<PalettedContainerRO<Holder<Biome>>> biomeCodec,
             PalettedContainerFactory factory,
             byte[] blockLightData, byte[] skyLightData, int[] unparseable,
-            String[] usedHardError, BiomeIdResolver biomeResolver) {
+            String[] usedHardError, BiomeIdResolver biomeResolver, String biomesKey) {
 
         var blockStatesOpt = sectionTag.getCompound("block_states");
         PalettedContainer<BlockState> blockStates;
@@ -920,11 +952,11 @@ final class NbtSectionSerializer {
         }
 
         PalettedContainerRO<Holder<Biome>> biomes = null;
-        var optBiomes = sectionTag.getCompound("biomes");
+        var optBiomes = sectionTag.getCompound(biomesKey);
         if (optBiomes.isPresent()) {
             var biomesResult = biomeCodec.parse(NbtOps.INSTANCE, optBiomes.get());
             biomes = biomesResult.result().orElse(null);
-            if (biomes == null) biomes = otherFormBiomes(sectionTag, biomeCodec, biomeResolver, sectionY);
+            if (biomes == null) biomes = otherFormBiomes(sectionTag, biomeCodec, biomeResolver, sectionY, biomesKey);
         }
         if (biomes == null) {
             biomes = factory.createForBiomes();
@@ -960,8 +992,8 @@ final class NbtSectionSerializer {
      */
     private static PalettedContainerRO<Holder<Biome>> otherFormBiomes(
             CompoundTag sectionTag, Codec<PalettedContainerRO<Holder<Biome>>> biomeCodec,
-            BiomeIdResolver biomeResolver, int sectionY) {
-        if (!(sectionTag.get("biomes") instanceof CompoundTag bt)
+            BiomeIdResolver biomeResolver, int sectionY, String biomesKey) {
+        if (!(sectionTag.get(biomesKey) instanceof CompoundTag bt)
                 || !(bt.get("palette") instanceof ListTag palette) || palette.size() < 2) {
             return null;
         }
