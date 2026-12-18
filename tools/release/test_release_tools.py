@@ -109,6 +109,11 @@ class LineFacts(unittest.TestCase):
                              [('1.21.1', 'v0.22.0+mc1.21.1'), ('26.2', 'v0.22.0+mc26.2'), ('26.3', 'v0.22.0')])
             self.assertEqual(rc.release_lines('0.22.0', root, {'26.3', '1.21.1'}),
                              [('1.21.1', 'v0.22.0+mc1.21.1'), ('26.3', 'v0.22.0')])
+            # A line asked for by name that the map does not list is refused: skipped in
+            # silence, a three-line beta would tag two lines and report success.
+            with self.assertRaises(SystemExit) as refused:
+                rc.release_lines('0.22.0', root, {'26.3', '26.4'})
+            self.assertIn('26.4', str(refused.exception))
 
 
 class ReleaseSync(unittest.TestCase):
