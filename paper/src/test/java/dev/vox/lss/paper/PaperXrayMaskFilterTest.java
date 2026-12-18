@@ -610,6 +610,432 @@ class PaperXrayMaskFilterTest {
         assertTrue(masked > 200, "the rounds must mostly exercise the mask, masked " + masked + " of " + compared);
     }
 
+    // ---- the bulk mask against the cell-by-cell one ----
+
+    /** States for a palette of every form: {@link #statePool}'s terrain, air, fluid and
+     *  hidden ores, a third kind of air, a hidden block with 24 states, and blocks with
+     *  states by the hundred. */
+    private static List<BlockState> widePool() {
+        var pool = new java.util.ArrayList<BlockState>(statePool(0));
+        pool.add(Blocks.VOID_AIR.defaultBlockState());
+        pool.addAll(Blocks.CHEST.getStateDefinition().getPossibleStates());
+        pool.addAll(Blocks.OAK_STAIRS.getStateDefinition().getPossibleStates());
+        var many = Blocks.NOTE_BLOCK.getStateDefinition().getPossibleStates();
+        pool.addAll(many.subList(0, Math.min(many.size(), 520)));
+        return pool;
+    }
+
+    /** A container as the game holds one that it changed block by block: palette
+     *  entries in the order of the writes, never dropped. {@code stale} are written
+     *  first and overwritten, so the palette lists them and no cell holds them. */
+    private static PalettedContainer<BlockState> written(BlockState[] cells, List<BlockState> stale) {
+        var section = newSection();
+        for (int i = 0; i < stale.size(); i++) {
+            section.setBlockState(i & 15, i >> 8, (i >> 4) & 15, stale.get(i));
+        }
+        for (int i = 0; i < 4096; i++) section.setBlockState(i & 15, i >> 8, (i >> 4) & 15, cells[i]);
+        return section.getStates();
+    }
+
+    /** The same cells as a container read from disk: the palette is what the cells use,
+     *  in the order they first use it, and the storage as narrow as that allows. */
+    private static PalettedContainer<BlockState> reread(PalettedContainer<BlockState> states) {
+        return PalettedContainer.unpack(FACTORY.blockStatesStrategy(), states.pack(FACTORY.blockStatesStrategy()),
+                Blocks.AIR.defaultBlockState(), null).getOrThrow();
+    }
+
+    /** The same cells under a palette that lists some states twice, each cell on one of
+     *  its state's two ids: data vanilla does not write, and reads without complaint. */
+    private static PalettedContainer<BlockState> withDoubledEntries(BlockState[] cells, java.util.Random random) {
+        var entries = new java.util.ArrayList<BlockState>();
+        var idOf = new java.util.IdentityHashMap<BlockState, Integer>();
+        var secondIdOf = new java.util.IdentityHashMap<BlockState, Integer>();
+        int[] ids = new int[4096];
+        for (int i = 0; i < 4096; i++) {
+            BlockState state = cells[i];
+            Integer id = idOf.get(state);
+            if (id == null) {
+                id = entries.size();
+                entries.add(state);
+                idOf.put(state, id);
+                if (idOf.size() == 1 || random.nextInt(3) == 0) {
+                    secondIdOf.put(state, entries.size());
+                    entries.add(state);
+                }
+            }
+            Integer second = secondIdOf.get(state);
+            ids[i] = second != null && random.nextBoolean() ? second : id;
+        }
+        int bits = Math.max(4, net.minecraft.util.Mth.ceillog2(entries.size()));
+        long[] data = new net.minecraft.util.SimpleBitStorage(bits, 4096, ids).getRaw();
+        return PalettedContainer.unpack(FACTORY.blockStatesStrategy(),
+                new net.minecraft.world.level.chunk.PalettedContainerRO.PackedData<>(entries,
+                        java.util.Optional.of(java.util.stream.LongStream.of(data)), bits),
+                Blocks.AIR.defaultBlockState(), null).getOrThrow();
+    }
+
+    /** A rebuilt section as the serve paths write it: no section is built, the counts
+     *  that lead it are the mask's own. */
+    private static byte[] maskedBytes(PaperXrayMaskFilter.Masked masked, LevelChunkSection source) {
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            masked.write(buf, source.getBiomes());
+            byte[] out = new byte[buf.readableBytes()];
+            buf.readBytes(out);
+            return out;
+        } finally {
+            buf.release();
+        }
+    }
+
+    private static int entriesOf(PalettedContainer<BlockState> states) {
+        int[] n = new int[1];
+        states.forEachInPalette(state -> n[0]++);
+        return n[0];
+    }
+
+    /**
+     * The mask reads a section's storage in bulk and writes most of the result straight
+     * into the fresh container's (see {@code maskedStates}): long by long for a storage of
+     * 4 bits a cell, id by id up to 8 bits, and through {@code get} and {@code set} only
+     * for a global palette. All three must give, byte for byte, what the cell-by-cell
+     * way gives, and that must be what writing every cell gives ({@code referenceMask}).
+     *
+     * <p>What decides the bytes, and so what the sections here vary: how many states the
+     * result has (the palette changes form after 1, 16, 32, 64, 128 and 256, and from 17
+     * on vanilla renumbers it from the cells each time, so the place of the replacement
+     * among the entries depends on where its first cell is); the form of the source's
+     * palette, which stale entries widen (written block by block, as read from disk, with
+     * a state listed twice, global); where each state first occurs (noise, runs, layers,
+     * a dominant state that starts late); and the cutoff.
+     */
+    @Test
+    void bulkMaskMatchesTheCellByCellMask() {
+        var pool = widePool();
+        String[] hiddenIds = {"diamond_ore", "deepslate_diamond_ore", "iron_ore", "gold_ore", "redstone_ore",
+                "emerald_ore", "chest"};
+        var hiddenAnywhere = mask(2048, hiddenIds);
+        var hiddenStates = pool.stream().filter(hiddenAnywhere::contains).toList();
+        int[] wanted = {1, 2, 3, 5, 9, 15, 16, 17, 18, 24, 31, 32, 33, 34, 50, 63, 64, 65, 66, 100, 127, 128, 129,
+                130, 200, 255, 256, 257, 258, 300, 420};
+        int[] rebuiltBySourceBits = new int[33];
+        int[] rebuiltByResultBits = new int[33];
+        int rebuilt = 0, doubled = 0;
+        for (int round = 0; round < 3720; round++) {
+            var random = new java.util.Random(0xB01DL * 131 + round);
+            // The states: so many different ones, most rounds with hidden ones among them.
+            int want = wanted[round % wanted.length];
+            var chosen = new java.util.ArrayList<BlockState>();
+            var seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<BlockState, Boolean>());
+            if (random.nextInt(8) != 0) {
+                for (int i = 1 + random.nextInt(3); i > 0 && chosen.size() < want; i--) {
+                    BlockState state = hiddenStates.get(random.nextInt(hiddenStates.size()));
+                    if (seen.add(state)) chosen.add(state);
+                }
+            }
+            // Small palettes from the first 17 (terrain, air, fluid, ores), so that they
+            // look like sections and are not all note blocks.
+            var candidates = new java.util.ArrayList<BlockState>(want <= 12 ? pool.subList(0, 17) : pool);
+            java.util.Collections.shuffle(candidates, random);
+            for (int i = 0; chosen.size() < want && i < candidates.size(); i++) {
+                if (seen.add(candidates.get(i))) chosen.add(candidates.get(i));
+            }
+            java.util.Collections.shuffle(chosen, random);
+
+            // The cells.
+            BlockState[] cells = new BlockState[4096];
+            BlockState dominant = chosen.get(0);
+            int layout = random.nextInt(5);
+            int dominantShare = random.nextInt(3) == 0 ? 0 : 40 + random.nextInt(59);
+            int lateStart = layout == 3 ? random.nextInt(4096) : 0;
+            BlockState run = dominant;
+            int runLeft = 0;
+            for (int i = 0; i < 4096; i++) {
+                BlockState any = chosen.get(random.nextInt(chosen.size()));
+                cells[i] = switch (layout) {
+                    // Noise.
+                    case 0 -> random.nextInt(100) < dominantShare ? dominant : any;
+                    // Runs, some of them longs of one state.
+                    case 1 -> {
+                        if (runLeft-- <= 0) {
+                            run = random.nextInt(100) < dominantShare ? dominant : any;
+                            runLeft = random.nextInt(random.nextBoolean() ? 6 : 70);
+                        }
+                        yield run;
+                    }
+                    // Rows of 16 or layers of 256, the states in turn: late first cells.
+                    case 2 -> chosen.get((i >> (want > 16 ? 4 : 8)) % chosen.size());
+                    // A dominant state that starts late.
+                    case 3 -> i >= lateStart && random.nextInt(100) < 90 ? dominant
+                            : chosen.size() > 1 ? chosen.get(1 + random.nextInt(chosen.size() - 1)) : dominant;
+                    // One state nearly everywhere.
+                    default -> dominant;
+                };
+            }
+            // Every state somewhere, so that the count is the one asked for.
+            if (layout != 2) {
+                for (BlockState state : chosen) cells[random.nextInt(4096)] = state;
+            }
+
+            // The source container.
+            var stale = new java.util.ArrayList<BlockState>();
+            if (random.nextInt(4) == 0) {
+                stale.add(Blocks.EMERALD_ORE.defaultBlockState());
+                for (int i = random.nextInt(random.nextBoolean() ? 4 : 300); i > 0; i--) {
+                    stale.add(pool.get(random.nextInt(pool.size())));
+                }
+            }
+            int form = round % 4;
+            PalettedContainer<BlockState> states = written(cells, stale);
+            if (form == 2) states = reread(states);
+            if (form == 3) states = withDoubledEntries(cells, random);
+            var section = new LevelChunkSection(states, FACTORY.createForBiomes());
+
+            int sectionY = random.nextInt(8) - 4;
+            int cutoff = switch (random.nextInt(6)) {
+                case 0, 1 -> 2048;
+                case 2 -> (sectionY << 4) + 16;
+                case 3 -> sectionY << 4;
+                default -> (sectionY << 4) + 1 + random.nextInt(15);
+            };
+            var mask = cutoff == 2048 ? hiddenAnywhere : mask(cutoff, hiddenIds);
+            var kind = FallbackKind.values()[random.nextInt(FallbackKind.values().length)];
+            String what = "round " + round + " (" + chosen.size() + " states, layout " + layout + ", form " + form
+                    + ", source " + states.bitsPerEntry() + " bits and " + entriesOf(states) + " entries, sectionY "
+                    + sectionY + ", cutoff " + cutoff + ", " + kind + ")";
+
+            int[] replaced = new int[1];
+            int[] expectedReplaced = new int[1];
+            var actual = PaperXrayMaskFilter.mask(section, sectionY, mask, kind, FACTORY, replaced);
+            var expected = PaperXrayMaskFilter.maskCellByCell(section, sectionY, mask, kind, FACTORY, expectedReplaced);
+            assertEquals(expected != section, actual != section, what + ": whether the section is rebuilt");
+            // What serves: the masked states under the counts the mask made of them.
+            var served = PaperXrayMaskFilter.maskStates(section.getStates(), section.hasOnlyAir(), sectionY, mask, kind,
+                    FACTORY);
+            assertEquals(actual != section, served != null, what + ": whether the states are rebuilt");
+            if (actual == section) continue;
+            rebuilt++;
+            byte[] actualBytes = sectionBytes(actual);
+            assertArrayEquals(actualBytes, maskedBytes(served, section), what + ": the mask's own counts are"
+                    + " not the section constructor's");
+            assertEquals(actualBytes.length, served.serializedSize(section.getBiomes()), what + ": size");
+            assertEquals(replaced[0], served.replacedCells(), what + ": replaced cells, as served");
+            rebuiltBySourceBits[states.bitsPerEntry()]++;
+            rebuiltByResultBits[actual.getStates().bitsPerEntry()]++;
+            assertArrayEquals(sectionBytes(expected), sectionBytes(actual), what + ": masked bytes");
+            assertEquals(expectedReplaced[0], replaced[0], what + ": replaced cells");
+            if (form == 3) {
+                // The reference counts per palette entry, so a state listed twice is two
+                // smaller ones to it and its replacement may be another: no judge here.
+                doubled++;
+                continue;
+            }
+            int[] referenceReplaced = new int[1];
+            var reference = referenceMask(section, sectionY, mask, kind, referenceReplaced);
+            assertArrayEquals(sectionBytes(reference), sectionBytes(actual), what + ": against writing every cell");
+            assertEquals(referenceReplaced[0], replaced[0], what + ": replaced cells, against writing every cell");
+        }
+        // Every way in, and every form out, many times over.
+        assertTrue(rebuilt > 2500, "the rounds must mostly exercise the mask, rebuilt " + rebuilt);
+        assertTrue(doubled > 400, "sections with a state listed twice, rebuilt " + doubled);
+        for (int bits : new int[] {4, 5, 6, 7, 8}) {
+            assertTrue(rebuiltBySourceBits[bits] > 100, "sources of " + bits + " bits, rebuilt "
+                    + rebuiltBySourceBits[bits]);
+            assertTrue(rebuiltByResultBits[bits] > 100, "results of " + bits + " bits: "
+                    + rebuiltByResultBits[bits]);
+        }
+        assertTrue(rebuiltBySourceBits[0] > 10, "sources of one state, rebuilt " + rebuiltBySourceBits[0]);
+        assertTrue(rebuiltByResultBits[0] > 10, "results of one state: " + rebuiltByResultBits[0]);
+        int global = net.minecraft.util.Mth.ceillog2(Block.BLOCK_STATE_REGISTRY.size());
+        assertTrue(rebuiltBySourceBits[global] > 100, "sources with the global palette, rebuilt "
+                + rebuiltBySourceBits[global]);
+        assertTrue(rebuiltByResultBits[global] > 100, "results with the global palette: "
+                + rebuiltByResultBits[global]);
+    }
+
+    /**
+     * The one case where a source of 4 bits a cell gives a result of 5: all 16 entries
+     * in use and kept, and a replacement that is none of them (nothing in the section is
+     * a candidate, so it is the dimension's filler). The long-by-long way cannot write
+     * that and must hand over, and the 17th state makes vanilla renumber the palette.
+     */
+    @Test
+    void sixteenKeptStatesAndAFillerReplacement() {
+        var chest = Blocks.CHEST.getStateDefinition().getPossibleStates();
+        var cells = new BlockState[4096];
+        BlockState[] airs = {Blocks.AIR.defaultBlockState(), Blocks.CAVE_AIR.defaultBlockState(),
+                Blocks.VOID_AIR.defaultBlockState()};
+        for (int i = 0; i < 4096; i++) {
+            // Air below, 13 chest states above the cutoff: hidden, and kept.
+            cells[i] = i < 8 << 8 ? airs[(i >> 4) % 3] : chest.get((i >> 3) % 13);
+        }
+        for (boolean fromDisk : new boolean[] {false, true}) {
+            var states = written(cells, List.of());
+            if (fromDisk) states = reread(states);
+            assertEquals(4, states.bitsPerEntry());
+            assertEquals(16, entriesOf(states));
+            var section = new LevelChunkSection(states, FACTORY.createForBiomes());
+            // sectionY 0, cutoff 4: the chests (y 8 and up) stay, and there is one ore
+            // under the cutoff in the second round.
+            for (boolean oreBelow : new boolean[] {false, true}) {
+                if (oreBelow) section.setBlockState(5, 1, 5, chest.get(0));
+                var mask = mask(4, "chest");
+                int[] replaced = new int[1];
+                int[] referenceReplaced = new int[1];
+                var actual = PaperXrayMaskFilter.mask(section, 0, mask, FallbackKind.OVERWORLD, FACTORY, replaced);
+                var reference = referenceMask(section, 0, mask, FallbackKind.OVERWORLD, referenceReplaced);
+                assertNotSame(section, actual);
+                assertEquals(5, actual.getStates().bitsPerEntry(), "16 kept states and the filler: 17");
+                assertEquals(17, entriesOf(actual.getStates()));
+                assertArrayEquals(sectionBytes(reference), sectionBytes(actual),
+                        "masked bytes (from disk " + fromDisk + ", ore below " + oreBelow + ")");
+                assertEquals(oreBelow ? 1 : 0, replaced[0]);
+                assertEquals(referenceReplaced[0], replaced[0]);
+            }
+        }
+    }
+
+    /**
+     * The widest handover: a source of 8 bits a cell with all 256 entries in use and kept,
+     * and a replacement that is none of them. The 257th state takes vanilla to the global
+     * palette, where a cell holds a registry id: the cells already stored must be written
+     * again at that width, and the replacement learned again as its registry id. The random
+     * test cannot reach this (its state pool never fills 256 entries with air as the only
+     * thing that is not hidden; its global results all come from global sources, which the
+     * cell-by-cell way serves), so it stands here (review, 2026-12-18).
+     */
+    @Test
+    void twoHundredFiftySixKeptStatesAndAFillerReplacement() {
+        var notes = Blocks.NOTE_BLOCK.getStateDefinition().getPossibleStates();
+        assertTrue(notes.size() >= 253, "premise: enough states of one hidden block");
+        var cells = new BlockState[4096];
+        BlockState[] airs = {Blocks.AIR.defaultBlockState(), Blocks.CAVE_AIR.defaultBlockState(),
+                Blocks.VOID_AIR.defaultBlockState()};
+        for (int i = 0; i < 4096; i++) {
+            // Air below, 253 note-block states above the cutoff: hidden, and kept.
+            cells[i] = i < 4 << 8 ? airs[(i >> 4) % 3] : notes.get((i >> 3) % 253);
+        }
+        for (boolean fromDisk : new boolean[] {false, true}) {
+            var states = written(cells, List.of());
+            if (fromDisk) states = reread(states);
+            assertEquals(8, states.bitsPerEntry());
+            assertEquals(256, entriesOf(states));
+            var section = new LevelChunkSection(states, FACTORY.createForBiomes());
+            // sectionY 0, cutoff 4: the note blocks (y 4 and up) stay, and there is one of
+            // them under the cutoff in the second round.
+            for (boolean hiddenBelow : new boolean[] {false, true}) {
+                if (hiddenBelow) section.setBlockState(5, 1, 5, notes.get(0));
+                var mask = mask(4, "note_block");
+                int[] replaced = new int[1];
+                int[] referenceReplaced = new int[1];
+                var actual = PaperXrayMaskFilter.mask(section, 0, mask, FallbackKind.OVERWORLD, FACTORY, replaced);
+                var reference = referenceMask(section, 0, mask, FallbackKind.OVERWORLD, referenceReplaced);
+                assertNotSame(section, actual);
+                assertTrue(actual.getStates().bitsPerEntry() > 8,
+                        "256 kept states and the filler: 257, past the widest palette (" + actual.getStates().bitsPerEntry() + " bits)");
+                assertEquals(reference.getStates().bitsPerEntry(), actual.getStates().bitsPerEntry());
+                assertArrayEquals(sectionBytes(reference), sectionBytes(actual),
+                        "masked bytes (from disk " + fromDisk + ", hidden below " + hiddenBelow + ")");
+                assertEquals(hiddenBelow ? 1 : 0, replaced[0]);
+                assertEquals(referenceReplaced[0], replaced[0]);
+                // And through the way the serve paths take: the states and the two counts.
+                var served = PaperXrayMaskFilter.maskStates(section.getStates(), section.hasOnlyAir(), 0, mask, FallbackKind.OVERWORLD, FACTORY);
+                assertNotNull(served);
+                var rebuilt = new LevelChunkSection(served.states(), FACTORY.createForBiomes());
+                assertArrayEquals(sectionBytes(reference), sectionBytes(rebuilt));
+            }
+        }
+    }
+
+    /**
+     * The serve paths build no section out of the masked states, so nothing counts the
+     * blocks and the fluids for the header that leads a section on the wire: the mask
+     * hands the two counts over ({@code Masked}). They must be the counts of the MASKED
+     * states, as {@code LevelChunkSection}'s constructor makes them, and here as counted
+     * cell by cell. The shapes are those where a count goes wrong if it is the source's,
+     * adjusted: a hidden block that holds water (its fluid goes with it), a replacement
+     * that is a fluid (one comes with every replaced cell), both under a cutoff through
+     * the section, and a global palette, whose counts come another way.
+     */
+    @Test
+    void maskedCountsAreTheSectionConstructors() {
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        BlockState water = Blocks.WATER.defaultBlockState();
+        BlockState wetChest = Blocks.CHEST.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true);
+        BlockState dryChest = Blocks.CHEST.defaultBlockState();
+        BlockState ore = Blocks.DIAMOND_ORE.defaultBlockState();
+        var many = Blocks.NOTE_BLOCK.getStateDefinition().getPossibleStates();
+        record Case(String name, BlockState[] cells, int sectionY, int cutoff, int nonEmpty, int fluid, int replaced) {}
+        var cases = new java.util.ArrayList<Case>();
+        {
+            // Stone, 64 waterlogged chests, 64 dry ones, a layer of air, a layer of water.
+            var cells = new BlockState[4096];
+            for (int i = 0; i < 4096; i++) {
+                cells[i] = i < 64 ? wetChest : i < 128 ? dryChest : i >= 15 << 8 ? Blocks.AIR.defaultBlockState()
+                        : i >= 14 << 8 ? water : stone;
+            }
+            cases.add(new Case("a waterlogged hidden block", cells, 0, 2048, 4096 - 256, 256, 128));
+            // The same under a cutoff at y 0 of a section at 0: one layer is under it, and
+            // both kinds of chest are wholly in that layer.
+            cases.add(new Case("the same, cutoff after one layer", cells, 0, 1, 4096 - 256, 256, 128));
+        }
+        {
+            // Water with ores in it: the replacement is water.
+            var cells = new BlockState[4096];
+            for (int i = 0; i < 4096; i++) cells[i] = i % 9 == 0 ? ore : i % 50 == 1 ? stone : water;
+            int ores = 0, stones = 0;
+            for (BlockState cell : cells) {
+                if (cell == ore) ores++;
+                if (cell == stone) stones++;
+            }
+            cases.add(new Case("a replacement that is a fluid", cells, 1, 2048, 4096, 4096 - stones, ores));
+            // Cutoff 24 in the section from 16: 8 layers masked, the ores above it stay.
+            int oresBelow = 0;
+            for (int i = 0; i < 8 << 8; i++) {
+                if (cells[i] == ore) oresBelow++;
+            }
+            cases.add(new Case("the same, cutoff through the section", cells, 1, 24, 4096,
+                    4096 - stones - (ores - oresBelow), oresBelow));
+        }
+        {
+            // More than 256 states (a global palette), with waterlogged chests and water.
+            var cells = new BlockState[4096];
+            for (int i = 0; i < 4096; i++) {
+                cells[i] = i < 300 ? many.get(i) : i < 400 ? wetChest : i < 500 ? water : stone;
+            }
+            cases.add(new Case("a global palette", cells, 0, 2048, 4096, 100, 100));
+        }
+        var mask2048 = mask(2048, "chest", "diamond_ore");
+        for (Case c : cases) {
+            for (boolean fromDisk : new boolean[] {false, true}) {
+                String what = c.name() + (fromDisk ? ", as read from disk" : ", as written");
+                var states = written(c.cells(), List.of());
+                if (fromDisk) states = reread(states);
+                var section = new LevelChunkSection(states, FACTORY.createForBiomes());
+                var mask = c.cutoff() == 2048 ? mask2048 : mask(c.cutoff(), "chest", "diamond_ore");
+                var served = PaperXrayMaskFilter.maskStates(states, section.hasOnlyAir(), c.sectionY(), mask,
+                        FallbackKind.OVERWORLD, FACTORY);
+                assertNotNull(served, what);
+                // Counted here, cell by cell, by the rule of the section's own count.
+                int nonEmpty = 0, fluid = 0;
+                for (int i = 0; i < 4096; i++) {
+                    BlockState state = served.states().get(i & 15, i >> 8, (i >> 4) & 15);
+                    if (state.isAir()) continue;
+                    nonEmpty++;
+                    if (!state.getFluidState().isEmpty()) fluid++;
+                }
+                assertEquals(nonEmpty, served.nonEmptyCount(), what + ": blocks");
+                assertEquals(fluid, served.fluidCount(), what + ": fluids");
+                assertEquals(c.nonEmpty(), served.nonEmptyCount(), what + ": blocks, as the case says");
+                assertEquals(c.fluid(), served.fluidCount(), what + ": fluids, as the case says");
+                assertEquals(c.replaced(), served.replacedCells(), what + ": replaced cells");
+                var built = PaperXrayMaskFilter.mask(section, c.sectionY(), mask, FallbackKind.OVERWORLD, FACTORY);
+                assertArrayEquals(sectionBytes(built), maskedBytes(served, section), what + ": against a section"
+                        + " built of the masked states");
+            }
+        }
+    }
+
     private static final String GOLDEN_DIR = "src/test/resources/nbt-corpus";
 
     private static boolean regenGoldens() {

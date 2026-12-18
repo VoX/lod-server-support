@@ -292,25 +292,27 @@ public final class SectionSerializer {
 
         for (var info : includedSections) {
             var section = sections[info.index];
-            if (maskEntry != null) {
-                // Masking INSIDE the choke point: every serve of a loaded chunk (probe and
-                // generation) sees identical masked content by construction.
-                int[] replacedCells = new int[1];
-                var masked = XrayMaskFilter.mask(section, info.sectionY,
-                        maskEntry.mask(), maskEntry.kind(), maskFactory, replacedCells);
-                if (masked != section) {
-                    section = masked;
-                    // Count only when cells were actually hidden — a stale-palette
-                    // rebuild (mined-out ore still listed) swaps for the prune only.
-                    if (replacedCells[0] > 0) {
-                        var manager = XrayMaskManager.current();
-                        if (manager != null) manager.countMaskedSection();
-                    }
-                }
-            }
+            // Masking INSIDE the choke point: every serve of a loaded chunk (probe and
+            // generation) sees identical masked content by construction. Null: the
+            // section is served as it is.
+            XrayMaskFilter.Masked masked = maskEntry == null ? null
+                    : XrayMaskFilter.maskStates(section.getStates(), section.hasOnlyAir(), info.sectionY,
+                            maskEntry.mask(), maskEntry.kind(), maskFactory);
 
             buf.writeByte(info.sectionY);
-            section.write(buf);
+            if (masked != null) {
+                // Count only when cells were actually hidden — a stale-palette
+                // rebuild (mined-out ore still listed) swaps for the prune only.
+                if (masked.replacedCells() > 0) {
+                    var manager = XrayMaskManager.current();
+                    if (manager != null) manager.countMaskedSection();
+                }
+                // The masked states under their own header, and the section's biomes:
+                // what a section built of the two would write.
+                masked.write(buf, section.getBiomes());
+            } else {
+                section.write(buf);
+            }
 
             // Block light (cached from pass 1)
             buf.writeBoolean(info.hasBlockLight);

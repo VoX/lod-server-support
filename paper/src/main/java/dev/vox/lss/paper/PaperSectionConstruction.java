@@ -26,20 +26,6 @@ final class PaperSectionConstruction {
     }
 
     /**
-     * A section from parsed containers (the NBT serializer's object path). Unpack always
-     * returns the mutable container, so the instanceof matches for parsed AND default
-     * biomes (the pre-headless code had the same shape); the factory fallback covers the
-     * declared-RO case.
-     */
-    static LevelChunkSection fromContainers(PalettedContainer<BlockState> states,
-                                            PalettedContainerRO<Holder<Biome>> biomes,
-                                            PalettedContainerFactory factory) {
-        return biomes instanceof PalettedContainer<Holder<Biome>> biomeContainer
-                ? new LevelChunkSection(states, biomeContainer)
-                : new LevelChunkSection(states, factory.createForBiomes());
-    }
-
-    /**
      * A section reusing {@code biomes} BY REFERENCE with replaced states (the mask
      * filter's rebuild). Never a default-biome fallback here: a masked section must keep
      * its real biomes, so a non-mutable container is a loud failure, not a rebuild.
