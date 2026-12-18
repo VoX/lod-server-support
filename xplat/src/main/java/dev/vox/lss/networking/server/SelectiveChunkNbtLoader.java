@@ -49,8 +49,11 @@ final class SelectiveChunkNbtLoader {
     /** The serializer's complete consumed root-key set (plan-audited: both platforms'
      *  serializers read exactly these; minSectionY/maxSectionY come from the level).
      *  The chunk status has two spellings, "status" from Minecraft 26.4 and "Status"
-     *  before; a chunk holds one of them, and the serializer reads both on every line. */
-    static final Set<String> ROOT_KEY_WHITELIST = Set.of("status", "Status", "sections");
+     *  before; the serializer reads both on every line (the line's own first), so both
+     *  are kept, named by the same line data the serializers read them by. */
+    static final Set<String> ROOT_KEY_WHITELIST = Set.of(
+            dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY,
+            dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY_OTHER, "sections");
 
     static CompoundTag load(DataInput input) throws IOException {
         var accounter = NbtAccounter.unlimitedHeap();

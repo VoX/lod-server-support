@@ -413,12 +413,16 @@ final class NbtSectionSerializer {
                                     int minSectionY, int maxSectionY, boolean useNbtTranscode,
                                     ColumnDecodeNotes notes) {
         // The root status key is "status" from Minecraft 26.4 (its chunk fix renames it)
-        // and "Status" before. Every line reads both, the new spelling first: this path
-        // reads region files without the DataFixer, so a world holds chunks of whichever
-        // version saved them last, and a chunk whose status is not found reads as "not
-        // generated" (a generation ticket for terrain that is there).
-        var statusStr = chunkNbt.getStringOr("status", null);
-        if (statusStr == null) statusStr = chunkNbt.getStringOr("Status", null);
+        // and "Status" before. Every line reads both: this path reads region files
+        // without the DataFixer, so a world holds chunks of whichever version saved them
+        // last, and a chunk whose status is not found reads as "not generated" (a
+        // generation ticket for terrain that is there). The line's own spelling first
+        // (NativeSectionShape): where the game wrote its key, that key is the status,
+        // and a root string of the other name is not this line's to interpret. (What a
+        // 26.4 upgrade leaves in the VALUE, minecraft:noise_biomes with a retrogen
+        // target, is not handled here: per-version-surfaces.md, row 26.)
+        var statusStr = chunkNbt.getStringOr(dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY, null);
+        if (statusStr == null) statusStr = chunkNbt.getStringOr(dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY_OTHER, null);
         if (statusStr == null || ChunkStatus.byName(statusStr) != ChunkStatus.FULL) return null;
 
         var scoped = scopedFor(registryAccess);

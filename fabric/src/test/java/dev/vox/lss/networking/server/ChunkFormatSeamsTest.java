@@ -2,6 +2,7 @@ package dev.vox.lss.networking.server;
 
 import com.mojang.serialization.Lifecycle;
 import dev.vox.lss.common.FaultCounters;
+import dev.vox.lss.common.wire.NativeSectionShape;
 import dev.vox.lss.common.wire.WireSectionCursor;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.MappedRegistry;
@@ -18,6 +19,8 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.PalettedContainerFactory;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.chunk.storage.SerializableChunkData;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -242,15 +245,44 @@ class ChunkFormatSeamsTest {
     }
 
     @Test
-    void theNewSpellingDecidesWhereAChunkHoldsBoth() {
-        // No version writes both. If a tool ever does, the key the newer game reads wins.
+    void theLinesOwnSpellingDecidesWhereAChunkHoldsBoth() {
+        // No Minecraft writes both. A chunk that holds both was written by this line's
+        // game and then given a root string of the other name by a mod or a tool (or the
+        // other way round): the key this line's game reads is the chunk's status, and
+        // the other one is not LSS's to interpret. Reading the other spelling first
+        // would send a finished chunk to generation because of a stranger's tag.
+        String own = NativeSectionShape.CHUNK_STATUS_KEY;
+        String other = NativeSectionShape.CHUNK_STATUS_KEY_OTHER;
+        assertEquals(java.util.Set.of("Status", "status"), java.util.Set.of(own, other));
         var biomes = paletteOnly(List.of(BIOMES.get(3)));
-        var finished = chunk("status", "minecraft:full", section(0, biomes));
-        finished.putString("Status", "minecraft:features");
-        assertNotNull(serve(finished, true));
-        var unfinished = chunk("status", "minecraft:features", section(0, biomes));
-        unfinished.putString("Status", "minecraft:full");
-        assertNull(serve(unfinished, true));
+        for (boolean transcode : new boolean[] {true, false}) {
+            var finished = chunk(own, "minecraft:full", section(0, biomes));
+            finished.putString(other, "minecraft:features");
+            assertNotNull(serve(finished, transcode), own + " says finished; " + other + " is not asked");
+            assertArrayEquals(serve(chunk(own, "minecraft:full", section(0, biomes)), transcode),
+                    serve(finished, transcode));
+            var foreign = chunk(own, "minecraft:full", section(0, biomes));
+            foreign.putString(other, "anything a mod might keep there");
+            assertNotNull(serve(foreign, transcode));
+            var unfinished = chunk(own, "minecraft:features", section(0, biomes));
+            unfinished.putString(other, "minecraft:full");
+            assertNull(serve(unfinished, transcode), own + " says unfinished");
+        }
+    }
+
+    @Test
+    void theLinesOwnSpellingIsTheOneItsMinecraftReads() {
+        // The pair is line data (NativeSectionShape). What holds it to the line is the
+        // game: its own reader of a saved chunk's status finds the status under the
+        // line's key and under no other. A port that leaves the two the wrong way round
+        // is red here, on its own Minecraft.
+        var own = new CompoundTag();
+        own.putString(NativeSectionShape.CHUNK_STATUS_KEY, "minecraft:full");
+        assertEquals(ChunkStatus.FULL, SerializableChunkData.getChunkStatusFromTag(own));
+        var other = new CompoundTag();
+        other.putString(NativeSectionShape.CHUNK_STATUS_KEY_OTHER, "minecraft:full");
+        assertEquals(ChunkStatus.EMPTY, SerializableChunkData.getChunkStatusFromTag(other),
+                "this Minecraft does not read the other spelling");
     }
 
     @Test

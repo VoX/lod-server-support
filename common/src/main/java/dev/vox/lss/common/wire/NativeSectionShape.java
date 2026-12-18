@@ -122,4 +122,24 @@ public final class NativeSectionShape {
      *  Their overloads without it use this, so a line's code never names a shape. */
     public static final BiomeShape NATIVE_BIOMES =
             new BiomeShape(NATIVE_BIOME_ENTRIES, NATIVE_BIOME_PALETTE_MAX_BITS);
+
+    /**
+     * LINE-level, and no part of the section layout (it is kept here because this is
+     * the file a port edits): the root key under which THIS line's Minecraft saves a
+     * chunk's status. {@code Status} up to 26.3; {@code status} from 26.4, whose chunk
+     * fix renames it. Both NBT serializers read this key first and
+     * {@link #CHUNK_STATUS_KEY_OTHER} only where it is absent, and the selective root
+     * parse keeps both. The line's own key comes first so that a chunk this line's game
+     * wrote is judged by the key the game itself reads: on a line that never writes the
+     * other spelling, a root string of that name is somebody else's, and must not make a
+     * finished chunk look unfinished.
+     */
+    public static final String CHUNK_STATUS_KEY = "Status";
+
+    /**
+     * The status key of the lines on the other side of the 26.4 rename: read only where
+     * {@link #CHUNK_STATUS_KEY} is absent. Region files are read without the DataFixer,
+     * so a world holds chunks of whichever version saved them last.
+     */
+    public static final String CHUNK_STATUS_KEY_OTHER = "status";
 }
