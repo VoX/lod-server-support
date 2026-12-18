@@ -642,6 +642,11 @@ public class RequestProcessingService {
                 gateCapacity));
 
         this.offThreadProcessor.start();
+        // Off the server thread, before the first in-memory serve needs them (StartupWarmUp).
+        dev.vox.lss.common.processing.StartupWarmUp.start("the block-state name table", () -> {
+            IdentityTables.blockIdentities();
+            IdentityTables.blockIdsByIdentity();
+        });
 
         this.dirtyBroadcaster = new DirtyColumnBroadcaster(
                 server, this.players, this.offThreadProcessor, this.dirtyTracker);
