@@ -63,7 +63,11 @@ class SettingsProblemWiringContractTest {
         // build's admin node. A second definition of "admin" would tell people who cannot run
         // the command to run it.
         String commands = source("xplat/src/main/java/dev/vox/lss/networking/server/LSSServerCommands.java");
-        assertTrue(commands.contains(".requires(LSSServerCommands::permissionLevelAllows)"));
+        // One gate for the command and for the chat line: the command requires the
+        // permission check itself (a bare predicate is refused by Minecraft 26.4's command
+        // tree), and the audience test asks the same check.
+        assertTrue(commands.contains(".requires(GAMEMASTER)"));
+        assertTrue(commands.contains("return GAMEMASTER.test(source);"));
         assertTrue(commands.contains("mayRunServerCommand(player, permissionLevelAllows(player.createCommandSourceStack()))"));
         assertTrue(source("sponge/src/main/java/dev/vox/lss/platform/SpongeLoaderServices.java")
                 .contains(".hasPermission(dev.vox.lss.common.Brand.lowerShortName() + \".admin\")"));
