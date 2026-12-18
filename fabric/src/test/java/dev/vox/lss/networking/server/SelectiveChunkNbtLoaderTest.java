@@ -96,8 +96,8 @@ class SelectiveChunkNbtLoaderTest {
         var f = full(bytes);
         assertEquals(f.get("Status"), s.get("Status"));
         assertEquals(f.get("sections"), s.get("sections"));
-        assertEquals(SelectiveChunkNbtLoader.ROOT_KEY_WHITELIST, s.getAllKeys(),
-                "the sparse tag must hold exactly the whitelisted keys");
+        assertEquals(java.util.Set.of("Status", "sections"), s.getAllKeys(),
+                "the sparse tag must hold exactly the whitelisted keys the chunk has");
         // Serializer byte-equality FOLLOWS from the two asserts above plus the
         // whitelist-drift pin below: serializeChunkNbt is a pure function of exactly
         // {Status, sections} (the pin proves that is all it reads), and both parses
@@ -141,7 +141,7 @@ class SelectiveChunkNbtLoaderTest {
             assertEquals(expectedSections, s.get("sections"), "round " + round);
             assertEquals(f.get("Status"), s.get("Status"));
             assertEquals(f.get("sections"), s.get("sections"));
-            assertEquals(SelectiveChunkNbtLoader.ROOT_KEY_WHITELIST, s.getAllKeys());
+            assertEquals(java.util.Set.of("Status", "sections"), s.getAllKeys());
         }
         // Directed extremes the shuffle may not hit: sections FIRST / Status LAST, and
         // both whitelisted keys adjacent after a skipped array-carrying subtree.
@@ -320,6 +320,20 @@ class SelectiveChunkNbtLoaderTest {
             found.add(m.group(1));
         }
         assertFalse(found.isEmpty(), "the regex must find the serializer's root accessors");
+        // The status key has two spellings and is named by line data (the line's own
+        // first): an accessor whose key is not a string literal must name one of those
+        // two constants, and nothing else. Their values join the literal keys.
+        var named = Pattern.compile("chunkNbt\\.(?:get|contains)\\w*\\(\\s*([^\"\\s,)][^,)]*)").matcher(serializer);
+        var constants = new java.util.HashSet<String>();
+        while (named.find()) {
+            constants.add(named.group(1).strip());
+        }
+        assertEquals(java.util.Set.of(
+                        "dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY",
+                        "dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY_OTHER"),
+                constants, "root accessors that name their key by constant");
+        found.add(dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY);
+        found.add(dev.vox.lss.common.wire.NativeSectionShape.CHUNK_STATUS_KEY_OTHER);
         assertTrue(SelectiveChunkNbtLoader.ROOT_KEY_WHITELIST.containsAll(found),
                 "serializer root keys " + found + " must all be whitelisted");
         // Hardening (review B4-6): the regex only sees `chunkNbt.<accessor>("...")` —
