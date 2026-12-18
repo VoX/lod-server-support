@@ -30,17 +30,6 @@ public final class SectionConstruction {
     }
 
     /**
-     * A section from parsed containers (the NBT serializers' object path). {@code factory}
-     * is unused on this line — the 26.x ctor accepts the read-only view — but the Paper
-     * twin needs it for its non-mutable-biomes fallback, and the twins keep one signature.
-     */
-    public static LevelChunkSection fromContainers(PalettedContainer<BlockState> states,
-                                                   PalettedContainerRO<Holder<Biome>> biomes,
-                                                   PalettedContainerFactory factory) {
-        return new LevelChunkSection(states, biomes);
-    }
-
-    /**
      * A section reusing {@code biomes} BY REFERENCE with replaced states (the mask
      * filters' rebuild). Biomes must be the concrete mutable container — unreachable
      * otherwise on live and codecRO-parsed sections alike; the check exists because

@@ -202,7 +202,8 @@ public final class XrayMaskFilter {
      * with it, and a replacement that is a fluid brings one (the fluid gotcha cuts both
      * ways). They are what {@code LevelChunkSection}'s constructor counts out of the same
      * states ({@code maskedCountsAreTheSectionConstructors}), without its pass over 4096
-     * cells.
+     * cells, which was half of what a masked section cost once the mask itself was fast.
+     * Live and disk serves both come through here, so their bytes stay the same.
      */
     public static Masked maskStates(PalettedContainer<BlockState> states, boolean hasOnlyAir, int sectionY,
                                     MaskSet mask, FallbackKind kind, PalettedContainerFactory factory) {
@@ -213,7 +214,8 @@ public final class XrayMaskFilter {
     /**
      * {@link #maskStates} for a caller that wants a section: the section itself when
      * untouched, or a new one with the masked states and the source's biomes (by
-     * reference). The section constructor counts the blocks again, to the same counts.
+     * reference). The section constructor counts the blocks again, so nothing that
+     * serves goes this way; the tests do.
      */
     public static LevelChunkSection mask(LevelChunkSection section, int sectionY, MaskSet mask, FallbackKind kind,
                                           PalettedContainerFactory factory) {
