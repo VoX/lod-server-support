@@ -1007,7 +1007,16 @@ public final class DhClientSession {
                         if (DhVoxyBridge.backlog() > INGEST_GATE || worker.getQueue().size() > 4)
                             return new PushPlan(PushAdmission.PRESSURE, List.of(), false, 0, 0);
                         boolean had = policy.hasSnapshot(p); long previous = policy.timestamp(p), acceptedBefore = policy.acceptedAt(p);
-                        if (!had) policy.invalidate(p);
+                        if (!had) {
+                            policy.invalidate(p);
+                            // The tile is not left without a receipt while this update is decoded
+                            // and written: the scan this very admission wakes would take it for
+                            // terrain never asked for and fetch the whole tile at once, ahead of
+                            // everything, and the refetch scheduled after the write would then
+                            // fetch it again. It waits as a refetch from here on; what the write
+                            // finds confirms that below, or replaces it.
+                            policy.refetchAfterPush(p, System.nanoTime(), acceptedBefore);
+                        }
                         nextScanAt = 0;
                         return new PushPlan(PushAdmission.APPLY, cancelPending(p), had, previous, acceptedBefore);
                     });
