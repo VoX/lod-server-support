@@ -32,6 +32,12 @@ class SectionBiomesTest {
         return qy * 16 + qz * 4 + qx;
     }
 
+    /** The block a cell must be read at, written out by hand: fixtures never ask the
+     *  code under test where the centre is. */
+    private static int centre(int cell) {
+        return block(4 * (cell % 4) + 2, 4 * (cell / 16) + 2, 4 * ((cell / 4) % 4) + 2);
+    }
+
     private static int bitsFor(int paletteSize) {
         return 32 - Integer.numberOfLeadingZeros(paletteSize - 1);
     }
@@ -124,7 +130,7 @@ class SectionBiomesTest {
         int[] blocks = new int[4096];
         java.util.Arrays.fill(blocks, 7);
         for (int c = 0; c < 64; c++) {
-            blocks[SectionBiomes.sampleIndex(c)] = c % 5;
+            blocks[centre(c)] = c % 5;
         }
         int[] cells = SectionBiomes.sampleCells(WireSectionCursor.pack(blocks, 3), 3, null);
         for (int c = 0; c < 64; c++) {
@@ -138,7 +144,7 @@ class SectionBiomesTest {
                 () -> SectionBiomes.sampleCells(new long[4], 3, new int[] {1, 2, 3, 4, 5}),
                 "four longs are 64 entries, not 4096");
         int[] blocks = new int[4096];
-        blocks[SectionBiomes.sampleIndex(9)] = 3;
+        blocks[centre(9)] = 3;
         long[] data = WireSectionCursor.pack(blocks, 2);
         assertThrows(WireFormatException.class,
                 () -> SectionBiomes.sampleCells(data, 2, new int[] {1, 2, 3}),
@@ -190,7 +196,7 @@ class SectionBiomesTest {
         int[] expected = new int[64];
         for (int c = 0; c < 64; c++) {
             expected[c] = c == 0 ? 3 : 1 + c % 3;
-            blocks[SectionBiomes.sampleIndex(c)] = expected[c];
+            blocks[centre(c)] = expected[c];
         }
         var faults = new Faults();
         var shaped = SectionBiomes.otherForm(palette, WireSectionCursor.pack(blocks, 2), 5,
@@ -323,7 +329,7 @@ class SectionBiomesTest {
                 BiomeShape.PER_BLOCK, faults.counters));
         assertEquals(1, faults.count());
         int[] blocks = new int[4096];
-        blocks[SectionBiomes.sampleIndex(40)] = 3;
+        blocks[centre(40)] = 3;
         assertNull(SectionBiomes.otherForm(new int[] {1, 2, 3}, WireSectionCursor.pack(blocks, 2), 0,
                 BiomeShape.PER_CELL, faults.counters));
         assertEquals(2, faults.count());
