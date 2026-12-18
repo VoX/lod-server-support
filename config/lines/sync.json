@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "reference_commit": "26aef3a64a840ab2c00db39a798d29f9d12eec25",
+  "reference_commit": "f11edf09d7f98c818cef70f62b121edddb60a409",
   "adapted": [
     ".github/line.env",
     ".github/workflows/build.yml",
@@ -15,6 +15,7 @@
     "fabric/src/gametest/java/dev/vox/lss/test/GenerationLifecycleGameTests.java",
     "fabric/src/gametest/java/dev/vox/lss/test/LSSClientGameTests.java",
     "fabric/src/gametest/java/dev/vox/lss/test/LSSGameTests.java",
+    "fabric/src/gametest/java/dev/vox/lss/test/LoadedBiomeGameTests.java",
     "fabric/src/gametest/java/dev/vox/lss/test/RegionFaultGameTests.java",
     "fabric/src/gametest/java/dev/vox/lss/test/SerializerParityGameTests.java",
     "fabric/src/gametest/java/dev/vox/lss/test/ServiceLifecycleGameTests.java",

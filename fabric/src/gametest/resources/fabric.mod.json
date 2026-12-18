@@ -11,6 +11,7 @@
     "fabric-gametest": [
       "dev.vox.lss.test.CommandGameTests",
       "dev.vox.lss.test.GenerationLifecycleGameTests",
+      "dev.vox.lss.test.LoadedBiomeGameTests",
       "dev.vox.lss.test.LSSGameTests",
       "dev.vox.lss.test.MoveTraceGameTests",
       "dev.vox.lss.test.RegionFaultGameTests",
