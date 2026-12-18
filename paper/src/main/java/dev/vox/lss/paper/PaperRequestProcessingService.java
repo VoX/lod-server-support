@@ -760,6 +760,11 @@ public class PaperRequestProcessingService {
                 gateCapacity));
 
         offThreadProcessor.start();
+        // Off the pump's thread, before the first in-memory serve needs them (StartupWarmUp).
+        dev.vox.lss.common.processing.StartupWarmUp.start("the block-state name table", () -> {
+            PaperIdentityTables.blockIdentities();
+            PaperIdentityTables.blockIdsByIdentity();
+        });
 
         var dirtyBroadcaster = new PaperDirtyColumnBroadcaster(
                 server, players, dirtyTracker, offThreadProcessor);
