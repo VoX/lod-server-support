@@ -147,6 +147,26 @@ public final class NativeToV20Translator {
                 false, dict, identity);
     }
 
+    /**
+     * The v20 biome container of a section whose 64 cells are known without a native
+     * container: {@code cells} are slots into {@code paletteIds} ({@link
+     * SectionBiomes.Cells}, the cells of a 64-entry tag read on a line whose native
+     * section holds a biome per block). The same function that ends {@link
+     * #reduceBiomes} palettizes them, and expanding 64 cells to 4096 blocks and
+     * sampling them back gives the cells, so the bytes are those of {@link
+     * #convertIndexedBiomes} on the expanded container, without the 4096-entry round
+     * trip.
+     */
+    public static WireSectionCursor.WireContainer convertBiomeCells(int[] paletteIds, int[] cells,
+                                                                    IdentityDictionary dict,
+                                                                    IntFunction<String> identity) {
+        int[] ids = new int[cells.length];
+        for (int i = 0; i < ids.length; i++) {
+            ids[i] = paletteIds[cells[i]];
+        }
+        return palettize(ids, false, dict, identity);
+    }
+
     /** A container out of one id per entry: distinct ids in first-seen scan order,
      *  repacked at the v20 width for their number. */
     private static WireSectionCursor.WireContainer palettize(int[] ids, boolean isBlocks,

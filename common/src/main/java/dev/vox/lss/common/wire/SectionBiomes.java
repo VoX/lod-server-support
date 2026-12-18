@@ -193,11 +193,73 @@ public final class SectionBiomes {
     }
 
     /**
+     * A raw {@code biomes} tag of the OTHER form as its 64 cells, before anything is
+     * packed: {@code order} as in {@link Reshaped}, and {@code cells} the slot in it of
+     * each of the 64 cells. On a line whose native section holds 4096 entries this is
+     * what the tag of an upgraded world holds (64 cells, under {@code noise_biomes} or
+     * in a chunk the older game saved), and v20 carries 64 cells as well: a serializer
+     * that emits v20 without a native body in between takes the cells as they are
+     * ({@code NativeToV20Translator.convertBiomeCells}) and asks for {@link
+     * #nativeData} only where a native container is really written. Expanding to 4096
+     * entries, packing them and sampling 64 back gives the same cells: that round trip
+     * was most of the cost of serving a section with more than one biome from an
+     * upgraded world.
+     */
+    public record Cells(int[] order, int[] cells) {
+        /** The width a container of the kept entries packs at ({@code 0}: one entry). */
+        public int bits() {
+            return this.order.length == 1 ? 0 : 32 - Integer.numberOfLeadingZeros(this.order.length - 1);
+        }
+
+        /** The values of the kept palette entries, in {@link #order}. */
+        public int[] pick(int[] paletteValues) {
+            int[] out = new int[this.order.length];
+            for (int i = 0; i < out.length; i++) {
+                out[i] = paletteValues[this.order[i]];
+            }
+            return out;
+        }
+
+        /** The data of the native container of these cells: {@link Reshaped#data}. */
+        public long[] nativeData(BiomeShape nativeBiomes) {
+            return SectionBiomes.nativeData(this.cells, bits(), nativeBiomes);
+        }
+    }
+
+    /**
+     * The packed data of a native container that holds {@code cells} (64 slots, at
+     * {@code bits}): every block its cell's slot where the shape is per block, the
+     * cells themselves where it is not; no data at zero bits.
+     */
+    public static long[] nativeData(int[] cells, int bits, BiomeShape nativeBiomes) {
+        return bits == 0 ? NO_DATA
+                : WireSectionCursor.pack(nativeBiomes.perBlock() ? expandCells(cells) : cells, bits);
+    }
+
+    /** How many longs {@link #nativeData} gives, without making them. */
+    public static int nativeDataLongs(int bits, BiomeShape nativeBiomes) {
+        if (bits == 0) {
+            return 0;
+        }
+        int valuesPerLong = 64 / bits;
+        return (nativeBiomes.entries() + valuesPerLong - 1) / valuesPerLong;
+    }
+
+    /**
      * {@link #otherForm(int[], long[], int, BiomeShape, FaultCounters)} for this line's
      * native shape, counting into the registry diagnostics read.
      */
     public static Reshaped otherForm(int[] paletteValues, long[] data, int sectionY) {
         return otherForm(paletteValues, data, sectionY, NativeSectionShape.NATIVE_BIOMES,
+                FaultCounters.global());
+    }
+
+    /**
+     * {@link #otherFormCells(int[], long[], int, BiomeShape, FaultCounters)} for this
+     * line's native shape, counting into the registry diagnostics read.
+     */
+    public static Cells otherFormCells(int[] paletteValues, long[] data, int sectionY) {
+        return otherFormCells(paletteValues, data, sectionY, NativeSectionShape.NATIVE_BIOMES,
                 FaultCounters.global());
     }
 
@@ -216,6 +278,18 @@ public final class SectionBiomes {
      */
     public static Reshaped otherForm(int[] paletteValues, long[] data, int sectionY,
                                      BiomeShape nativeBiomes, FaultCounters faults) {
+        Cells cells = otherFormCells(paletteValues, data, sectionY, nativeBiomes, faults);
+        return cells == null ? null
+                : new Reshaped(cells.bits(), cells.order(), cells.nativeData(nativeBiomes));
+    }
+
+    /**
+     * {@link #otherForm(int[], long[], int, BiomeShape, FaultCounters)} up to the 64
+     * cells: the same reading, the same answers of null and the same counts, without
+     * the native container's data.
+     */
+    public static Cells otherFormCells(int[] paletteValues, long[] data, int sectionY,
+                                       BiomeShape nativeBiomes, FaultCounters faults) {
         int n = paletteValues.length;
         int longs = data == null ? 0 : data.length;
         int form = rawEntries(n, longs);
@@ -257,9 +331,6 @@ public final class SectionBiomes {
             }
             cells[cell] = slot;
         }
-        int outBits = kept == 1 ? 0 : 32 - Integer.numberOfLeadingZeros(kept - 1);
-        long[] packed = outBits == 0 ? NO_DATA
-                : WireSectionCursor.pack(nativeBiomes.perBlock() ? expandCells(cells) : cells, outBits);
-        return new Reshaped(outBits, java.util.Arrays.copyOf(order, kept), packed);
+        return new Cells(java.util.Arrays.copyOf(order, kept), cells);
     }
 }

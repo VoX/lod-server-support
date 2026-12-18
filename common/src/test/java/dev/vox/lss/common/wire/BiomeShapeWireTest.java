@@ -510,6 +510,61 @@ class BiomeShapeWireTest {
     }
 
     @Test
+    void sixtyFourCellsGoToV20WithoutTheirBlocksAndGiveTheSameBytesUnderSeededFuzz() {
+        // A line with a biome per block reads a 64-entry tag (an upgraded world) as its
+        // cells. The direct route used to expand them to 4096 blocks, pack those, and
+        // sample 64 back; it now palettizes the cells as they are. Same bytes, for every
+        // palette size a tag can have, with duplicates and unused entries in the palette.
+        var rng = new Random(20261218);
+        for (int round = 0; round < 400; round++) {
+            int n = 2 + rng.nextInt(round % 7 == 0 ? 63 : 7);
+            int[] values = new int[n];
+            for (int i = 0; i < n; i++) {
+                values[i] = rng.nextInt(round % 5 == 0 ? 4 : BIOME_REGISTRY);
+            }
+            int[] tagCells = new int[64];
+            int used = 1 + rng.nextInt(n);
+            for (int c = 0; c < 64; c++) {
+                tagCells[c] = rng.nextInt(used);
+            }
+            long[] tagData = WireSectionCursor.pack(tagCells, bitsFor(n));
+            var faults = new FaultCounters(() -> 0L, line -> { });
+
+            var cells = SectionBiomes.otherFormCells(values, tagData, 0, BLOCKS, faults);
+            var reshaped = SectionBiomes.otherForm(values, tagData, 0, BLOCKS, faults);
+            assertEquals(reshaped.bits(), cells.bits(), "round " + round);
+            assertArrayEquals(reshaped.order(), cells.order(), "round " + round);
+            assertArrayEquals(reshaped.data(), cells.nativeData(BLOCKS), "the native container, when one is written");
+            assertEquals(reshaped.data().length, SectionBiomes.nativeDataLongs(cells.bits(), BLOCKS), "and its size");
+            assertEquals(SectionBiomes.otherForm(values, tagData, 0, CELLS, faults) == null,
+                    SectionBiomes.otherFormCells(values, tagData, 0, CELLS, faults) == null,
+                    "on a line with cells the tag is native: both leave it to the line's codec");
+
+            var viaBlocks = new IdentityDictionary();
+            var expected = reshaped.bits() == 0
+                    ? NativeToV20Translator.convertIndexed(0, reshaped.pick(values), reshaped.data(),
+                            false, viaBlocks, BIOME_NAMES, BLOCKS)
+                    : NativeToV20Translator.convertIndexedBiomes(reshaped.bits(), reshaped.pick(values),
+                            reshaped.data(), viaBlocks, BIOME_NAMES, BLOCKS, 0, 1, faults);
+            var viaCells = new IdentityDictionary();
+            var actual = NativeToV20Translator.convertBiomeCells(cells.pick(values), cells.cells(),
+                    viaCells, BIOME_NAMES);
+            assertEquals(expected.bits(), actual.bits(), "round " + round);
+            assertArrayEquals(expected.palette(), actual.palette(), "round " + round);
+            assertArrayEquals(expected.data(), actual.data(), "round " + round);
+            assertEquals(viaBlocks.entries(), viaCells.entries(), "the dictionary, in the same order");
+            assertEquals(0, faults.count(FaultCounters.Site.BIOME_SHAPE));
+        }
+        // The size without the array, at every width and in both shapes.
+        for (int bits = 0; bits <= 6; bits++) {
+            for (var shape : List.of(CELLS, BLOCKS)) {
+                assertEquals(SectionBiomes.nativeData(new int[64], bits, shape).length,
+                        SectionBiomes.nativeDataLongs(bits, shape), bits + " bits, " + shape);
+            }
+        }
+    }
+
+    @Test
     void theDirectRouteTakesItsWidthLimitFromTheShape() {
         var dict = new IdentityDictionary();
         // Eight bits are an indexed palette where biomes are per block; nine are not.

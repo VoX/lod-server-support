@@ -322,16 +322,33 @@ final class NbtSectionSerializer {
      * byte-identical to parsing and re-serializing the container.
      */
     record TranscodedBody(int blockBits, int[] blockIds, long[] blockData,
-                          int biomeBits, int[] biomeIds, long[] biomeData) {
+                          int biomeBits, int[] biomeIds, long[] biomeData, int[] biomeCells) {
+
+        /**
+         * {@code biomeCells}, when set, are the section's biomes as 64 cells (slots into
+         * {@code biomeIds}) and {@code biomeData} is null: a 64-entry tag read on a line
+         * whose native section holds a biome per block (an upgraded world). The direct
+         * v20 emit takes the cells as they are; the 4096-entry container is made only
+         * here, where a native body is written (a column with a masked or an object-path
+         * section).
+         */
+        private long[] nativeBiomeData() {
+            return this.biomeCells == null ? this.biomeData
+                    : dev.vox.lss.common.wire.SectionBiomes.nativeData(this.biomeCells, this.biomeBits,
+                            dev.vox.lss.common.wire.NativeSectionShape.NATIVE_BIOMES);
+        }
 
         /** Both containers' wire size (the section's two count shorts are the caller's). */
         int serializedSize() {
-            return containerSize(this.blockBits, this.blockIds, this.blockData)
-                    + containerSize(this.biomeBits, this.biomeIds, this.biomeData);
+            return containerSize(this.blockBits, this.blockIds, this.blockData.length)
+                    + containerSize(this.biomeBits, this.biomeIds, this.biomeCells == null
+                            ? this.biomeData.length
+                            : dev.vox.lss.common.wire.SectionBiomes.nativeDataLongs(this.biomeBits,
+                                    dev.vox.lss.common.wire.NativeSectionShape.NATIVE_BIOMES));
         }
 
-        private static int containerSize(int bits, int[] ids, long[] data) {
-            int size = 1 + data.length * 8;
+        private static int containerSize(int bits, int[] ids, int dataLongs) {
+            int size = 1 + dataLongs * 8;
             if (bits == 0) {
                 return size + VarInt.getByteSize(ids[0]);
             }
@@ -344,7 +361,7 @@ final class NbtSectionSerializer {
 
         void write(FriendlyByteBuf buf) {
             writeContainer(buf, this.blockBits, this.blockIds, this.blockData);
-            writeContainer(buf, this.biomeBits, this.biomeIds, this.biomeData);
+            writeContainer(buf, this.biomeBits, this.biomeIds, nativeBiomeData());
         }
 
         private static void writeContainer(FriendlyByteBuf buf, int bits, int[] ids, long[] data) {
@@ -807,6 +824,7 @@ final class NbtSectionSerializer {
         int biomeBits = 0;
         int[] biomeIds = null;
         long[] biomeData = EMPTY_LONGS;
+        int[] biomeCells = null;
         var biomesOpt = sectionTag.getCompound(biomesKey);
         if (biomesOpt.isPresent()) {
             var bt = biomesOpt.get();
@@ -848,11 +866,23 @@ final class NbtSectionSerializer {
                             // more entries than the palette had, and the gate above let
                             // only an indexed palette in. Data of neither layout is
                             // counted (biome.shape) and leaves the default container.
-                            var other = dev.vox.lss.common.wire.SectionBiomes.otherForm(ids, data, sectionY);
+                            //
+                            // Where this line's section holds a biome per block and the
+                            // tag holds 64 cells (an upgraded world: every chunk the
+                            // game has not loaded since), the cells stay cells. v20
+                            // carries 64 as well, so the direct emit needs nothing more,
+                            // and the 4096-entry container is made only if this column
+                            // turns out to need a native body (TranscodedBody).
+                            var other = dev.vox.lss.common.wire.SectionBiomes.otherFormCells(ids, data, sectionY);
                             if (other != null) {
                                 biomeBits = other.bits();
                                 biomeIds = other.pick(ids);
-                                biomeData = other.data();
+                                if (biomeBits != 0 && dev.vox.lss.common.wire.NativeSectionShape.NATIVE_BIOMES.perBlock()) {
+                                    biomeCells = other.cells();
+                                    biomeData = null;
+                                } else {
+                                    biomeData = other.nativeData(dev.vox.lss.common.wire.NativeSectionShape.NATIVE_BIOMES);
+                                }
                             }
                         }
                     }
@@ -889,7 +919,7 @@ final class NbtSectionSerializer {
         }
 
         return new ParsedSection(sectionY,
-                new TranscodedBody(blockBits, blockIds, blockData, biomeBits, biomeIds, biomeData),
+                new TranscodedBody(blockBits, blockIds, blockData, biomeBits, biomeIds, biomeData, biomeCells),
                 null, null, nonEmpty, fluid,
                 blockLightData, skyLightData, litByBlock, litBySky);
     }
@@ -1298,9 +1328,12 @@ final class NbtSectionSerializer {
                             ? p.fluidCount() : 0,
                     dev.vox.lss.common.wire.NativeToV20Translator.convertIndexed(
                             t.blockBits(), t.blockIds(), t.blockData(), true, dict, blockIdentity),
-                    dev.vox.lss.common.wire.NativeToV20Translator.convertIndexedBiomes(
-                            t.biomeBits(), t.biomeIds(), t.biomeData(), dict, biomeIdentity,
-                            (byte) p.sectionY(), defaultBiome),
+                    t.biomeCells() != null
+                            ? dev.vox.lss.common.wire.NativeToV20Translator.convertBiomeCells(
+                                    t.biomeIds(), t.biomeCells(), dict, biomeIdentity)
+                            : dev.vox.lss.common.wire.NativeToV20Translator.convertIndexedBiomes(
+                                    t.biomeBits(), t.biomeIds(), t.biomeData(), dict, biomeIdentity,
+                                    (byte) p.sectionY(), defaultBiome),
                     p.litByBlock() ? p.blockLight() : null,
                     p.litBySky() ? p.skyLight() : null));
         }
