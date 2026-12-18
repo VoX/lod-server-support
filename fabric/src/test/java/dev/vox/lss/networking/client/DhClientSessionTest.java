@@ -944,6 +944,68 @@ class DhClientSessionTest {
         }
     }
 
+    // ---- the order of requests: terrain that is missing, nearest first; then refreshes ----
+
+    /** Rings 0 and 1 around the player's tile (0, 0) are accepted except {@code open}; ring 2 and beyond was never asked for. */
+    private Object nearRingsDoneExcept(DhPosition open, long now) throws Exception {
+        var s=updateSession();
+        for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++) {
+            var near=new DhPosition(6,x,z);
+            if(!near.equals(open))assertTrue(policy(s).accepted(near,0xffff,0xffff,1,now));
+        }
+        write(s,SESSION,"lastRequest",0L);write(s,SESSION,"lastSyncRequest",0L);write(s,SESSION,"lastGenerationRequest",0L);
+        return s;
+    }
+
+    /**
+     * A tile next to the player that failed once and is due again is terrain the player is
+     * missing. It used to wait until every untouched tile in range had been asked for, however
+     * far that reached; its own cooldown is what bounds it.
+     */
+    @Test void aNearTileWaitingToBeAskedAgainComesBeforeFartherUntouchedTiles() throws Exception {
+        long now=System.nanoTime();var near=new DhPosition(6,1,0);
+        var s=nearRingsDoneExcept(near,now);
+        policy(s).cooldown(near,now-31_000_000_000L);
+        assertEquals(1,policy(s).acquisitionPriority(near));assertTrue(policy(s).due(near,now));
+        var request=scan(s,now);
+        assertNotNull(request);assertEquals(near,request.position());
+        assertEquals(1,(int)read(s,SESSION,"retryBurst"));
+    }
+
+    /** A live update can reach a tile before it was ever asked for; the rest of that tile is missing terrain too. */
+    @Test void aTileALiveUpdateReachedFirstIsCompletedBeforeFartherUntouchedTiles() throws Exception {
+        long now=System.nanoTime();var near=new DhPosition(6,0,-1);
+        var s=nearRingsDoneExcept(near,now);
+        policy(s).refetchAfterPush(near,now-DhSessionPolicy.PUSH_REFETCH_DELAY_NANOS-1);
+        assertEquals(1,policy(s).acquisitionPriority(near));
+        var request=scan(s,now);
+        assertNotNull(request);assertEquals(near,request.position());
+    }
+
+    /** A run of failing tiles cannot keep the frontier waiting: after three retries in a row the untouched tiles go first for a scan. */
+    @Test void afterThreeRetriesInARowTheUntouchedFrontierGetsItsTurn() throws Exception {
+        long now=System.nanoTime();var near=new DhPosition(6,1,0);
+        var s=nearRingsDoneExcept(near,now);
+        policy(s).cooldown(near,now-31_000_000_000L);
+        write(s,SESSION,"retryBurst",3);
+        var request=scan(s,now);
+        assertNotNull(request);assertNotEquals(near,request.position());
+        assertEquals(2,Math.max(Math.abs(request.position().x()),Math.abs(request.position().z())),"the nearest untouched ring");
+        assertEquals(0,(int)read(s,SESSION,"retryBurst"));
+    }
+
+    /** What is there and only due for a check still waits for what is missing, as before. */
+    @Test void aRefreshOfTerrainThatIsThereStillWaitsForMissingTerrain() throws Exception {
+        long now=System.nanoTime();
+        var s=nearRingsDoneExcept(null,now);
+        var held=new DhPosition(6,1,0);
+        policy(s).revalidate(held,now);
+        assertEquals(2,policy(s).acquisitionPriority(held));assertTrue(policy(s).due(held,now));
+        var request=scan(s,now);
+        assertNotNull(request);assertNotEquals(held,request.position());
+        assertEquals(2,Math.max(Math.abs(request.position().x()),Math.abs(request.position().z())));
+    }
+
     /** Replays the captured reply that describes 8 of the 16 chunks of tile (-1, 1) against a synchronization request. */
     private Object partlyDescribedTile(boolean generationInReach) throws Exception {
         minecraft.player=mcMock(LocalPlayer.class);write(minecraft.player,LocalPlayer.class,"connection",connection);

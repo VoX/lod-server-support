@@ -40,6 +40,8 @@ import java.util.function.Consumer;
 public final class DhClientSession {
     /** Voxy section backlog above which DH stops admitting work. One overworld tile is up to 384 sections. */
     public static final int INGEST_GATE = 1024;
+    /** A request pass over tiles whose terrain is missing: never asked for, or waiting to be asked again. */
+    private static final int MISSING_TERRAIN = -1;
     /** Worker-to-client handoff deadline. A test seam: tests shorten it instead of racing 5 s. */
     static volatile long handoffTimeoutMillis = 5_000;
     private static Consumer<byte[]> sender;
@@ -1081,8 +1083,15 @@ public final class DhClientSession {
             probeReceipts(player, range);
             boolean waitingServer = false;
             int cx = Math.floorDiv(player.x(), 4), cz = Math.floorDiv(player.z(), 4), rings = (range + 3) / 4;
-            // Bound retry preference while retaining the untouched frontier's first priority.
-            for (int priority : retryBurst >= 3 ? new int[]{0, 2, 1} : new int[]{0, 1, 2}) {
+            // Terrain that is missing comes before a refresh of terrain that is there, nearest
+            // ring first, whether the tile was never asked for (priority 0) or waits to be asked
+            // again (priority 1: a strike, a refetch after a push). Retries used to wait for the
+            // whole untouched frontier, however far it reached, so one failed or partly answered
+            // tile next to the player stayed a hole for as long as the far fill ran. Their own
+            // cooldowns bound them (30, 60, 120 s, then held), and after three retries in a row
+            // the old order takes over for a scan, so that a run of failing tiles cannot keep the
+            // frontier or the refreshes waiting.
+            for (int pass : retryBurst >= 3 ? new int[]{0, 2, 1} : new int[]{MISSING_TERRAIN, 2}) {
                 DhPosition oldest = null; long oldestDue = Long.MAX_VALUE;
                 for (int ring = 0; ring <= rings; ring++) for (int dx = -ring; dx <= ring; dx++) for (int dz = -ring; dz <= ring; dz++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) continue;
@@ -1095,7 +1104,8 @@ public final class DhClientSession {
                             : config.synchronize() && config.syncRate() > 0 && distance <= config.syncDistance());
                     policy.reconcileRange(p, rangeEpoch, reachable, now);
                     policy.reconcileGeneration(p, generationAvailable(p, player), now);
-                    if (policy.acquisitionPriority(p) != priority) continue;
+                    int priority = policy.acquisitionPriority(p);
+                    if (pass == MISSING_TERRAIN ? priority == 2 : priority != pass) continue;
                     // A persisted receipt waits for its destination probe; never full-request it first.
                     // That includes one the policy evicted on a long flight (bounded window).
                     // Only a true eviction re-probes: a tile on cooldown or deferred keeps its policy state.
@@ -1129,7 +1139,7 @@ public final class DhClientSession {
                     request(p, priority, gen, now); activity = Activity.WORKING; return;
                 }
                 if (oldest != null) {
-                    request(oldest, priority, profile.support() || !config.synchronize() || policy.generationNeeded(oldest), now);
+                    request(oldest, 2, profile.support() || !config.synchronize() || policy.generationNeeded(oldest), now);
                     activity = Activity.WORKING; return;
                 }
             }
