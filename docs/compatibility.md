@@ -8,7 +8,7 @@ page is kept by hand on main. Each branch states its own facts in
 
 | Tier | Versions | What it gets |
 | --- | --- | --- |
-| full | 26.3, 1.21.1 | every release, including betas |
+| full | 26.3, 1.21.1, and 26.4 from its first release (a follower of main until Voxy has a 26.4 build) | every release, including betas |
 | maintained | 26.2, 1.21.11 | every stable release: fixes, and features that port cleanly |
 | frozen | 26.1, 1.21.10 | 0.21.0 stays published; crash and security fixes only |
 
@@ -20,6 +20,7 @@ The tiers follow where players are: 26.3 and 1.21.1 carried 77 % of the download
 | Minecraft | Branch | Java | Fabric, Paper | Folia | NeoForge server and client | Far players drawn on NeoForge | Sponge |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 26.3 | `main` | 25 | yes | experimental | yes | no | experimental |
+| 26.4 | `support/mc26.4` (in the port; no release yet) | 25 | yes | no (no Folia 26.4) | built, not shipped (NeoForge 26.4 is beta) | no | no (built for tests) |
 | 1.21.1 | `support/mc1.21.1` | 21 | yes | no | yes | yes | up to 0.21.0 |
 | 26.2 | `support/mc26.2` | 25 | yes | experimental | yes | no | up to 0.21.0 |
 | 1.21.11 | `support/mc1.21.11-v0.14` | 21 | yes | experimental | no | no | up to 0.21.0 |
