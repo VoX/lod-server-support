@@ -1253,7 +1253,7 @@ class PaperRequestProcessingServiceTest {
         assertNotNull(b);
         assertSame(a.serializedSections(), b.serializedSections());
         assertNotSame(a.probeCapture(), b.probeCapture(), "each column carries its own player's capture");
-        assertEquals("Shared serves: reused=1, serialized=1", service.sharedServesDiagLineOrNull());
+        assertEquals("In-memory serves: serialized=1, reused=1", service.sharedServesDiagLineOrNull());
     }
 
     /** With sharing switched off ({@code -Dlss.loadedShareMillis=0}) every request serializes, as before. */
@@ -1273,7 +1273,7 @@ class PaperRequestProcessingServiceTest {
         service.tick();
 
         assertEquals(2, serialized.get());
-        assertNull(service.sharedServesDiagLineOrNull());
+        assertNull(service.sharedServesDiagLineOrNull(), "with sharing off nothing is counted");
     }
 
     // ---- PP-038 (service leg): shutdown with queued work; late disk submits are inert ----

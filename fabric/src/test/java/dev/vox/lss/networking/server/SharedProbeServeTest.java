@@ -41,8 +41,15 @@ class SharedProbeServeTest {
         return new LoadedColumnData(cx, cz, new byte[]{(byte) this.serialized.get()}, 1);
     };
 
+    /** Positions for which a change is known and not yet applied (what the dirty tracker answers). */
+    private final java.util.Set<Long> pending = new java.util.HashSet<>();
+
+    /** One request, as the pass makes it: what another request just serialized if there is any, a serialization otherwise. */
     private LoadedColumnData serve(RequestRegistration player, int cx, int cz) {
         long packed = PositionUtil.packPosition(cx, cz);
+        var reused = RequestProcessingService.reuseSharedProbe(this.share, DIM, packed, this.clock::get, this.pending::contains,
+                () -> this.guard.capture(DIM, packed, player));
+        if (reused != null) return reused;
         return RequestProcessingService.serializeSharedProbe(this.share, DIM, packed, this.clock::get,
                 () -> this.guard.capture(DIM, packed, player), this.serializer, null, null, cx, cz, this.throttle);
     }
@@ -69,7 +76,7 @@ class SharedProbeServeTest {
         assertSame(a.serializedSections(), b.serializedSections());
         assertTrue(current(a, first)); assertTrue(current(b, second), "the second player's column carries their own authority");
         assertFalse(current(b, first));
-        assertEquals("Shared serves: reused=1, serialized=1", this.share.diagLineOrNull());
+        assertEquals("In-memory serves: serialized=1, reused=1", this.share.diagLineOrNull());
     }
 
     @Test
@@ -84,6 +91,22 @@ class SharedProbeServeTest {
         // and what was serialized after the change is shared in its turn
         serve(first, 3, -7);
         assertEquals(2, this.serialized.get());
+    }
+
+    /** Between the moment a change is known (a block event on Paper, a save on Fabric) and the moment
+     *  it is applied to the guard, bytes taken before it would predate a change the server knows of. */
+    @Test
+    void whileAChangeToTheChunkIsKnownNothingIsReused() throws Exception {
+        var first = new RequestRegistration(); var second = new RequestRegistration();
+        serve(first, 3, -7);
+        this.pending.add(PositionUtil.packPosition(3, -7));
+        var fresh = serve(second, 3, -7);
+        assertEquals(2, this.serialized.get(), "serialized as it is now, as before sharing");
+        assertTrue(current(fresh, second));
+        this.pending.clear();
+        changeDetectedAt(3, -7);                       // the change is applied: the epoch moves
+        serve(first, 3, -7);
+        assertEquals(3, this.serialized.get(), "and what was taken while it was pending died with the epoch");
     }
 
     @Test
@@ -146,6 +169,8 @@ class SharedProbeServeTest {
         long packed = PositionUtil.packPosition(3, -7);
         var player = new RequestRegistration();
         for (int i = 0; i < 3; i++) {
+            assertNull(RequestProcessingService.reuseSharedProbe(off, DIM, packed, this.clock::get, this.pending::contains,
+                    () -> this.guard.capture(DIM, packed, player)));
             var data = RequestProcessingService.serializeSharedProbe(off, DIM, packed, this.clock::get,
                     () -> this.guard.capture(DIM, packed, player), this.serializer, null, null, 3, -7, this.throttle);
             assertTrue(current(data, player));
@@ -154,29 +179,69 @@ class SharedProbeServeTest {
         assertNull(off.diagLineOrNull());
     }
 
+    private RequestProcessingService.ProbePass pass(RequestRegistration player, IncomingRequest[] requests, int ceiling, ProbeBudget budget, AtomicLong testClock) {
+        return RequestProcessingService.probeLoaded(requests, ceiling, budget, packed -> false, (cx, cz) -> LOADED,
+                (cx, cz, packed) -> RequestProcessingService.reuseSharedProbe(this.share, DIM, packed, this.clock::get, this.pending::contains,
+                        () -> this.guard.capture(DIM, packed, player)),
+                (chunk, cx, cz, packed) -> RequestProcessingService.serializeSharedProbe(this.share, DIM, packed, this.clock::get,
+                        () -> this.guard.capture(DIM, packed, player), (level, c, x, z) -> {
+                            testClock.addAndGet(500_000L);              // half a millisecond a column
+                            return this.serializer.serialize(level, c, x, z);
+                        }, null, chunk, cx, cz, this.throttle));
+    }
+
+    private static IncomingRequest[] wanted(int count) {
+        var requests = new IncomingRequest[count];
+        for (int i = 0; i < count; i++) requests[i] = new IncomingRequest(i, 0, -1);
+        return requests;
+    }
+
     /** Through the pass itself: the second player's pass over the same loaded chunks produces every
-     *  column and costs the thread's allowance next to nothing. */
+     *  column and costs the thread's allowance nothing. */
     @Test
     void theSecondPlayersPassTakesItsColumnsFromTheFirst() {
         var testClock = new AtomicLong();
         var budget = new ProbeBudget(testClock::get, 50_000_000L, 3_000_000L);
-        var requests = new IncomingRequest[5];
-        for (int i = 0; i < requests.length; i++) requests[i] = new IncomingRequest(i, 0, -1);
-        RequestProcessingService.LoadedChunkLookup loaded = (cx, cz) -> LOADED;
-        long[] charged = new long[2];
-        for (int player = 0; player < 2; player++) {
-            var registration = new RequestRegistration();
-            long before = testClock.get();
-            var pass = RequestProcessingService.probeLoaded(requests, Integer.MAX_VALUE, budget, packed -> false, loaded,
-                    (chunk, cx, cz, packed) -> RequestProcessingService.serializeSharedProbe(this.share, DIM, packed, this.clock::get,
-                            () -> this.guard.capture(DIM, packed, registration), (level, c, x, z) -> {
-                                testClock.addAndGet(500_000L);          // half a millisecond a column
-                                return this.serializer.serialize(level, c, x, z);
-                            }, null, chunk, cx, cz, this.throttle));
-            assertEquals(5, pass.probes().size());
-            charged[player] = testClock.get() - before;
-        }
+        var first = pass(new RequestRegistration(), wanted(5), Integer.MAX_VALUE, budget, testClock);
+        long spent = testClock.get();
+        var second = pass(new RequestRegistration(), wanted(5), Integer.MAX_VALUE, budget, testClock);
+        assertEquals(5, first.probes().size()); assertEquals(5, first.serialized());
+        assertEquals(5, second.probes().size()); assertEquals(0, second.serialized());
         assertEquals(5, this.serialized.get());
-        assertEquals(2_500_000L, charged[0]); assertEquals(0L, charged[1]);
+        assertEquals(2_500_000L, spent); assertEquals(spent, testClock.get(), "the second pass serialized nothing");
+    }
+
+    /** The share is asked before the time allowance: while one player's serializations have spent
+     *  the tick's time, the others still take what is there, and are not held for it. */
+    @Test
+    void whenTheThreadsTimeIsSpentWhatIsThereIsStillTaken() {
+        var testClock = new AtomicLong();
+        var budget = new ProbeBudget(testClock::get, 50_000_000L, 3_000_000L);
+        var first = pass(new RequestRegistration(), wanted(10), Integer.MAX_VALUE, budget, testClock);
+        assertTrue(first.serialized() < 10, "premise: the allowance ended the first pass (" + first.serialized() + " of 10)");
+        assertFalse(first.unserved().isEmpty());
+        assertFalse(budget.hasRemaining(), "premise: no time is left in this tick");
+        var second = pass(new RequestRegistration(), wanted(10), Integer.MAX_VALUE, budget, testClock);
+        assertEquals(first.serialized(), second.probes().size(), "everything the first serialized, with no time left");
+        assertEquals(0, second.serialized());
+        assertEquals(10 - first.serialized(), second.unserved().size(), "only what nobody serialized yet waits");
+    }
+
+    /** The ceiling on serializations in a tick bounds serializing. A pass it ends leaves its remaining
+     *  positions to the disk path, which holds an older copy of a changed chunk; columns that cost
+     *  nothing must not bring a pass to it. */
+    @Test
+    void reusedColumnsDoNotCountAgainstTheTicksSerializationCeiling() {
+        var testClock = new AtomicLong();
+        var roomy = new ProbeBudget(testClock::get, 50_000_000L, 1_000_000_000L);
+        pass(new RequestRegistration(), wanted(6), Integer.MAX_VALUE, roomy, testClock);
+        // The second player wants the same six and two more; the tick has room for two serializations.
+        var second = pass(new RequestRegistration(), wanted(8), 2, roomy, testClock);
+        assertEquals(8, second.probes().size(), "six taken, two serialized: the ceiling was not reached by the six");
+        assertEquals(2, second.serialized());
+        // And it still bounds what is serialized.
+        this.clock.set(10 * SECOND);
+        var third = pass(new RequestRegistration(), wanted(8), 2, roomy, testClock);
+        assertEquals(2, third.serialized()); assertEquals(2, third.probes().size());
     }
 }

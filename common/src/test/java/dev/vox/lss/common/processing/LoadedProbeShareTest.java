@@ -28,16 +28,16 @@ class LoadedProbeShareTest {
         assertFalse(guard.current(reused, DIM, P, first));
         assertNull(serialized.probeCapture(), "what is kept stays unbound");
         assertEquals(1, share.reusedTotal()); assertEquals(1, share.serializedTotal());
-        assertEquals("Shared serves: reused=1, serialized=1", share.diagLineOrNull());
+        assertEquals("In-memory serves: serialized=1, reused=1", share.diagLineOrNull());
     }
 
     @Test void theLineCountsChunksWithUnsavedChangesOnlyWhereThePlatformReportsThem() {
         var guard = new LoadedProbeGuard(); var share = new LoadedProbeShare(2 * SECOND, 1 << 20);
         share.offer(DIM, P, guard.capture(DIM, P, new RequestRegistration()), column(100), 0);
         share.reuse(DIM, P, guard.capture(DIM, P, new RequestRegistration()), 1);
-        assertEquals("Shared serves: reused=1, serialized=1", share.diagLineOrNull());
+        assertEquals("In-memory serves: serialized=1, reused=1", share.diagLineOrNull());
         share.noteUnsaved(false); share.noteUnsaved(true); share.noteUnsaved(true);
-        assertEquals("Shared serves: reused=1, serialized=1, unsaved=2", share.diagLineOrNull());
+        assertEquals("In-memory serves: serialized=1, reused=1, unsaved=2", share.diagLineOrNull());
     }
 
     @Test void anInvalidationOfThePositionEndsTheEntryAtOnce() {
@@ -46,7 +46,8 @@ class LoadedProbeShareTest {
         guard.invalidate(DIM, new long[]{P});     // a change to the chunk was detected
         assertNull(share.reuse(DIM, P, guard.capture(DIM, P, new RequestRegistration()), 1));
         assertEquals(0, share.size(), "and it is dropped, not kept for a later epoch");
-        assertEquals(0, share.heldBytes()); assertNull(share.diagLineOrNull());
+        assertEquals(0, share.heldBytes());
+        assertEquals("In-memory serves: serialized=1, reused=0", share.diagLineOrNull(), "the line counts serializations too");
     }
 
     /** The serializer itself may invalidate the position before it returns (the guard's own test
@@ -67,6 +68,32 @@ class LoadedProbeShareTest {
         assertNull(share.reuse(DIM, P, guard.capture(DIM, P, new RequestRegistration()), 1_001 + LoadedProbeShare.DEFAULT_TTL_NANOS));
         assertEquals(0, share.size());
         assertEquals(2 * SECOND, LoadedProbeShare.DEFAULT_TTL_NANOS);
+    }
+
+    @Test void aMissIsAnsweredWithoutTheLockAndTheCountFollowsEveryWayAnEntryLeaves() {
+        var guard = new LoadedProbeGuard(); var share = new LoadedProbeShare(2 * SECOND, 500);
+        assertNull(share.diagLineOrNull(), "nothing served from memory yet");
+        assertFalse(share.mayHold(DIM, P));
+        share.offer(DIM, P, guard.capture(DIM, P, new RequestRegistration()), column(100), 0);
+        assertTrue(share.mayHold(DIM, P));
+        share.expire(3 * SECOND); assertFalse(share.mayHold(DIM, P), "expired");
+        share.offer(DIM, P, guard.capture(DIM, P, new RequestRegistration()), column(100), 0);
+        share.offer(DIM, P, guard.capture(DIM, P, new RequestRegistration()), column(120), 1);   // replaced: still one
+        guard.invalidate(DIM, new long[]{P});
+        assertNull(share.reuse(DIM, P, guard.capture(DIM, P, new RequestRegistration()), 2)); assertFalse(share.mayHold(DIM, P), "ended by an invalidation");
+        long a = PositionUtil.packPosition(0, 0), b = PositionUtil.packPosition(1, 0);
+        share.offer(DIM, a, guard.capture(DIM, a, new RequestRegistration()), new LoadedColumnData(0, 0, new byte[300], 300), 3);
+        share.offer(DIM, b, guard.capture(DIM, b, new RequestRegistration()), new LoadedColumnData(1, 0, new byte[300], 300), 4);
+        assertFalse(share.mayHold(DIM, a), "evicted to make room"); assertTrue(share.mayHold(DIM, b));
+        share.clear(); assertFalse(share.mayHold(DIM, b)); assertEquals(0, share.heldBytes());
+    }
+
+    @Test void theStartLogNamesTheLimitsOnlyWhenAFlagChangedThem() {
+        assertNull(new LoadedProbeShare(LoadedProbeShare.DEFAULT_TTL_NANOS, LoadedProbeShare.DEFAULT_MAX_BYTES).settingsLineOrNull());
+        assertEquals("In-memory serves are shared for 500 ms, up to 4 MiB (-Dlss.loadedShareMillis, -Dlss.loadedShareMiB)",
+                new LoadedProbeShare(500_000_000L, 4L << 20).settingsLineOrNull());
+        assertEquals("Sharing of in-memory serves is off (-Dlss.loadedShareMillis or -Dlss.loadedShareMiB is 0)",
+                new LoadedProbeShare(0, 4L << 20).settingsLineOrNull());
     }
 
     @Test void anotherPositionDimensionOrGuardIsNeverAnswered() {
@@ -126,7 +153,7 @@ class LoadedProbeShareTest {
         }
         assertEquals(2000, LoadedProbeShare.millisFlag(null)); assertEquals(2000, LoadedProbeShare.millisFlag("soon"));
         assertEquals(0, LoadedProbeShare.millisFlag("0")); assertEquals(0, LoadedProbeShare.millisFlag("-5"));
-        assertEquals(60_000, LoadedProbeShare.millisFlag("999999")); assertEquals(500, LoadedProbeShare.millisFlag(" 500 "));
+        assertEquals(5_000, LoadedProbeShare.millisFlag("999999"), "a stamp may be only a few seconds newer than its bytes"); assertEquals(500, LoadedProbeShare.millisFlag(" 500 "));
         assertEquals(16, LoadedProbeShare.mibFlag(null)); assertEquals(0, LoadedProbeShare.mibFlag("0"));
         assertEquals(1024, LoadedProbeShare.mibFlag("5000")); assertEquals(16, LoadedProbeShare.mibFlag("x"));
     }

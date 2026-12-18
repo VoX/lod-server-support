@@ -373,6 +373,8 @@ public class PaperRequestProcessingService {
     /** Whether the pump's last pass over one player's positions charged the allowance (pump
      *  only; read right after {@link #probeLoadedChunks} returns). */
     private boolean lastSyncPassSpentTime;
+    /** How many columns the last sync pass serialized itself (pump only); reuses are not among them. */
+    private int lastSyncPassSerialized;
 
     private LoadedColumnProbe loadedColumnProbe = (level, cx, cz) -> {
         LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
@@ -2465,7 +2467,7 @@ public class PaperRequestProcessingService {
             } else {
                 var unserved = new LongOpenHashSet();
                 probes = this.probeLoadedChunks(state, level, skipPositions, globalProbeBudget, unserved);
-                globalProbeBudget -= probes.size();   // charge only actual serializations (pump path)
+                globalProbeBudget -= this.lastSyncPassSerialized;   // charge only actual serializations, not reuses
                 if (!unserved.isEmpty()) {
                     loadedUnserved.put(player.getUUID(), unserved);
                     // The pump's time is shared: the next tick's pass starts where this one ran out of it.
@@ -2577,6 +2579,7 @@ public class PaperRequestProcessingService {
         boolean outOfTime = false;
         String dimension = level.dimension().identifier().toString();
         this.lastSyncPassSpentTime = false;
+        this.lastSyncPassSerialized = 0;
 
         var wantSet = state.peekIncomingBatch();
         if (wantSet == null)
@@ -2586,9 +2589,9 @@ public class PaperRequestProcessingService {
         for (var req : wantSet.requests()) {
             if (probed >= MAX_PROBES_PER_TICK_PER_PLAYER)
                 break;   // per-player examination cap
-            // Global serialization ceiling: probes.size() counts columns actually serialized, so
+            // Global serialization ceiling: counts the columns this pass serialized itself, so
             // this stops the moment this player would exceed the tick's remaining pump budget.
-            if (probes.size() >= globalBudgetRemaining)
+            if (this.lastSyncPassSerialized >= globalBudgetRemaining)
                 break;
             long packed = PositionUtil.packPosition(req.cx(), req.cz());
             if (probes.containsKey(packed))
@@ -2605,6 +2608,20 @@ public class PaperRequestProcessingService {
             if (state.skipProbe(packed))
                 continue;
 
+            // What another request serialized of this chunk in the last moments stands in
+            // (LoadedProbeShare), unless a change to it is already known. Asked before the time
+            // allowance and counted against neither it nor the ceiling: it costs the pump
+            // nothing, and a miss is one array read.
+            if (this.loadedShare.mayHold(dimension, packed) && !this.dirtyTracker.isPending(dimension, packed)) {
+                LoadedColumnData shared = this.loadedShare.reuse(dimension, packed,
+                        this.offThreadProcessor.captureLoadedProbe(dimension, packed, state.registration()), System.nanoTime());
+                if (shared != null) {
+                    probes.put(packed, shared);
+                    probed++;
+                    continue;
+                }
+            }
+
             // The pump is a game thread. When its time for in-memory serves is spent, the
             // pass serializes nothing more: it only notes which of the remaining
             // positions are loaded, and those wait for a later tick (see the caps above).
@@ -2619,14 +2636,6 @@ public class PaperRequestProcessingService {
                 continue;
             }
             var capture = this.offThreadProcessor.captureLoadedProbe(dimension, packed, state.registration());
-            // What another player was served from this chunk in the last moments is used again
-            // (LoadedProbeShare); the capture above is this player's own, taken first.
-            LoadedColumnData shared = this.loadedShare.reuse(dimension, packed, capture, System.nanoTime());
-            if (shared != null) {
-                probes.put(packed, shared);
-                probed++;
-                continue;
-            }
             long started = budget.now();
             LoadedColumnData column = null;
             try {
@@ -2649,6 +2658,7 @@ public class PaperRequestProcessingService {
             if (column != null) {
                 this.loadedShare.offer(dimension, packed, capture, column, System.nanoTime());
                 probes.put(packed, capture.bind(column));
+                this.lastSyncPassSerialized++;
             }
             probed++;
         }
@@ -2827,8 +2837,10 @@ public class PaperRequestProcessingService {
                 continue;
             }
             var capture = this.offThreadProcessor.captureLoadedProbe(regionDimension, packed, registration);
-            // As on the pump: another player's serialization of this chunk stands in while current.
-            LoadedColumnData column = this.loadedShare.reuse(regionDimension, packed, capture, System.nanoTime());
+            // As on the pump: another request's serialization of this chunk stands in while current.
+            // (Here it is asked after the time check and the ownership check, which were left as they are.)
+            LoadedColumnData column = this.loadedShare.mayHold(regionDimension, packed) && !this.dirtyTracker.isPending(regionDimension, packed)
+                    ? this.loadedShare.reuse(regionDimension, packed, capture, System.nanoTime()) : null;
             boolean reused = column != null;
             if (!reused) {
                 long started = budget.now();

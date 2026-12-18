@@ -286,7 +286,7 @@ public class RequestProcessingService {
     /** Test seam. */
     void setLoadedShare(dev.vox.lss.common.processing.LoadedProbeShare share) { this.loadedShare = share; }
 
-    /** The diag line for shared in-memory serves; null while nothing was shared. */
+    /** The diag line for in-memory serves and their reuse; null while there was none. */
     public String sharedServesDiagLineOrNull() { return this.loadedShare.diagLineOrNull(); }
 
     /** Test seam: a budget with its own clock and limits. */
@@ -651,6 +651,8 @@ public class RequestProcessingService {
                 gateCapacity));
 
         this.offThreadProcessor.start();
+        String shareLine = this.loadedShare.settingsLineOrNull();
+        if (shareLine != null) LSSLogger.info(shareLine);
 
         this.dirtyBroadcaster = new DirtyColumnBroadcaster(
                 server, this.players, this.offThreadProcessor, this.dirtyTracker);
@@ -1945,7 +1947,7 @@ public class RequestProcessingService {
             var skipPositions = genReadyPositions != null
                     ? genReadyPositions.get(state.registration()) : null;
             var pass = this.probeLoadedChunks(state, level, skipPositions, globalProbeBudget);
-            globalProbeBudget -= pass.probes().size();   // charge only actual serializations
+            globalProbeBudget -= pass.serialized();      // charge only actual serializations, not reuses
             // The loaded chunks this pass had no time for travel with its probes.
             buffers.record(player.getUUID(), pass);
             // The thread's time is shared: the next tick's pass starts where this one ran out of it.
@@ -2284,15 +2286,18 @@ public class RequestProcessingService {
         return probeLoaded(batch.requests(), globalBudgetRemaining, this.probeBudget,
                 packed -> (skipPositions != null && skipPositions.contains(packed)) || state.skipProbe(packed),
                 (cx, cz) -> level.getChunkSource().getChunkNow(cx, cz),
+                // What another request serialized of this chunk in the last moments stands in
+                // (LoadedProbeShare), unless a change to it is already known: then it is
+                // serialized as it is now, as it always was.
+                (cx, cz, packed) -> reuseSharedProbe(this.loadedShare, dimension, packed, System::nanoTime,
+                        position -> this.dirtyTracker.isPending(dimension, position),
+                        () -> this.offThreadProcessor.captureLoadedProbe(dimension, packed, state.registration())),
                 // Deliberately NOT seeded into the DirtyContentFilter: a probe serve can land
                 // between another player's edit and the chunk's cooldown save, and a seed here
                 // would make that save hash equal — silencing the dirty broadcast every OTHER
                 // client holding the old column needs. Only generation serves seed (freshly
                 // generated content cannot be stale-held by anyone).
-                //
-                // What another player was served from this chunk in the last moments is used
-                // again (LoadedProbeShare): the capture is this player's own and is taken first,
-                // as before a serialization.
+                // What is serialized here is kept for the next request (LoadedProbeShare).
                 (chunk, cx, cz, packed) -> serializeSharedProbe(this.loadedShare, dimension, packed, System::nanoTime,
                         () -> this.offThreadProcessor.captureLoadedProbe(dimension, packed, state.registration()), SectionSerializer::serializeColumn,
                         level, chunk, cx, cz, this.probeFailureWarn));
@@ -2301,12 +2306,25 @@ public class RequestProcessingService {
     /** What one pass produced: the columns it serialized, and the positions it found
      *  loaded after the thread's time was spent. */
     /** {@code spentTime}: the pass serialized, or tried to (a serialization that fails is charged too). */
-    record ProbePass(Long2ObjectMap<LoadedColumnData> probes, it.unimi.dsi.fastutil.longs.LongSet unserved, boolean spentTime) {}
+    /** {@code serialized}: how many of {@code probes} this pass serialized itself; the rest it
+     *  took from what another request had just serialized, which costs the thread nothing. */
+    record ProbePass(Long2ObjectMap<LoadedColumnData> probes, it.unimi.dsi.fastutil.longs.LongSet unserved, boolean spentTime, int serialized) {
+        ProbePass(Long2ObjectMap<LoadedColumnData> probes, it.unimi.dsi.fastutil.longs.LongSet unserved, boolean spentTime) {
+            this(probes, unserved, spentTime, probes.size());
+        }
+    }
 
     /** Seam for {@link #probeLoaded}: the loaded chunk at a position, or null. */
     @FunctionalInterface
     interface LoadedChunkLookup {
         LevelChunk loaded(int cx, int cz);
+    }
+
+    /** Seam for {@link #probeLoaded}: what another request just serialized of this loaded
+     *  chunk, bound to this player, or null. Asked before the time allowance: it costs none. */
+    @FunctionalInterface
+    interface LoadedChunkReuse {
+        LoadedColumnData reuse(int cx, int cz, long packed);
     }
 
     /** Seam for {@link #probeLoaded}: serializes one loaded chunk; null when it could not. */
@@ -2335,6 +2353,21 @@ public class RequestProcessingService {
             IncomingRequest[] requests, int globalBudgetRemaining, ProbeBudget budget,
             java.util.function.LongPredicate skip, LoadedChunkLookup chunks,
             LoadedChunkSerializer serializer) {
+        return probeLoaded(requests, globalBudgetRemaining, budget, skip, chunks, null, serializer);
+    }
+
+    /**
+     * As above, with reuse: a loaded chunk that another request serialized a moment ago is
+     * taken from there. That is asked before the time allowance and counts against neither
+     * it nor the global ceiling, both of which bound serializing; a pass that ends on the
+     * ceiling leaves its remaining positions to the disk path, which must not happen because
+     * of columns that cost nothing.
+     */
+    static ProbePass probeLoaded(
+            IncomingRequest[] requests, int globalBudgetRemaining, ProbeBudget budget,
+            java.util.function.LongPredicate skip, LoadedChunkLookup chunks,
+            LoadedChunkReuse reuse, LoadedChunkSerializer serializer) {
+        int serialized = 0;
         var probes = new Long2ObjectOpenHashMap<LoadedColumnData>();
         it.unimi.dsi.fastutil.longs.LongOpenHashSet unserved = null;
         boolean outOfTime = false;
@@ -2342,15 +2375,21 @@ public class RequestProcessingService {
         int probed = 0;
         for (var req : requests) {
             if (probed >= MAX_PROBES_PER_TICK_PER_PLAYER) break;   // per-player examination cap
-            // Global serialization ceiling: probes.size() counts columns actually serialized this
-            // call, so this stops the moment this player would exceed the tick's remaining budget.
-            if (probes.size() >= globalBudgetRemaining) break;
+            // Global serialization ceiling: counts the columns this call serialized itself, so
+            // this stops the moment this player would exceed the tick's remaining budget.
+            if (serialized >= globalBudgetRemaining) break;
             long packed = PositionUtil.packPosition(req.cx(), req.cz());
             if (probes.containsKey(packed)) continue;
             if (skip.test(packed)) continue;
 
             LevelChunk chunk = chunks.loaded(req.cx(), req.cz());
             if (chunk != null) {
+                LoadedColumnData shared = reuse == null ? null : reuse.reuse(req.cx(), req.cz(), packed);
+                if (shared != null) {
+                    probes.put(packed, shared);
+                    probed++;
+                    continue;
+                }
                 // The server thread's time for in-memory serves in this tick is spent:
                 // what is loaded among the rest waits for a later tick.
                 if (!outOfTime && !budget.hasRemaining()) {
@@ -2373,12 +2412,13 @@ public class RequestProcessingService {
                 }
                 if (data != null) {
                     probes.put(packed, data);
+                    serialized++;
                 }
             }
             probed++;
         }
 
-        return new ProbePass(probes, unserved == null ? it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET : unserved, spentTime);
+        return new ProbePass(probes, unserved == null ? it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET : unserved, spentTime, serialized);
     }
 
     /** Serializer seam for {@link #serializeProbeContained} — production passes
@@ -2400,10 +2440,23 @@ public class RequestProcessingService {
     }
 
     /**
-     * As {@link #serializeCapturedProbe}, but a serialization another player's request made
-     * of this chunk a moment ago stands in for a new one while the position has not been
-     * invalidated since (see {@link dev.vox.lss.common.processing.LoadedProbeShare}). The
-     * capture is taken first in both cases, and everything runs inside the containment.
+     * What another request serialized of this loaded chunk a moment ago, bound to this
+     * player's own capture; null when there is none to use. Not asked while a change to the
+     * position is known and not yet applied ({@code changePending}): the bytes would predate a
+     * change the server already knows of. A miss costs one array read.
+     */
+    static LoadedColumnData reuseSharedProbe(
+            dev.vox.lss.common.processing.LoadedProbeShare share, String dimension, long packed,
+            java.util.function.LongSupplier clock, java.util.function.LongPredicate changePending,
+            java.util.function.Supplier<dev.vox.lss.common.processing.LoadedProbeGuard.Capture> capture) {
+        if (share == null || !share.mayHold(dimension, packed) || changePending.test(packed)) return null;
+        return share.reuse(dimension, packed, capture.get(), clock.getAsLong());
+    }
+
+    /**
+     * As {@link #serializeCapturedProbe}, and what it serialized is kept for the next request
+     * for the same chunk (see {@link dev.vox.lss.common.processing.LoadedProbeShare}). The
+     * capture is taken first, and everything runs inside the containment.
      */
     static LoadedColumnData serializeSharedProbe(
             dev.vox.lss.common.processing.LoadedProbeShare share, String dimension, long packed,
@@ -2416,11 +2469,8 @@ public class RequestProcessingService {
         }
         return serializeProbeContained((l,c,x,z) -> {
             var before = capture.get();
-            long now = clock.getAsLong();
-            LoadedColumnData shared = share.reuse(dimension, packed, before, now);
-            if (shared != null) return shared;
             LoadedColumnData fresh = serializer.serialize(l,c,x,z);
-            share.offer(dimension, packed, before, fresh, now);
+            share.offer(dimension, packed, before, fresh, clock.getAsLong());
             if (fresh != null && c != null) share.noteUnsaved(c.isUnsaved());
             return before.bind(fresh);
         }, level, chunk, cx, cz, warnThrottle);
