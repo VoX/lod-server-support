@@ -493,7 +493,7 @@ class WireParityTest {
     }
     // ---- map-policy session flags (map-policy plan A2/A5): Paper's hand encoder ----
     // The expected hex was captured from the PRE-CHANGE encoder (2026-10-13). Paper's
-    // encoder writes the RUNTIME data version (5023 = 9f27 on this line), while the Fabric
+    // encoder writes the RUNTIME data version (5136 = 9028 on this line), while the Fabric
     // twin SessionConfigFlagsWireTest pins the codec with an explicit one (4554 = ca23):
     // the v20 frames share the LAYOUT (fields, then the flags after the data version), not
     // the bytes; the 19/18/16 echoes carry no data version and are byte-identical.
@@ -508,21 +508,21 @@ class WireParityTest {
 
     @Test
     void theCapturedDataVersionTailMatchesThisLine() {
-        assertEquals("9f27", hex(ref(b -> b.writeVarInt(SharedConstants.getCurrentVersion()
+        assertEquals("9028", hex(ref(b -> b.writeVarInt(SharedConstants.getCurrentVersion()
                         .dataVersion().version()))),
-                "the captured pre-change hex below embeds this line's data version (5023)"
+                "the captured pre-change hex below embeds this line's data version (5136)"
                         + " — a port re-captures it");
     }
 
     @Test
     void aSessionWithoutTheBitGetsThe0180BytesOnPaperWhateverThePolicy() {
         for (boolean deny : new boolean[]{false, true}) {
-            assertEquals("14018004019f27", hex(PaperPayloadHandler.encodeSessionConfig(
+            assertEquals("14018004019028", hex(PaperPayloadHandler.encodeSessionConfig(
                     LSSConstants.PROTOCOL_VERSION, true, 512, true, OLD_CAPS, deny)));
-            assertEquals("140040009f27", hex(PaperPayloadHandler.encodeSessionConfig(
+            assertEquals("140040009028", hex(PaperPayloadHandler.encodeSessionConfig(
                     LSSConstants.PROTOCOL_VERSION, false, 64, false, OLD_CAPS, deny)));
         }
-        assertEquals("14018004019f27", hex(PaperPayloadHandler.encodeSessionConfig(
+        assertEquals("14018004019028", hex(PaperPayloadHandler.encodeSessionConfig(
                 LSSConstants.PROTOCOL_VERSION, true, 512, true)), "the capability-less overload");
     }
 
@@ -545,7 +545,7 @@ class WireParityTest {
     void aReasonJoinsTheFlagsOnPaperExactlyAsOnFabric() {
         // 0.23.0 plan §3 (the Fabric twin: SessionConfigFlagsWireTest). enabled=false, 512, gen,
         // the runtime data version, then the flags.
-        String off = "14008004019f27";
+        String off = "14008004019028";
         assertEquals(off + "00", hex(PaperPayloadHandler.encodeSessionConfig(
                 LSSConstants.PROTOCOL_VERSION, false, 0, 512, true, NEW_CAPS, false)));
         assertEquals(off + "02", hex(PaperPayloadHandler.encodeSessionConfig(
@@ -561,7 +561,7 @@ class WireParityTest {
                 LSSConstants.PROTOCOL_VERSION, false, 0x43, 512, true, NEW_CAPS, false)),
                 "only reason bits get through; the map bit comes from the decision alone");
         // An enabled answer never carries a reason.
-        assertEquals("14018004019f27" + "00", hex(PaperPayloadHandler.encodeSessionConfig(
+        assertEquals("14018004019028" + "00", hex(PaperPayloadHandler.encodeSessionConfig(
                 LSSConstants.PROTOCOL_VERSION, true, LSSConstants.SESSION_FLAG_OFF_SERVER, 512, true, NEW_CAPS, false)));
         // A session without the bit, and every echo: the bytes of before, whatever the reason
         // (a 0.10 to 0.18 client is kicked by a trailing byte).
@@ -581,9 +581,9 @@ class WireParityTest {
 
     @Test
     void aDeclaringV20SessionGetsTheFlagsAfterTheDataVersionOnPaper() {
-        assertEquals("14018004019f27" + "01", hex(PaperPayloadHandler.encodeSessionConfig(
+        assertEquals("14018004019028" + "01", hex(PaperPayloadHandler.encodeSessionConfig(
                 LSSConstants.PROTOCOL_VERSION, true, 512, true, NEW_CAPS, true)));
-        assertEquals("14018004019f27" + "00", hex(PaperPayloadHandler.encodeSessionConfig(
+        assertEquals("14018004019028" + "00", hex(PaperPayloadHandler.encodeSessionConfig(
                 LSSConstants.PROTOCOL_VERSION, true, 512, true, NEW_CAPS, false)));
         // Identical reference ops to the Fabric twin's flags append.
         byte[] expected = ref(b -> {

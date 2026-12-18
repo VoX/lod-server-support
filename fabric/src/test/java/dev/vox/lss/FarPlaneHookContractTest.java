@@ -60,13 +60,27 @@ class FarPlaneHookContractTest {
                 puts++;
                 put = i;
             } else if (insn instanceof MethodInsnNode m && m.owner.equals(CAMERA)) {
-                if (m.name.equals("createProjectionMatrixForCulling") && culling < 0) culling = i;
+                // LINE FLAVOR (26.4): update no longer builds the culling projection itself
+                // (createProjectionMatrixForCulling is gone). It calls prepareCullFrustum(),
+                // whose createCullFrustum() reads depthFar: pinned below.
+                if (m.name.equals("prepareCullFrustum") && culling < 0) culling = i;
                 if (m.name.equals("setupPerspective") && perspective < 0) perspective = i;
             }
         }
         assertEquals(1, puts, "update writes depthFar exactly once (the hook injects after it)");
-        assertTrue(culling > put, "the culling projection is built after the write, so it sees the extension");
+        assertTrue(culling > put, "the culling frustum is built after the write, so it sees the extension");
         assertTrue(perspective > put, "the perspective is set up after the write, so it sees the extension");
+        // The frustum takes its far plane from the field (not from a value update computed
+        // before the write): prepareCullFrustum -> createCullFrustum -> getfield depthFar.
+        MethodNode prepare = camera.methods.stream().filter(m -> m.name.equals("prepareCullFrustum")
+                && m.desc.equals("()V")).findFirst().orElseThrow(() -> new AssertionError("Camera.prepareCullFrustum() is gone"));
+        assertTrue(List.of(prepare.instructions.toArray()).stream().anyMatch(i -> i instanceof MethodInsnNode m
+                && m.owner.equals(CAMERA) && m.name.equals("createCullFrustum")), "prepareCullFrustum builds the frustum");
+        MethodNode create = camera.methods.stream().filter(m -> m.name.equals("createCullFrustum"))
+                .findFirst().orElseThrow(() -> new AssertionError("Camera.createCullFrustum is gone"));
+        assertTrue(List.of(create.instructions.toArray()).stream().anyMatch(i -> i instanceof FieldInsnNode f
+                        && f.getOpcode() == Opcodes.GETFIELD && f.owner.equals(CAMERA) && f.name.equals("depthFar")),
+                "the cull frustum reads the depthFar field the hook extended");
     }
 
     @Test

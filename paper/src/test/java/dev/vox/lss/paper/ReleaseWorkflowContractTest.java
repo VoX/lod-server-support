@@ -375,8 +375,9 @@ class ReleaseWorkflowContractTest {
         // sponge-support-plan.md §0.3: a line flips LINE_SHIP_SPONGE to true only after
         // its live server smoke passes on the frozen candidate. The value pin makes every
         // flip a conscious per-line edit (line.env + this pin + release_check + line.json).
-        assertEquals("true", env("LINE_SHIP_SPONGE"),
-                "this line's Sponge ship flag — flipped 2026-10-12 on the boot smoke + SOAK_PLATFORM=sponge record");
+        // LINE VALUE (26.4): Sponge ships from main only (decision 0001); built and tested here.
+        assertEquals("false", env("LINE_SHIP_SPONGE"),
+                "this line's Sponge ship flag — Sponge ships from main (26.3) only");
         assertTrue(stepBlock("- name: Build Sponge + contract tests")
                         .contains("if: env.LINE_SHIP_SPONGE == 'true'"),
                 "the release-pipeline Sponge build must be flag-gated");
@@ -399,8 +400,11 @@ class ReleaseWorkflowContractTest {
         // v0.11.0 1.21.1-only scope. The value pin keeps any future flip a conscious
         // per-line decision, and the step gates keep release.yml branch-invariant
         // (the V-1 principle: behavior from line.env data).
-        assertEquals("true", env("LINE_SHIP_NEOFORGE"),
-                "this line ships NeoForge since v0.13.1 (Foxy-fork client pairing) —"
+        // LINE VALUE (26.4): NeoForge 26.4 has only beta builds, so the module builds and
+        // is tested here and does not ship (26.4 line plan 3.2, the 26.2 precedent). Flip
+        // to true at a release gate where a non-beta NeoForge 26.4 exists.
+        assertEquals("false", env("LINE_SHIP_NEOFORGE"),
+                "this line does not ship NeoForge while NeoForge 26.4 is beta upstream —"
                         + " flip line.env consciously (release_check derives from it)");
         assertTrue(stepBlock("- name: Build NeoForge + contract tests")
                         .contains("if: env.LINE_SHIP_NEOFORGE == 'true'"),

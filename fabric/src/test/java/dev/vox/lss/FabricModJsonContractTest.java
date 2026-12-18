@@ -27,10 +27,12 @@ class FabricModJsonContractTest {
 
     // ---- the line's expected constants (each branch carries its own values) ----
     // The trailing '-' makes the upper bound prerelease-EXCLUSIVE: Fabric semver sorts
-    // 26.3-rc below 26.3, so a bare '<26.3' would admit 26.3 prereleases — where the required
+    // 26.5-rc below 26.5, so a bare '<26.5' would admit 26.5 prereleases — where the required
     // mixins over MC internals hard-crash at apply (final compat review 2026-07-27).
-    private static final String EXPECTED_MINECRAFT_DEPENDS = ">=26.3 <26.4-";
-    private static final String EXPECTED_MINECRAFT_VERSION_PREFIX = "26.3";
+    // LINE VALUES (26.4): the range covers 26.4.1, which is what servers run (the build
+    // targets 26.4; 26.4 line plan 3.2).
+    private static final String EXPECTED_MINECRAFT_DEPENDS = ">=26.4 <26.5-";
+    private static final String EXPECTED_MINECRAFT_VERSION_PREFIX = "26.4";
 
     private static JsonObject modJson;
     private static Properties gradleProps;

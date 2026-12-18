@@ -307,7 +307,13 @@ class LightlessChunkDeliveryTest {
         // 1.21.8 (DataVersion 4440) is below ChunkDeleteLightFix's second registration (4537):
         // this is what Optimize World / --forceUpgrade writes for such a chunk.
         var from1218 = DataFixTypes.CHUNK.update(fixer, asLegacyFormat(litOverworldChunk(), 4440), 4440, current);
-        assertEquals("minecraft:full", from1218.getStringOr("Status", "?"));
+        // LINE FLAVOR (26.4): this Minecraft's chunk fix takes a finished chunk back to
+        // noise_biomes with a retrogen entry that targets full (ChunkStatusNbt): the state
+        // of every chunk of a force-upgraded world, and one the serializer serves. Up to
+        // 26.3 the upgraded chunk says Status: minecraft:full.
+        assertEquals("minecraft:noise_biomes", from1218.getStringOr("status", "?"));
+        assertEquals("minecraft:full",
+                from1218.getCompound("retrogen").orElseThrow().getStringOr("target_status", "?"));
         assertFalse(from1218.contains("isLightOn"), "ChunkDeleteLightFix removed isLightOn");
         assertFalse(anyLightTag(from1218), "ChunkDeleteLightFix removed every SkyLight/BlockLight");
         var upgraded = deliver("DFU-upgraded 1.21.8 chunk", from1218, true);
