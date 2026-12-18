@@ -1017,6 +1017,333 @@ class SqliteLodStoreTest {
         third.shutdown();
     }
 
+    // ---- a mask drop and the backfill's marks of finished regions ----
+
+    private static void markRegionDone(SqliteLodStore store, String dim, int rx, int rz)
+            throws Exception {
+        store.markBackfillRegionDone(dim, rx, rz);
+        for (int i = 0; i < 400 && !store.isBackfillRegionDone(dim, rx, rz); i++) Thread.sleep(25);
+        assertTrue(store.isBackfillRegionDone(dim, rx, rz), "premise: the region is done-marked");
+    }
+
+    /** A store with one row and two finished regions in the overworld and one of each in the
+     *  End, written under the given overworld mask fingerprint (the End's is "off"). */
+    private void storeWithRowsAndFinishedRegions(String overworldMask, long owPos, long endPos)
+            throws Exception {
+        writeRegion(OW, 0, 0, Map.of(owPos, (int) (nowSec() - 1000)));
+        writeRegion(END, 0, 0, Map.of(endPos, (int) (nowSec() - 1000)));
+        SqliteLodStore store = open(env(WIRE, List.of(OW, END),
+                Map.of(OW, overworldMask, END, "off"), this::regionDir, 0));
+        store.deposit(OW, owPos, bytes(40, 400), 100);
+        store.deposit(END, endPos, bytes(41, 400), 100);
+        assertNotNull(awaitHit(store, OW, owPos));
+        assertNotNull(awaitHit(store, END, endPos));
+        markRegionDone(store, OW, 0, 0);
+        markRegionDone(store, OW, 4, -2);
+        markRegionDone(store, END, 0, 0);
+        store.shutdown();
+    }
+
+    private SqliteLodStore openWithOverworldMask(String overworldMask) throws Exception {
+        return open(env(WIRE, List.of(OW, END), Map.of(OW, overworldMask, END, "off"),
+                this::regionDir, 0));
+    }
+
+    /** The backfill never walks a region it has marked finished, and the marks used to outlive
+     *  the rows a mask drop removes: after an x-ray mode change the store stayed empty except
+     *  where players went (seen live, twice). The marks of the dropped dimension go with its
+     *  rows; a dimension whose mask did not change keeps both. */
+    @Test
+    void maskFingerprintDriftForgetsThatDimensionsBackfillProgress() throws Exception {
+        long owPos = PositionUtil.packPosition(0, 6);
+        long endPos = PositionUtil.packPosition(1, 6);
+        storeWithRowsAndFinishedRegions("config:aaaa", owPos, endPos);
+
+        SqliteLodStore reopened = openWithOverworldMask("config:bbbb");
+        assertNull(reopened.get(OW, owPos), "premise: mask drift drops the dimension's rows");
+        assertTrue(!reopened.isBackfillRegionDone(OW, 0, 0),
+                "the dropped dimension's finished regions must be walked again");
+        assertTrue(!reopened.isBackfillRegionDone(OW, 4, -2), "all of them");
+        assertNotNull(reopened.get(END, endPos), "the other dimension keeps its rows");
+        assertTrue(reopened.isBackfillRegionDone(END, 0, 0), "and its progress");
+        // The log line is held to what was done: 1 row removed, under a settled mask.
+        assertEquals(SqliteLodStore.maskDropLine(OW, 1, false, false, false),
+                reopened.lastDimensionDropLineForTest(OW));
+        assertNull(reopened.lastDimensionDropLineForTest(END), "nothing happened to the End");
+        reopened.shutdown();
+
+        SqliteLodStore third = openWithOverworldMask("config:bbbb");
+        assertNull(third.lastDimensionDropLineForTest(OW),
+                "a stable fingerprint drops and says nothing");
+        third.shutdown();
+    }
+
+    /** The limit on the rule above. A per-boot fingerprint (Fabric, while the anti-xray mod
+     *  has not answered at server start) differs at every start on purpose: the rows go, at
+     *  every start. Forgetting the marks there would make the backfill read the whole world
+     *  again at every start, for rows the next start drops. They stay. */
+    @Test
+    void aPerBootMaskFingerprintDropsTheRowsAndKeepsBackfillProgress() throws Exception {
+        long owPos = PositionUtil.packPosition(0, 6);
+        long endPos = PositionUtil.packPosition(1, 6);
+        storeWithRowsAndFinishedRegions("off", owPos, endPos);
+
+        SqliteLodStore second = openWithOverworldMask(SqliteLodStore.perBootMaskFingerprint());
+        assertNull(second.get(OW, owPos), "an unsettled mask drops the rows, as before");
+        assertTrue(second.isBackfillRegionDone(OW, 0, 0), "the marks stay");
+        assertTrue(second.isBackfillRegionDone(OW, 4, -2));
+        assertEquals(SqliteLodStore.maskDropLine(OW, 1, false, true, true),
+                second.lastDimensionDropLineForTest(OW),
+                "1 row removed, and the line says the finished regions are kept");
+        // A row written in this run, under the per-boot fingerprint.
+        second.deposit(OW, owPos, bytes(42, 400), 200);
+        assertNotNull(awaitHit(second, OW, owPos), "it serves for the rest of this run");
+        second.shutdown();
+
+        SqliteLodStore third = openWithOverworldMask(SqliteLodStore.perBootMaskFingerprint());
+        assertNull(third.get(OW, owPos), "the next start drops it: the fingerprint never repeats");
+        assertTrue(third.isBackfillRegionDone(OW, 0, 0), "and still the marks stay");
+        assertTrue(third.isBackfillRegionDone(OW, 4, -2));
+        third.shutdown();
+    }
+
+    /** What a per-boot start leaves behind, and who clears it. Rows written under a per-boot
+     *  fingerprint are dropped by the next start whatever its mask, also when that mask is the
+     *  one the mod settled on a minute after the start that wrote them: the store saw only the
+     *  per-boot value for that whole run. The first start with a settled mask is the one whose
+     *  rows can be kept, so it is the one that forgets the marks. It does so with or without
+     *  rows to drop: an empty store with every region marked is the defect itself. */
+    @Test
+    void theFirstSettledMaskAfterAPerBootOneForgetsTheBackfillProgress() throws Exception {
+        long owPos = PositionUtil.packPosition(0, 6);
+        long endPos = PositionUtil.packPosition(1, 6);
+        storeWithRowsAndFinishedRegions("off", owPos, endPos);
+        SqliteLodStore unsettled = openWithOverworldMask(SqliteLodStore.perBootMaskFingerprint());
+        assertNull(unsettled.get(OW, owPos), "premise: the per-boot start emptied the dimension");
+        assertTrue(unsettled.isBackfillRegionDone(OW, 0, 0), "premise: and kept the marks");
+        unsettled.shutdown();
+
+        SqliteLodStore settled = openWithOverworldMask("antixray-mod:1f");
+        assertTrue(!settled.isBackfillRegionDone(OW, 0, 0),
+                "a settled mask after a per-boot one must let the backfill walk again,"
+                        + " although this start had no row to drop");
+        assertTrue(!settled.isBackfillRegionDone(OW, 4, -2));
+        assertTrue(settled.isBackfillRegionDone(END, 0, 0), "the End was never unsettled");
+        assertEquals(SqliteLodStore.maskDropLine(OW, 0, true, false, false),
+                settled.lastDimensionDropLineForTest(OW),
+                "no row removed, but marks forgotten: the line is said, for a settled start"
+                        + " after an unsettled one");
+        settled.shutdown();
+    }
+
+    /** The neighbouring door to the same room. A dimension whose region folder cannot be found
+     *  at one start (a mod removed for a while, a folder moved) loses all its rows, fail-safe.
+     *  Its marks of finished regions used to stay, so when the folder was back every row was
+     *  gone and every region still marked, and the backfill never filled it again. The marks
+     *  are keyed by the dimension's name, so forgetting them needs no folder to list. */
+    @Test
+    void anUnresolvableRegionDirForgetsThatDimensionsBackfillProgress() throws Exception {
+        long owPos = PositionUtil.packPosition(0, 6);
+        long endPos = PositionUtil.packPosition(1, 6);
+        storeWithRowsAndFinishedRegions("off", owPos, endPos);
+
+        Function<String, Path> endMissing = d -> END.equals(d) ? null : regionDir(d);
+        SqliteLodStore reopened = open(env(WIRE, List.of(OW, END),
+                Map.of(OW, "off", END, "off"), endMissing, 0));
+        assertNull(reopened.get(END, endPos), "premise: the dimension's rows are dropped");
+        assertTrue(!reopened.isBackfillRegionDone(END, 0, 0),
+                "its finished regions must be walked again once the folder is back");
+        assertNotNull(reopened.get(OW, owPos), "the other dimension keeps its rows");
+        assertTrue(reopened.isBackfillRegionDone(OW, 0, 0), "and its progress");
+        assertTrue(reopened.isBackfillRegionDone(OW, 4, -2));
+        assertEquals(SqliteLodStore.noRegionFolderDropLine(END, 1),
+                reopened.lastDimensionDropLineForTest(END));
+        assertNull(reopened.lastDimensionDropLineForTest(OW));
+        reopened.shutdown();
+    }
+
+    /** That branch runs at every sweep for as long as the folder is missing, the periodic ones
+     *  included. After the first there is nothing left to remove, and then it must do nothing:
+     *  above all it must not move the fence the backfill reads before it marks a region (a
+     *  walk in another dimension would lose a mark at every sweep), and it logs nothing. */
+    @Test
+    void aDimensionThatStaysUnresolvableCostsNothingAtLaterSweeps() throws Exception {
+        long owPos = PositionUtil.packPosition(0, 6);
+        long endPos = PositionUtil.packPosition(1, 6);
+        storeWithRowsAndFinishedRegions("off", owPos, endPos);
+        var looksAtTheEnd = new java.util.concurrent.atomic.AtomicInteger();
+        Function<String, Path> endMissing = d -> {
+            if (!END.equals(d)) return regionDir(d);
+            looksAtTheEnd.incrementAndGet(); // once per sweep
+            return null;
+        };
+        var fingerprints = Map.of(OW, "off", END, "off");
+
+        SqliteLodStore first = open(env(WIRE, List.of(OW, END), fingerprints, endMissing, 0));
+        assertTrue(first.dropGeneration() > 0,
+                "premise: the sweep that removes the dimension's row and mark moves the fence");
+        assertNotNull(first.lastDimensionDropLineForTest(END), "premise: and says so");
+        first.shutdown();
+
+        looksAtTheEnd.set(0);
+        SqliteLodStore later = open(env(WIRE, List.of(OW, END), fingerprints, endMissing, 1));
+        // The startup sweep was look 1. Look 3 means a whole periodic sweep lies behind us.
+        for (int i = 0; i < 800 && looksAtTheEnd.get() < 3; i++) Thread.sleep(25);
+        assertTrue(looksAtTheEnd.get() >= 3, "premise: periodic sweeps ran over the missing folder");
+        assertEquals(0, later.dropGeneration(),
+                "with no row and no mark left, a sweep over the missing folder moves no fence");
+        assertNull(later.lastDimensionDropLineForTest(END), "and logs nothing");
+        assertTrue(later.isBackfillRegionDone(OW, 0, 0), "the other dimension is untouched");
+        later.shutdown();
+    }
+
+    /** A per-boot start that finds rows but no finished region has nothing to say about the
+     *  backfill. That is the state a settled drop leaves when a shutdown cuts it short (the
+     *  marks are forgotten first): if the next start is a per-boot one, "does not read the
+     *  regions it has finished" would be followed by a walk of the whole world. */
+    @Test
+    void aPerBootStartWithNoFinishedRegionSaysNothingOfTheBackfill() throws Exception {
+        long p = PositionUtil.packPosition(0, 6);
+        writeRegion(OW, 0, 0, Map.of(p, (int) (nowSec() - 1000)));
+        SqliteLodStore store = openWithOverworldMask("off");
+        store.deposit(OW, p, bytes(43, 400), 100);
+        assertNotNull(awaitHit(store, OW, p));
+        store.shutdown();
+
+        SqliteLodStore unsettled = openWithOverworldMask(SqliteLodStore.perBootMaskFingerprint());
+        assertNull(unsettled.get(OW, p), "premise: the row is dropped");
+        String line = unsettled.lastDimensionDropLineForTest(OW);
+        assertEquals(SqliteLodStore.maskDropLine(OW, 1, false, true, false), line);
+        assertTrue(!line.contains("backfill"), line);
+        unsettled.shutdown();
+    }
+
+    /** Stores written by 0.24.1 and older hold the per-boot value those versions made:
+     *  {@code transient:} and the hex of a clock reading, nothing after it. The first start on
+     *  this version must still know it for one: read as a settled mask it would be "settled,
+     *  and different from mine", and the rule above would then run on a wrong premise. */
+    @Test
+    void aPerBootFingerprintStoredByAnOlderVersionIsStillRecognised() {
+        assertTrue(SqliteLodStore.isPerBootMaskFingerprint("transient:7048860ddf79"),
+                "the 0.24.1 shape: \"transient:\" + Long.toHexString(System.nanoTime())");
+        assertTrue(SqliteLodStore.isPerBootMaskFingerprint(
+                "transient:" + Long.toHexString(123_456_789_012_345L)));
+    }
+
+    @Test
+    void aSettledMaskFingerprintIsNeverTakenForAPerBootOne() {
+        for (String settled : new String[]{"off", "config:1a2b", "antixray-mod:1f",
+                "antixray-mod+lss-list:9", "paper-config:3c", ""}) {
+            assertTrue(!SqliteLodStore.isPerBootMaskFingerprint(settled), settled);
+        }
+        assertTrue(!SqliteLodStore.isPerBootMaskFingerprint(null));
+    }
+
+    /** What the platform is handed for an unsettled mask is the store's to make (a home-made
+     *  sentinel would read as settled) and must never equal an earlier one. The clock alone
+     *  does not give that, so the clock is held still here: two fingerprints made at the same
+     *  reading differ by their random part, and the method the platform calls fills that part
+     *  with something that changes from call to call. */
+    @Test
+    void twoPerBootFingerprintsDifferAtTheSameClockReading() {
+        String a = SqliteLodStore.perBootMaskFingerprint(42L, 7L);
+        String b = SqliteLodStore.perBootMaskFingerprint(42L, 8L);
+        assertTrue(!a.equals(b), "the same clock reading must not give the same fingerprint");
+        assertTrue(SqliteLodStore.isPerBootMaskFingerprint(a), a);
+
+        var randomParts = new java.util.HashSet<String>();
+        for (int i = 0; i < 64; i++) {
+            String made = SqliteLodStore.perBootMaskFingerprint();
+            assertTrue(SqliteLodStore.isPerBootMaskFingerprint(made), made);
+            assertTrue(made.matches("transient:[0-9a-f]+-[0-9a-f]+"), made);
+            randomParts.add(made.substring(made.lastIndexOf('-') + 1));
+        }
+        assertEquals(64, randomParts.size(), "a part that is the same at every call is no nonce");
+    }
+
+    /** The line an operator reads after a mask drop says what the store did and what fills it
+     *  again. It used to end "(rebuilds from serves)" in every case. What it promises follows
+     *  from the state the sweep leaves, never from how many marks this run happened to delete:
+     *  after a settled mask the marks are gone whichever run forgot them, so the walk is
+     *  promised whenever a backfill runs. */
+    @Test
+    void theMaskDropLineSaysWhatFillsTheStoreAgain() {
+        String changed = SqliteLodStore.maskDropLine(OW, 1502380, false, false, false);
+        assertTrue(changed.contains("x-ray masking changed for " + OW), changed);
+        assertTrue(changed.contains("its 1502380 stored columns were removed"), changed);
+        assertTrue(changed.contains("filled again from the world's region files by the backfill"),
+                changed);
+        assertTrue(changed.contains("if this server runs one (storage.lod_store.backfill.enabled)"),
+                "the store cannot know whether a backfill runs (Paper has none), so it says"
+                        + " \"if\" and names the switch: " + changed);
+        assertTrue(changed.contains("as players load terrain"), changed);
+
+        // Nothing removed in this run but marks forgotten: said without a removal.
+        String marksOnly = SqliteLodStore.maskDropLine(OW, 0, false, false, false);
+        assertTrue(!marksOnly.contains("removed") && marksOnly.contains("by the backfill"),
+                marksOnly);
+
+        String one = SqliteLodStore.maskDropLine(OW, 1, false, false, false);
+        assertTrue(one.contains("its 1 stored column was removed"), "singular where it is one: " + one);
+    }
+
+    /** Settled after a stored per-boot value. The operator changed nothing, so not "changed".
+     *  And the line used to say "is settled again (it was not at the last start)": false for a
+     *  dimension first stored under a per-boot fingerprint, which was never settled before,
+     *  and the stored value need not be the last start's (a start whose drop was cut short, or
+     *  that could not find the folder, leaves it standing). */
+    @Test
+    void theLineForAMaskSettledAfterAPerBootOneClaimsNoEarlierSettledState() {
+        String settled = SqliteLodStore.maskDropLine(OW, 5, true, false, false);
+        assertTrue(settled.contains("is settled at this start"), settled);
+        assertTrue(settled.contains("the 5 columns stored while it was not were removed"), settled);
+        assertTrue(!settled.contains("settled again") && !settled.contains("last start")
+                && !settled.contains("changed"), settled);
+        assertTrue(settled.contains("by the backfill, if this server runs one"), settled);
+
+        String nothingStored = SqliteLodStore.maskDropLine(OW, 0, true, false, false);
+        assertTrue(nothingStored.contains("is settled at this start.")
+                && !nothingStored.contains("removed"), nothingStored);
+        assertTrue(SqliteLodStore.maskDropLine(OW, 1, true, false, false)
+                .contains("the 1 column stored while it was not was removed"));
+    }
+
+    /** An unsettled mask: the rows are gone and no walk follows for them. The line says so
+     *  when there are finished regions to speak of, and only then. */
+    @Test
+    void theLineForAPerBootMaskSpeaksOfFinishedRegionsOnlyWhenThereAreSome() {
+        String kept = SqliteLodStore.maskDropLine(OW, 7, false, true, true);
+        assertTrue(kept.contains("was not settled when the server started"), kept);
+        assertTrue(kept.contains("its 7 stored columns were removed"), kept);
+        assertTrue(kept.contains("backfill does not read the regions it has finished again"), kept);
+
+        String none = SqliteLodStore.maskDropLine(OW, 7, false, true, false);
+        assertTrue(none.contains("its 7 stored columns were removed")
+                && none.contains("as players load terrain"), none);
+        assertTrue(!none.contains("backfill"), none);
+        // Whether the stored value was a per-boot one too makes no difference to this line.
+        assertEquals(kept, SqliteLodStore.maskDropLine(OW, 7, true, true, true));
+    }
+
+    /** The line for a dimension without a region folder. It names no cause it cannot know
+     *  (the folder may be gone, or the world was simply not there when the server started),
+     *  and what it says about filling is conditional on the folder being found. */
+    @Test
+    void theNoRegionFolderLineSaysWhatWasRemovedAndWhatFillsTheStoreOnceTheFolderIsFound() {
+        String line = SqliteLodStore.noRegionFolderDropLine(END, 281452);
+        assertTrue(line.contains("no region folder could be found for " + END), line);
+        assertTrue(line.contains("its 281452 stored columns were removed"), line);
+        assertTrue(line.contains("Once the folder is found, the store is filled again"), line);
+        assertTrue(line.contains("by the backfill, if this server runs one"
+                + " (storage.lod_store.backfill.enabled)"), line);
+
+        String marksOnly = SqliteLodStore.noRegionFolderDropLine(END, 0);
+        assertTrue(!marksOnly.contains("removed") && marksOnly.contains("Once the folder is found"),
+                marksOnly);
+        assertTrue(SqliteLodStore.noRegionFolderDropLine(END, 1)
+                .contains("its 1 stored column was removed"));
+    }
+
     // ---- serving gate + periodic re-sweep ----
 
     @Test
