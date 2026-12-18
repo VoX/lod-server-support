@@ -442,12 +442,38 @@ class NbtSectionSerializerTest {
         var states = FACTORY.createForBlockStates();
         states.set(0, 0, 0, Blocks.STONE.defaultBlockState());
         var biomes = FACTORY.createForBiomes();
-        biomes.set(0, 0, 0, REGISTRY_ACCESS.lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.DESERT));
+        setCell(biomes, 0, 0, 0, REGISTRY_ACCESS.lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.DESERT));
         var section = decode(PaperNbtSectionSerializer.serializeChunkNbt(
                 chunkNbt("minecraft:full", sectionFrom(0, states, biomes)), REGISTRY_ACCESS))
                 .get(0).section();
-        assertTrue(section.getBiomes().get(0, 0, 0).is(Biomes.DESERT), "non-default biome (DESERT) survives the round-trip");
+        assertTrue(cell(section, 0, 0, 0).is(Biomes.DESERT), "non-default biome (DESERT) survives the round-trip");
         assertEquals(Blocks.STONE.defaultBlockState(), section.getBlockState(0, 0, 0));
+    }
+
+    // ---- biome fixtures are written as 4x4x4 CELLS -------------------------------------
+    // A section's container holds 64 biomes (one per cell) up to Minecraft 26.3 and 4096
+    // (one per block) from 26.4; which one is line data (NativeSectionShape). The fixtures
+    // below say what each CELL is and these two helpers put that into the line's own
+    // container, so the v20 bytes a fixture serializes to (64 cells on every line) are the
+    // same on every line and the v20 goldens need no line of their own.
+
+    private static final int BIOME_ENTRIES_PER_CELL_AXIS =
+            dev.vox.lss.common.wire.NativeSectionShape.NATIVE_BIOMES.perBlock() ? 4 : 1;
+
+    /** Gives one cell its biome: its one entry, or each of its 64 blocks. */
+    private static void setCell(net.minecraft.world.level.chunk.PalettedContainer<net.minecraft.core.Holder<Biome>> biomes,
+                                int qx, int qy, int qz, net.minecraft.core.Holder<Biome> biome) {
+        int per = BIOME_ENTRIES_PER_CELL_AXIS;
+        for (int dy = 0; dy < per; dy++) for (int dz = 0; dz < per; dz++) for (int dx = 0; dx < per; dx++) {
+            biomes.set(qx * per + dx, qy * per + dy, qz * per + dz, biome);
+        }
+    }
+
+    /** The biome of one cell of a decoded section (read at the cell's first entry). */
+    private static net.minecraft.core.Holder<Biome> cell(net.minecraft.world.level.chunk.LevelChunkSection section,
+                                                         int qx, int qy, int qz) {
+        int per = BIOME_ENTRIES_PER_CELL_AXIS;
+        return section.getBiomes().get(qx * per, qy * per, qz * per);
     }
 
     private CompoundTag sectionFrom(int y, net.minecraft.world.level.chunk.PalettedContainer<net.minecraft.world.level.block.state.BlockState> states,
@@ -702,8 +728,10 @@ class NbtSectionSerializerTest {
                 assertEquals(f.section().getBlockState(x, y, z), q.section().getBlockState(x, y, z),
                         name + ": block state at " + x + "," + y + "," + z + " of section " + f.y());
             }
-            for (int x = 0; x < 4; x++) for (int y = 0; y < 4; y++) for (int z = 0; z < 4; z++) {
-                assertEquals(f.section().getNoiseBiome(x, y, z), q.section().getNoiseBiome(x, y, z),
+            // LINE FLAVOR (26.4): a section holds one biome per block (getNoiseBiome, one
+            // per 4x4x4 cell, is gone), so the two sides are compared block for block.
+            for (int x = 0; x < 16; x++) for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) {
+                assertEquals(f.section().getBiome(x, y, z), q.section().getBiome(x, y, z),
                         name + ": biome at " + x + "," + y + "," + z + " of section " + f.y());
             }
             assertEquals(f.section().hasOnlyAir(), q.section().hasOnlyAir(), name + ": air-only flag");
@@ -842,7 +870,7 @@ class NbtSectionSerializerTest {
         for (int qy = 0; qy < 4; qy++) {
             for (int qz = 0; qz < 4; qz++) {
                 for (int qx = 0; qx < 4; qx++) {
-                    biomes.set(qx, qy, qz, biomeRegistry.getOrThrow(corpusBiomes.get((qx + qz + qy) % 3)));
+                    setCell(biomes, qx, qy, qz, biomeRegistry.getOrThrow(corpusBiomes.get((qx + qz + qy) % 3)));
                 }
             }
         }
@@ -851,9 +879,9 @@ class NbtSectionSerializerTest {
         byte[] wire = PaperNbtSectionSerializer.serializeChunkNbt(
                 chunkNbt("minecraft:full", sectionFrom(0, states, biomes)), REGISTRY_ACCESS);
         var section = decode(wire).get(0).section();
-        assertTrue(section.getBiomes().get(0, 0, 0).is(Biomes.DESERT));
-        assertTrue(section.getBiomes().get(1, 0, 0).is(Biomes.JUNGLE));
-        assertTrue(section.getBiomes().get(2, 0, 0).is(Biomes.SNOWY_TAIGA));
+        assertTrue(cell(section, 0, 0, 0).is(Biomes.DESERT));
+        assertTrue(cell(section, 1, 0, 0).is(Biomes.JUNGLE));
+        assertTrue(cell(section, 2, 0, 0).is(Biomes.SNOWY_TAIGA));
         assertMatchesGolden("non-default-biomes", wire);
     }
 
@@ -1032,15 +1060,15 @@ class NbtSectionSerializerTest {
         for (int qy = 0; qy < 4; qy++)
             for (int qz = 0; qz < 4; qz++)
                 for (int qx = 0; qx < 4; qx++)
-                    biomes.set(qx, qy, qz, biomeRegistry.getOrThrow(picks.get(i++ % picks.size())));
+                    setCell(biomes, qx, qy, qz, biomeRegistry.getOrThrow(picks.get(i++ % picks.size())));
         var states = FACTORY.createForBlockStates();
         states.set(0, 0, 0, Blocks.STONE.defaultBlockState());
         byte[] wire = PaperNbtSectionSerializer.serializeChunkNbt(
                 chunkNbt("minecraft:full", sectionFrom(0, states, biomes)), REGISTRY_ACCESS);
         var section = decode(wire).get(0).section();
-        assertTrue(section.getBiomes().get(0, 0, 0).is(Biomes.PLAINS));
-        assertTrue(section.getBiomes().get(1, 0, 0).is(Biomes.DESERT));
-        assertTrue(section.getBiomes().get(1, 1, 1).is(Biomes.SNOWY_TAIGA), "cell 21 -> pick 21 % 6 = 3");
+        assertTrue(cell(section, 0, 0, 0).is(Biomes.PLAINS));
+        assertTrue(cell(section, 1, 0, 0).is(Biomes.DESERT));
+        assertTrue(cell(section, 1, 1, 1).is(Biomes.SNOWY_TAIGA), "cell 21 -> pick 21 % 6 = 3");
         assertMatchesGolden("biome-three-bit", wire);
     }
 
@@ -1058,14 +1086,14 @@ class NbtSectionSerializerTest {
         for (int qy = 0; qy < 4; qy++)
             for (int qz = 0; qz < 4; qz++)
                 for (int qx = 0; qx < 4; qx++)
-                    biomes.set(qx, qy, qz, biomeRegistry.getOrThrow(picks.get(i++ % picks.size())));
+                    setCell(biomes, qx, qy, qz, biomeRegistry.getOrThrow(picks.get(i++ % picks.size())));
         var states = FACTORY.createForBlockStates();
         states.set(0, 0, 0, Blocks.STONE.defaultBlockState());
         byte[] wire = PaperNbtSectionSerializer.serializeChunkNbt(
                 chunkNbt("minecraft:full", sectionFrom(0, states, biomes)), REGISTRY_ACCESS);
         var section = decode(wire).get(0).section();
-        assertTrue(section.getBiomes().get(0, 0, 0).is(Biomes.PLAINS));
-        assertTrue(section.getBiomes().get(1, 0, 1).is(Biomes.TAIGA), "cell 5 -> pick 5 % 10 = 5");
+        assertTrue(cell(section, 0, 0, 0).is(Biomes.PLAINS));
+        assertTrue(cell(section, 1, 0, 1).is(Biomes.TAIGA), "cell 5 -> pick 5 % 10 = 5");
         assertMatchesGolden("biome-global", wire);
     }
 
@@ -1208,7 +1236,7 @@ class NbtSectionSerializerTest {
             var biomes = FACTORY.createForBiomes();
             int biomeWidth = 1 + round % 10;
             for (int q = 0; q < 64; q++) {
-                biomes.set(q & 3, (q >> 4) & 3, (q >> 2) & 3,
+                setCell(biomes, q & 3, (q >> 4) & 3, (q >> 2) & 3,
                         biomeRegistry.getOrThrow(allBiomes.get(rng.nextInt(biomeWidth))));
             }
             var chunk = chunkNbt("minecraft:full", sectionFrom(4, states, biomes));
@@ -1307,7 +1335,7 @@ class NbtSectionSerializerTest {
             }
             var desert = FACTORY.createForBiomes();
             for (int q = 0; q < 64; q++) {
-                desert.set(q & 3, (q >> 4) & 3, (q >> 2) & 3,
+                setCell(desert, q & 3, (q >> 4) & 3, (q >> 2) & 3,
                         biomeRegistry.getOrThrow(Biomes.DESERT));
             }
             byte[] sky = new byte[2048];

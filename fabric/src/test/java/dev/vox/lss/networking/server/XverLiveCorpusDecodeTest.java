@@ -176,13 +176,19 @@ class XverLiveCorpusDecodeTest {
                                 + want + "' decoded to '" + got + "'");
                     }
                 }
+                // v20 holds 64 biome cells on every line; the native section holds the
+                // line's own count (NativeSectionShape): 64, or 4096 where a section has a
+                // biome per block, and then EVERY block of a cell must decode to the
+                // cell's identity.
+                int nativeEntries = dev.vox.lss.common.wire.NativeSectionShape.NATIVE_BIOME_ENTRIES;
                 int[] v20Biomes = resolvedValues(sv.biomes(), 64);
-                int[] nativeBiomes = resolvedValues(sn.biomes(), 64);
-                for (int v = 0; v < 64; v++) {
-                    String want = dict.get(v20Biomes[v]);
+                int[] nativeBiomes = resolvedValues(sn.biomes(), nativeEntries);
+                for (int v = 0; v < nativeEntries; v++) {
+                    int cell = nativeEntries == 64 ? v : dev.vox.lss.common.wire.SectionBiomes.cellOf(v);
+                    String want = dict.get(v20Biomes[cell]);
                     String got = biomeIdentityByIdCache[nativeBiomes[v]];
                     if (!want.equals(got)) {
-                        throw new AssertionError(at + " biome voxel " + v + ": '"
+                        throw new AssertionError(at + " biome entry " + v + " (cell " + cell + "): '"
                                 + want + "' decoded to '" + got + "'");
                     }
                 }
