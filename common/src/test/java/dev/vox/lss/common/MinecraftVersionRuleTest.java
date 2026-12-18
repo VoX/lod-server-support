@@ -32,6 +32,13 @@ class MinecraftVersionRuleTest {
             "'>=26.3 <26.4-', 26.2, false",
             "'>=26.3 <26.4-', 26.3-rc1, false",
             "'>=26.3 <26.4-', 1.21.11, false",
+            // 26.4 line (a follower of main; 26.4.1 is its first patch release)
+            "'>=26.4 <26.5-', 26.4, true",
+            "'>=26.4 <26.5-', 26.4.1, true",
+            "'>=26.4 <26.5-', 26.5, false",
+            "'>=26.4 <26.5-', 26.5-pre1, false",
+            "'>=26.4 <26.5-', 26.4-rc1, false",
+            "'>=26.4 <26.5-', 26.3, false",
             // 26.2 line
             "'>=26.2 <26.3-', 26.2, true",
             "'>=26.2 <26.3-', 26.3, false",
