@@ -42,8 +42,13 @@ class StoreBackfillTest {
     }
 
     private SqliteLodStore openStore() throws Exception {
+        return openStore("");
+    }
+
+    /** One server start: the store opens with this x-ray mask fingerprint for its dimension. */
+    private SqliteLodStore openStore(String maskFingerprint) throws Exception {
         var env = new SqliteLodStore.Environment(this.tmp.resolve("store"), "26.2-test", 18,
-                d -> regionDir(), d -> "", 0);
+                d -> regionDir(), d -> maskFingerprint, 0);
         SqliteLodStore store = SqliteLodStore.createOrNull(LodStoreMode.FULL, env,
                 new LodStoreDiagnostics());
         assertNotNull(store);
@@ -539,6 +544,220 @@ class StoreBackfillTest {
         release.countDown();
         awaitDone(bf);
         store.shutdown();
+    }
+
+    // ---- an x-ray mask change empties the dimension: who fills it again ----
+
+    private static final int[][] WORLD = {{0, 0}, {3, 0}};
+
+    /** Two regions, three chunks: the "world" of the mask-change tests. Unlike the bare
+     *  location headers above, these carry the timestamp table too, with saves well before
+     *  any deposit: these tests restart the store, and its startup sweep drops the rows of a
+     *  region whose header it cannot read, or whose chunk was saved after the row was made. */
+    private void writeWorld() throws Exception {
+        writeSavedRegion(0, 0, 5, 6);
+        writeSavedRegion(3, 0, 0);
+    }
+
+    private void writeSavedRegion(int rx, int rz, int... presentIdx) throws Exception {
+        Files.createDirectories(regionDir());
+        ByteBuffer buf = ByteBuffer.allocate(8192);
+        int savedLongAgo = (int) (System.currentTimeMillis() / 1000L - 1000);
+        for (int idx : presentIdx) {
+            buf.putInt(idx * 4, (2 << 8) | 1);
+            buf.putInt(4096 + idx * 4, savedLongAgo);
+        }
+        Files.write(regionDir().resolve("r." + rx + "." + rz + ".mca"), buf.array());
+    }
+
+    /** One whole server run under the given mask fingerprint: the store opens (its startup
+     *  sweep judges the fingerprint), a backfill walks to its end, the store closes. Returns
+     *  how many columns the walk read from the region files. Every region is done-marked when
+     *  this returns, whether this run walked it or an earlier one did. */
+    private int columnsReadInOneRun(String maskFingerprint) throws Exception {
+        SqliteLodStore store = openStore(maskFingerprint);
+        try {
+            var reads = new java.util.concurrent.atomic.AtomicInteger();
+            var bf = backfill(store, (dim, cx, cz) -> {
+                reads.incrementAndGet();
+                return new byte[]{1};
+            }, new AtomicBoolean(true), new AtomicBoolean(true));
+            assertTrue(bf.startWhenReady());
+            awaitDone(bf);
+            assertTrue(bf.statusLine().startsWith("complete: "), bf.statusLine());
+            awaitWorldDoneMarked(store);
+            return reads.get();
+        } finally {
+            store.shutdown();
+        }
+    }
+
+    /** The marks ride the store's writer; a shutdown before they are applied loses them. */
+    private void awaitWorldDoneMarked(SqliteLodStore store) throws Exception {
+        for (int[] r : WORLD) {
+            for (int i = 0; i < 400 && !store.isBackfillRegionDone(OW, r[0], r[1]); i++) Thread.sleep(25);
+            assertTrue(store.isBackfillRegionDone(OW, r[0], r[1]),
+                    "region " + r[0] + "," + r[1] + " must be done-marked at the end of a run");
+        }
+    }
+
+    /** How many of the world's three columns the store holds right after a start. */
+    private int columnsHeldAfterStart(String maskFingerprint) throws Exception {
+        SqliteLodStore store = openStore(maskFingerprint);
+        try {
+            int held = 0;
+            for (long pos : new long[]{PositionUtil.packPosition(5, 0),
+                    PositionUtil.packPosition(6, 0), PositionUtil.packPosition(96, 0)}) {
+                if (store.hasRow(OW, pos)) held++;
+            }
+            return held;
+        } finally {
+            store.shutdown();
+        }
+    }
+
+    /** Seen on a live server, twice: the operator changed {@code privacy.xray.mode}, the next
+     *  start dropped every row of the dimension, and the backfill then logged "N region(s) to
+     *  process … complete: 0 regions", because its marks of finished regions had outlived the
+     *  rows. The store stayed empty except where players went, until someone ran
+     *  {@code store invalidate all} and {@code store backfill start} by hand. The marks go with
+     *  the rows now, so the start that drops them walks the dimension again, once. */
+    @Test
+    void aChangedXrayMaskMakesTheBackfillWalkTheDimensionAgainOnce() throws Exception {
+        writeWorld();
+        assertEquals(3, columnsReadInOneRun("off"), "premise: the first run walks the world");
+        assertEquals(0, columnsReadInOneRun("off"), "premise: finished regions are not walked again");
+
+        assertEquals(3, columnsReadInOneRun("config:1a2b"),
+                "the start that drops the dimension's rows for a changed mask must walk it again");
+        assertEquals(3, columnsHeldAfterStart("config:1a2b"), "and the walk's rows are kept");
+        assertEquals(0, columnsReadInOneRun("config:1a2b"), "one walk per change, not one per start");
+
+        assertEquals(3, columnsReadInOneRun("off"), "changing it back is a change too");
+    }
+
+    /** The hard limit on the rule above. A Fabric server whose anti-xray mod answers late gets
+     *  a per-boot fingerprint that differs at every start on purpose, so its rows drop at every
+     *  start. Forgetting the marks there would read the whole world again at every start, for
+     *  rows the next start drops. Such a start keeps the marks: after the one walk every world
+     *  gets, it reads nothing. */
+    @Test
+    void aPerBootMaskFingerprintNeverMakesAStartWalkTheWorldAgain() throws Exception {
+        writeWorld();
+        String first = SqliteLodStore.perBootMaskFingerprint();
+        assertEquals(3, columnsReadInOneRun(first), "premise: a world never walked is walked");
+        assertEquals(3, columnsHeldAfterStart(first), "premise: that walk's rows were stored");
+        assertEquals(0, columnsHeldAfterStart(SqliteLodStore.perBootMaskFingerprint()),
+                "premise: the next start drops them (its fingerprint differs on purpose)");
+        for (int start = 3; start <= 5; start++) {
+            assertEquals(0, columnsReadInOneRun(SqliteLodStore.perBootMaskFingerprint()),
+                    "start " + start + " must not read the world again");
+        }
+    }
+
+    /** The same, for a server that had a settled mask and a full store before the mod began to
+     *  answer late: the per-boot start drops the rows and reads nothing. */
+    @Test
+    void aSettledStoreThatMeetsAPerBootFingerprintIsNotWalkedAgain() throws Exception {
+        writeWorld();
+        assertEquals(3, columnsReadInOneRun("off"));
+        assertEquals(0, columnsHeldAfterStart(SqliteLodStore.perBootMaskFingerprint()),
+                "premise: the per-boot start drops the rows");
+        assertEquals(0, columnsReadInOneRun(SqliteLodStore.perBootMaskFingerprint()),
+                "a per-boot start must not read the world again");
+    }
+
+    /** What ends the wait: the first start whose mask is settled. It differs from the stored
+     *  per-boot value, so it lands in the same place as an operator's change, and its rows are
+     *  the first that a later start can keep. The second per-boot start below left the store
+     *  with no row at all, so this also holds the rule to the fingerprint and not to a count of
+     *  dropped rows: an empty store with every region marked is exactly the defect. */
+    @Test
+    void theFirstSettledStartAfterPerBootOnesWalksOnceAndItsRowsAreKept() throws Exception {
+        writeWorld();
+        assertEquals(3, columnsReadInOneRun(SqliteLodStore.perBootMaskFingerprint()));
+        assertEquals(0, columnsReadInOneRun(SqliteLodStore.perBootMaskFingerprint()));
+
+        assertEquals(3, columnsReadInOneRun("antixray-mod:77"),
+                "the first settled start must walk the world: nothing else fills this store");
+        assertEquals(3, columnsHeldAfterStart("antixray-mod:77"), "its rows outlive the restart");
+        assertEquals(0, columnsReadInOneRun("antixray-mod:77"), "and it walks once");
+    }
+
+    /** The store forgets marks; it starts nothing. A backfill the operator turned off stays
+     *  off after a mask change, and walks the dimension when it is turned on. */
+    @Test
+    void aMaskChangeDoesNotStartABackfillThatIsTurnedOff() throws Exception {
+        writeWorld();
+        assertEquals(3, columnsReadInOneRun("off"));
+
+        SqliteLodStore store = openStore("config:1a2b");
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        var bf = backfill(store, (dim, cx, cz) -> {
+            reads.incrementAndGet();
+            return new byte[]{1};
+        }, new AtomicBoolean(true), new AtomicBoolean(true));
+        bf.updatePolicy(false, StoreBackfill.DEFAULT_COLUMNS_PER_SECOND, 1); // backfill.enabled: false
+        assertTrue(!bf.startWhenReady(), "the service's start-up call must not start it");
+        assertTrue(!bf.isRunning());
+        assertEquals(0, reads.get(), "a backfill that is off reads nothing after a mask change");
+
+        bf.updatePolicy(true, StoreBackfill.DEFAULT_COLUMNS_PER_SECOND, 2); // the operator turns it on
+        awaitDone(bf);
+        assertEquals(3, reads.get(), "turned on, it walks the dimension the mask change emptied");
+        store.shutdown();
+    }
+
+    /** The fence around the forgetting. A mask does not change while a server runs today (the
+     *  platform hands the store one answer per start), so no walk is ever inside a region when
+     *  its marks are forgotten. The store does not rest on that: a walk that looked at part of
+     *  a region before the drop must not mark it finished after, or the columns it had already
+     *  passed are a hole no later run fills. */
+    @Test
+    void aMaskDropUnderARunningWalkLeavesTheRegionItWasInUnmarked() throws Exception {
+        writeSavedRegion(0, 0, 5, 6);
+        var mask = new java.util.concurrent.atomic.AtomicReference<>("off");
+        var env = new SqliteLodStore.Environment(this.tmp.resolve("store"), "26.2-test", 18,
+                d -> regionDir(), d -> mask.get(), 1); // a periodic sweep every second
+        SqliteLodStore store = SqliteLodStore.createOrNull(LodStoreMode.FULL, env,
+                new LodStoreDiagnostics());
+        assertNotNull(store);
+        assertTrue(store.awaitSweep(10_000));
+        var parked = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var bf = backfill(store, (dim, cx, cz) -> {
+            if (cx == 6) { // the region's second column: the first is deposited by now
+                parked.countDown();
+                try {
+                    release.await(30, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return new byte[]{1};
+        }, new AtomicBoolean(true), new AtomicBoolean(true));
+        try {
+            assertTrue(bf.start());
+            assertTrue(parked.await(20, java.util.concurrent.TimeUnit.SECONDS));
+            long first = PositionUtil.packPosition(5, 0);
+            for (int i = 0; i < 400 && !store.hasRow(OW, first); i++) Thread.sleep(25);
+            assertTrue(store.hasRow(OW, first), "premise: the walk's first column is stored");
+
+            mask.set("config:1a2b");
+            for (int i = 0; i < 800 && store.lastMaskDropLine(OW) == null; i++) Thread.sleep(25);
+            assertEquals(SqliteLodStore.maskDropLine(OW, 1, 0, false, false),
+                    store.lastMaskDropLine(OW),
+                    "premise: a periodic sweep dropped the stored column under the walk");
+            release.countDown();
+            awaitDone(bf);
+            // The walk's own count of the marks it asked for: nothing to wait on.
+            assertTrue(bf.statusLine().startsWith("complete: 0 regions, 2 deposited"),
+                    "the region lost a column the walk had passed, so it is not finished: "
+                            + bf.statusLine());
+        } finally {
+            release.countDown();
+            store.shutdown();
+        }
     }
 
     /** distance 0: an off dimension is neither planned nor done-marked, so a later run (after

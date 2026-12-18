@@ -171,6 +171,29 @@ public final class SqliteLodStore implements LodStoreService {
     private static final int MAX_ROW_USIZE = 16 << 20;
     private static final byte[] EMPTY = new byte[0];
 
+    /** Prefix of a mask fingerprint that stands for "not settled at this start": the
+     *  platform hands one out per dimension while its anti-xray probe has not answered
+     *  (review B11). Also the value in {@code dims.mask_fingerprint} of stores written by
+     *  every version since. */
+    private static final String PER_BOOT_MASK_FINGERPRINT_PREFIX = "transient:";
+
+    /** A mask fingerprint for a dimension whose masking is not settled at this start. No two
+     *  are equal, so the dimension's rows drop at this start and at the next one: rows stored
+     *  while the mask could still change are never kept. The sweep knows these apart from a
+     *  settled fingerprint and leaves the backfill's progress alone for them (see
+     *  {@code runSweep}), which is why the platform asks here instead of making its own. */
+    public static String perBootMaskFingerprint() {
+        // The clock alone was the nonce through 0.24.1. Its origin is the machine's own start
+        // on most systems and its step is coarse on some, so a random part is added: "never
+        // equal" should not rest on when a server happens to reach this line.
+        return PER_BOOT_MASK_FINGERPRINT_PREFIX + Long.toHexString(System.nanoTime()) + "-"
+                + Long.toHexString(java.util.concurrent.ThreadLocalRandom.current().nextLong());
+    }
+
+    static boolean isPerBootMaskFingerprint(String fingerprint) {
+        return fingerprint != null && fingerprint.startsWith(PER_BOOT_MASK_FINGERPRINT_PREFIX);
+    }
+
     /** Everything the platform must provide (kept as one bundle so tests can fake it). */
     // NOTE: no knownDimensions list — the sweep iterates the DIMS TABLE, so every
     // dimension the store holds rows for gets a freshness pass; a dim the resolver
@@ -359,10 +382,14 @@ public final class SqliteLodStore implements LodStoreService {
      *  the stale seen_mtime row ==-skipped every future sweep. rollbackTxn prunes exactly
      *  these entries; commitTxn clears the list once the deletes are durable. */
     private final java.util.ArrayDeque<long[]> txnReopened = new java.util.ArrayDeque<>();
-    /** Bumped by every applied DropAll (review B9): the backfill snapshots it per
-     *  region and skips the done-mark when it changed — a region judged before the
-     *  drop must not be marked done after it (permanent warm hole otherwise). */
+    /** Bumped by every applied DropAll (review B9) and by every mask drop that forgets a
+     *  dimension's backfill progress: the backfill snapshots it per region and skips the
+     *  done-mark when it changed — a region judged before the drop must not be marked done
+     *  after it (permanent warm hole otherwise). */
     private volatile long dropGeneration;
+    /** What the last sweep logged about a mask drop, per dimension (batcher-written; tests
+     *  hold the line to what was done, and there is no log to read in them). */
+    private final Map<String, String> maskDropLines = new ConcurrentHashMap<>();
     private int writerFailures;
 
     // Serving gate: false until the startup sweep completes — a not-yet-swept stale row
@@ -2729,6 +2756,33 @@ public final class SqliteLodStore implements LodStoreService {
             String fp = currentMaskFingerprint(dimension);
             String storedFp = storedMaskFingerprint(dimId);
             if (!fp.equals(storedFp)) {
+                // The backfill's marks of finished regions describe rows this drop removes,
+                // and a marked region is never walked again. Left in place they kept the
+                // store empty except where players went: after an x-ray mode change a live
+                // server logged "N region(s) to process … complete: 0 regions", twice, and
+                // was refilled by hand (invalidate all, backfill start). So the marks go
+                // with the rows — when the new fingerprint is a settled one.
+                //
+                // A per-boot fingerprint is the exception, and it must stay one. It differs
+                // at every start on purpose, so this branch runs at every start of such a
+                // server; forgetting the marks here would have the backfill read the whole
+                // world again at every start, for rows the next start drops whatever it
+                // finds. Those marks wait for the first start whose mask is settled: it
+                // differs from the stored per-boot value, lands here, and forgets them
+                // then. That start's rows are the first a later start can keep, so one walk
+                // there is work done once. (The rule looks at the fingerprint, never at the
+                // number of rows dropped: after a per-boot start nobody played on, the
+                // settled start drops nothing and still has an empty store with every
+                // region marked.)
+                //
+                // Before the rows, as eviction does (review B4). If the drop is cut short,
+                // the stored fingerprint stays the old one and the next start comes back
+                // here; but an operator who takes the setting back in between gets a start
+                // with no drift and part of the rows gone, and only regions without a mark
+                // are walked for them.
+                boolean storedPerBoot = isPerBootMaskFingerprint(storedFp);
+                boolean perBoot = isPerBootMaskFingerprint(fp);
+                int forgotten = perBoot ? 0 : forgetBackfillProgress(dimension);
                 DropResult drop = dropDimensionRows(dimension, dimId);
                 if (!drop.completed()) throw new InterruptedException("shutdown during dimension drop");
                 int dropped = drop.rowsDeleted();
@@ -2739,9 +2793,10 @@ public final class SqliteLodStore implements LodStoreService {
                     ps.executeUpdate();
                 }
                 this.writer.commit();
-                if (dropped > 0) {
-                    LSSLogger.info("LOD store: x-ray mask changed for " + dimension
-                            + " — dropped " + dropped + " rows (rebuilds from serves)");
+                String line = maskDropLine(dimension, dropped, forgotten, storedPerBoot, perBoot);
+                if (line != null) {
+                    this.maskDropLines.put(dimension, line);
+                    LSSLogger.info(line);
                 }
                 continue; // fresh slate; mtimes recorded below next pass
             }
@@ -2761,6 +2816,60 @@ public final class SqliteLodStore implements LodStoreService {
                 return rs.next() && rs.getString(1) != null ? rs.getString(1) : "";
             }
         }
+    }
+
+    /** Removes a dimension's marks of finished backfill regions, so the next backfill run
+     *  walks it again; returns how many there were. Committed at once, like every delete.
+     *  The generation moves first (review B9's fence): a walk that judged a region before
+     *  this must not mark it after. No walk runs during the startup sweep, where a mask
+     *  changes; a periodic sweep comes here only if the platform's answer changed mid-run,
+     *  which today's frozen snapshot cannot do. */
+    private int forgetBackfillProgress(String dimension) throws SQLException {
+        this.dropGeneration++;
+        int forgotten;
+        try (PreparedStatement ps = this.writer.prepareStatement(
+                "DELETE FROM backfill WHERE dim=?")) {
+            ps.setString(1, dimension);
+            forgotten = ps.executeUpdate();
+        }
+        this.writer.commit();
+        return forgotten;
+    }
+
+    /** The log line after a mask drop: what was removed and what fills the store again, in
+     *  an operator's words; null when the sweep changed nothing an operator would see. The
+     *  store cannot know whether a backfill is switched on (it starts after the sweep, on
+     *  Paper there is none), so the line names the switch, and it mentions a walk only when
+     *  there are finished regions to walk again. Package-visible: the tests read it here. */
+    static String maskDropLine(String dimension, int droppedRows, int forgottenRegions,
+                               boolean storedPerBoot, boolean perBoot) {
+        if (droppedRows == 0 && forgottenRegions == 0) return null;
+        String removed = droppedRows == 0 ? "."
+                : ", so its " + droppedRows + " stored column"
+                        + (droppedRows == 1 ? " was" : "s were") + " removed.";
+        if (perBoot) {
+            return "LOD store: x-ray masking for " + dimension + " was not settled when the"
+                    + " server started (the anti-xray mod answered late)" + removed
+                    + " Columns are stored again as players load terrain. The backfill does not"
+                    + " read its finished regions again for this; it does after a start that"
+                    + " finds the masking settled.";
+        }
+        String head = storedPerBoot
+                ? "LOD store: x-ray masking for " + dimension + " is settled again (it was not"
+                        + " at the last start)"
+                : "LOD store: x-ray masking changed for " + dimension;
+        if (forgottenRegions == 0) {
+            return head + removed + " Columns are stored again as players load terrain.";
+        }
+        return head + removed + " The backfill will read its " + forgottenRegions
+                + " finished region" + (forgottenRegions == 1 ? "" : "s") + " again, if"
+                + " storage.lod_store.backfill.enabled is on; columns are also stored as"
+                + " players load terrain.";
+    }
+
+    /** The line the last sweep logged about a mask drop in this dimension, or null. */
+    String lastMaskDropLine(String dimension) {
+        return this.maskDropLines.get(dimension);
     }
 
     private void sweepDimension(String dimension, int dimId, Path regionDir) throws Exception {
