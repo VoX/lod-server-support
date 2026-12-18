@@ -159,6 +159,8 @@ class SectionBiomesTest {
             assertEquals(c == 9 || c == 40 ? 77 : palette[blocks[centre(c)]], cells[c], "cell " + c);
         }
         assertEquals(1, faults.count(FaultCounters.Site.BIOME_SHAPE), "once for the section, not once a cell");
+        // A caller that names a default and no counters gets the same cells, not an exception.
+        assertArrayEquals(cells, SectionBiomes.sampleCells(WireSectionCursor.pack(rotten, 2), 2, palette, 77, -3, null));
 
         // The same index where no cell is read changes nothing and counts nothing.
         int[] unsampled = blocks.clone();

@@ -125,7 +125,7 @@ public final class SectionBiomes {
                 }
             }
         }
-        if (beyond >= 0) {
+        if (beyond >= 0 && faults != null) {       // a caller that counts nothing still gets the default
             int first = beyond;
             int n = palette.length;
             faults.record(FaultCounters.Site.BIOME_SHAPE, () -> "the per-block biomes of"
