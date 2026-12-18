@@ -341,6 +341,9 @@ public class LSSServerCommands {
         // The time limit on serving loaded chunks from memory. Absent until it has acted.
         String loadedServes = service.probeDiagLineOrNull();
         if (loadedServes != null) source.sendSuccess(() -> Component.literal(loadedServes), false);
+        // Loaded chunks serialized for a request, and requests that reused one. Absent until there was one.
+        String sharedServes = service.sharedServesDiagLineOrNull();
+        if (sharedServes != null) source.sendSuccess(() -> Component.literal(sharedServes), false);
         // Column packets that skipped Minecraft's own compression. Absent until one did.
         String passthrough = ColumnPacketPassthrough.diagLineOrNull();
         if (passthrough != null) source.sendSuccess(() -> Component.literal(passthrough), false);
