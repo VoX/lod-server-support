@@ -412,7 +412,13 @@ final class NbtSectionSerializer {
                                     XrayMaskManager.MaskEntry maskEntry,
                                     int minSectionY, int maxSectionY, boolean useNbtTranscode,
                                     ColumnDecodeNotes notes) {
-        var statusStr = chunkNbt.getStringOr("Status", null);
+        // The root status key is "status" from Minecraft 26.4 (its chunk fix renames it)
+        // and "Status" before. Every line reads both, the new spelling first: this path
+        // reads region files without the DataFixer, so a world holds chunks of whichever
+        // version saved them last, and a chunk whose status is not found reads as "not
+        // generated" (a generation ticket for terrain that is there).
+        var statusStr = chunkNbt.getStringOr("status", null);
+        if (statusStr == null) statusStr = chunkNbt.getStringOr("Status", null);
         if (statusStr == null || ChunkStatus.byName(statusStr) != ChunkStatus.FULL) return null;
 
         var scoped = scopedFor(registryAccess);

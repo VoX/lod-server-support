@@ -244,7 +244,10 @@ final class PaperNbtSectionSerializer {
                                     PaperXrayMaskManager.MaskEntry maskEntry,
                                     int minSectionY, int maxSectionY, boolean useNbtTranscode,
                                     ColumnDecodeNotes notes) {
-        var statusStr = chunkNbt.getStringOr("Status", null);
+        // "status" from Minecraft 26.4, "Status" before; both on every line, the new
+        // spelling first (see the Fabric twin).
+        var statusStr = chunkNbt.getStringOr("status", null);
+        if (statusStr == null) statusStr = chunkNbt.getStringOr("Status", null);
         if (statusStr == null || ChunkStatus.byName(statusStr) != ChunkStatus.FULL) return null;
 
         var scoped = scopedFor(registryAccess);
