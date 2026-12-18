@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "reference_commit": "fbf6b30442b2554042bbf1e64a95ef63e6aa59a5",
+  "reference_commit": "8f7157c39d6488e9feceb3f9fd336598dcc5f7bb",
   "adapted": [
     ".github/line.env",
     ".github/workflows/build.yml",
@@ -102,6 +102,7 @@
     "xplat/src/main/java/dev/vox/lss/networking/server/NbtSectionSerializer.java"
   ],
   "absent": [
+    "fabric/src/test/java/dev/vox/lss/networking/server/XrayMaskTimingTool.java",
     "tools/realstack/*"
   ]
 }
