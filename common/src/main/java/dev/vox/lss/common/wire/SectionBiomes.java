@@ -59,18 +59,45 @@ public final class SectionBiomes {
         return ((y >> 2) << 4) | ((z >> 2) << 2) | (x >> 2);
     }
 
+    /** {@link #sampleCells(long[], int, int[], int, int, FaultCounters)} asked not to
+     *  repair: a sampled index beyond the palette is a {@link WireFormatException}. */
+    static final int STRICT = -1;
+
+    /**
+     * {@link #sampleCells(long[], int, int[], int, int, FaultCounters)} for a caller
+     * that owns its input (tools, tests): a sampled index beyond the palette is a
+     * {@link WireFormatException}.
+     */
+    static int[] sampleCells(long[] data, int bits, int[] palette) {
+        return sampleCells(data, bits, palette, STRICT, 0, null);
+    }
+
     /**
      * The 64 cells of a packed per-block container (4096 values at {@code bits}; the
      * {@code SimpleBitStorage} layout). With a palette the values are indices into it
      * and the result holds palette VALUES; without one ({@code null}: a container that
      * holds its values directly) the values themselves. Only the 64 sampled values are
-     * read, so an index beyond the palette is the pinned failure only where a cell
-     * takes it.
+     * read, so an index beyond the palette matters only where a cell takes it.
      *
-     * @throws WireFormatException on a wrong data length or a sampled index beyond the
-     *                             palette
+     * <p><b>A sampled index beyond the palette</b> is in the file, not made by LSS:
+     * bit-rot, or a region an editor wrote. The game's own {@code
+     * PalettedContainer.unpack} copies a per-block biome array unchecked at every
+     * indexed width, so a loaded chunk holds it too and writes it out again. The
+     * serving paths pass the default biome as {@code beyondPalette}: that cell reads as
+     * it, the rest of the section keeps its biomes, and the section is counted once as
+     * {@code biome.shape} (the count a 64-entry tag with such an index already gets).
+     * Throwing here failed the whole column on every serve, and from a region file the
+     * failure read as "not there", which can end in generation over terrain that is
+     * fine. With {@link #STRICT} it stays a {@link WireFormatException}.
+     *
+     * @param beyondPalette the value of a cell whose sampled index the palette does not
+     *                      have, or {@link #STRICT}
+     * @param sectionY      for the diagnostics line only
+     * @throws WireFormatException on a wrong data length, or under {@link #STRICT} on a
+     *                             sampled index beyond the palette
      */
-    static int[] sampleCells(long[] data, int bits, int[] palette) {
+    static int[] sampleCells(long[] data, int bits, int[] palette, int beyondPalette,
+                             int sectionY, FaultCounters faults) {
         if (bits <= 0 || bits > 32) {
             throw new WireFormatException("biome container width " + bits);
         }
@@ -81,16 +108,29 @@ public final class SectionBiomes {
                     + " longs, " + bits + " bits imply " + expected);
         }
         int[] cells = new int[CELLS];
+        int beyond = -1;
         for (int cell = 0; cell < CELLS; cell++) {
             int value = valueAt(data, bits, sampleIndex(cell));
             if (palette == null) {
                 cells[cell] = value;
             } else if (value < palette.length) {
                 cells[cell] = palette[value];
-            } else {
+            } else if (beyondPalette == STRICT) {
                 throw new WireFormatException("packed biome value " + value
                         + " outside palette of " + palette.length);
+            } else {
+                cells[cell] = beyondPalette;
+                if (beyond < 0) {
+                    beyond = value;
+                }
             }
+        }
+        if (beyond >= 0 && faults != null) {       // a caller that counts nothing still gets the default
+            int first = beyond;
+            int n = palette.length;
+            faults.record(FaultCounters.Site.BIOME_SHAPE, () -> "the per-block biomes of"
+                    + " section Y=" + sectionY + " point at entry " + first + " of a palette of "
+                    + n + " at a block a cell is read at; such cells have the default biome");
         }
         return cells;
     }
@@ -153,11 +193,73 @@ public final class SectionBiomes {
     }
 
     /**
+     * A raw {@code biomes} tag of the OTHER form as its 64 cells, before anything is
+     * packed: {@code order} as in {@link Reshaped}, and {@code cells} the slot in it of
+     * each of the 64 cells. On a line whose native section holds 4096 entries this is
+     * what the tag of an upgraded world holds (64 cells, under {@code noise_biomes} or
+     * in a chunk the older game saved), and v20 carries 64 cells as well: a serializer
+     * that emits v20 without a native body in between takes the cells as they are
+     * ({@code NativeToV20Translator.convertBiomeCells}) and asks for {@link
+     * #nativeData} only where a native container is really written. Expanding to 4096
+     * entries, packing them and sampling 64 back gives the same cells: that round trip
+     * was most of the cost of serving a section with more than one biome from an
+     * upgraded world.
+     */
+    public record Cells(int[] order, int[] cells) {
+        /** The width a container of the kept entries packs at ({@code 0}: one entry). */
+        public int bits() {
+            return this.order.length == 1 ? 0 : 32 - Integer.numberOfLeadingZeros(this.order.length - 1);
+        }
+
+        /** The values of the kept palette entries, in {@link #order}. */
+        public int[] pick(int[] paletteValues) {
+            int[] out = new int[this.order.length];
+            for (int i = 0; i < out.length; i++) {
+                out[i] = paletteValues[this.order[i]];
+            }
+            return out;
+        }
+
+        /** The data of the native container of these cells: {@link Reshaped#data}. */
+        public long[] nativeData(BiomeShape nativeBiomes) {
+            return SectionBiomes.nativeData(this.cells, bits(), nativeBiomes);
+        }
+    }
+
+    /**
+     * The packed data of a native container that holds {@code cells} (64 slots, at
+     * {@code bits}): every block its cell's slot where the shape is per block, the
+     * cells themselves where it is not; no data at zero bits.
+     */
+    public static long[] nativeData(int[] cells, int bits, BiomeShape nativeBiomes) {
+        return bits == 0 ? NO_DATA
+                : WireSectionCursor.pack(nativeBiomes.perBlock() ? expandCells(cells) : cells, bits);
+    }
+
+    /** How many longs {@link #nativeData} gives, without making them. */
+    public static int nativeDataLongs(int bits, BiomeShape nativeBiomes) {
+        if (bits == 0) {
+            return 0;
+        }
+        int valuesPerLong = 64 / bits;
+        return (nativeBiomes.entries() + valuesPerLong - 1) / valuesPerLong;
+    }
+
+    /**
      * {@link #otherForm(int[], long[], int, BiomeShape, FaultCounters)} for this line's
      * native shape, counting into the registry diagnostics read.
      */
     public static Reshaped otherForm(int[] paletteValues, long[] data, int sectionY) {
         return otherForm(paletteValues, data, sectionY, NativeSectionShape.NATIVE_BIOMES,
+                FaultCounters.global());
+    }
+
+    /**
+     * {@link #otherFormCells(int[], long[], int, BiomeShape, FaultCounters)} for this
+     * line's native shape, counting into the registry diagnostics read.
+     */
+    public static Cells otherFormCells(int[] paletteValues, long[] data, int sectionY) {
+        return otherFormCells(paletteValues, data, sectionY, NativeSectionShape.NATIVE_BIOMES,
                 FaultCounters.global());
     }
 
@@ -176,6 +278,18 @@ public final class SectionBiomes {
      */
     public static Reshaped otherForm(int[] paletteValues, long[] data, int sectionY,
                                      BiomeShape nativeBiomes, FaultCounters faults) {
+        Cells cells = otherFormCells(paletteValues, data, sectionY, nativeBiomes, faults);
+        return cells == null ? null
+                : new Reshaped(cells.bits(), cells.order(), cells.nativeData(nativeBiomes));
+    }
+
+    /**
+     * {@link #otherForm(int[], long[], int, BiomeShape, FaultCounters)} up to the 64
+     * cells: the same reading, the same answers of null and the same counts, without
+     * the native container's data.
+     */
+    public static Cells otherFormCells(int[] paletteValues, long[] data, int sectionY,
+                                       BiomeShape nativeBiomes, FaultCounters faults) {
         int n = paletteValues.length;
         int longs = data == null ? 0 : data.length;
         int form = rawEntries(n, longs);
@@ -217,9 +331,6 @@ public final class SectionBiomes {
             }
             cells[cell] = slot;
         }
-        int outBits = kept == 1 ? 0 : 32 - Integer.numberOfLeadingZeros(kept - 1);
-        long[] packed = outBits == 0 ? NO_DATA
-                : WireSectionCursor.pack(nativeBiomes.perBlock() ? expandCells(cells) : cells, outBits);
-        return new Reshaped(outBits, java.util.Arrays.copyOf(order, kept), packed);
+        return new Cells(java.util.Arrays.copyOf(order, kept), cells);
     }
 }
