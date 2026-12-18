@@ -171,6 +171,35 @@ public final class SqliteLodStore implements LodStoreService {
     private static final int MAX_ROW_USIZE = 16 << 20;
     private static final byte[] EMPTY = new byte[0];
 
+    /** Prefix of a mask fingerprint that stands for "not settled at this start": the
+     *  platform hands one out per dimension while its anti-xray probe has not answered
+     *  (review B11). Also the value in {@code dims.mask_fingerprint} of stores written by
+     *  every version since. */
+    private static final String PER_BOOT_MASK_FINGERPRINT_PREFIX = "transient:";
+
+    /** A mask fingerprint for a dimension whose masking is not settled at this start. No two
+     *  are equal, so the dimension's rows drop at this start and at the next one: rows stored
+     *  while the mask could still change are never kept. The sweep knows these apart from a
+     *  settled fingerprint and leaves the backfill's progress alone for them (see
+     *  {@code runSweep}), which is why the platform asks here instead of making its own. */
+    public static String perBootMaskFingerprint() {
+        return perBootMaskFingerprint(System.nanoTime(),
+                java.util.concurrent.ThreadLocalRandom.current().nextLong());
+    }
+
+    /** The clock alone was the nonce through 0.24.1 ({@code transient:<hex nanoTime>}). Its
+     *  origin is the machine's own start on most systems and its step is coarse on some, so a
+     *  random part stands beside it: "never equal" should not rest on when a server happens to
+     *  reach this line. Package-visible so a test can hold the clock still. */
+    static String perBootMaskFingerprint(long clockNanos, long random) {
+        return PER_BOOT_MASK_FINGERPRINT_PREFIX + Long.toHexString(clockNanos) + "-"
+                + Long.toHexString(random);
+    }
+
+    static boolean isPerBootMaskFingerprint(String fingerprint) {
+        return fingerprint != null && fingerprint.startsWith(PER_BOOT_MASK_FINGERPRINT_PREFIX);
+    }
+
     /** Everything the platform must provide (kept as one bundle so tests can fake it). */
     // NOTE: no knownDimensions list — the sweep iterates the DIMS TABLE, so every
     // dimension the store holds rows for gets a freshness pass; a dim the resolver
@@ -359,10 +388,29 @@ public final class SqliteLodStore implements LodStoreService {
      *  the stale seen_mtime row ==-skipped every future sweep. rollbackTxn prunes exactly
      *  these entries; commitTxn clears the list once the deletes are durable. */
     private final java.util.ArrayDeque<long[]> txnReopened = new java.util.ArrayDeque<>();
-    /** Bumped by every applied DropAll (review B9): the backfill snapshots it per
-     *  region and skips the done-mark when it changed — a region judged before the
-     *  drop must not be marked done after it (permanent warm hole otherwise). */
+    /** Moves when a whole dimension is about to lose rows or backfill marks: at every applied
+     *  DropAll (review B9), and when a sweep drops a dimension (changed mask, no region
+     *  folder) and finds something of it to remove. The backfill reads it when it enters a
+     *  region and again before it asks for that region's done-mark, and asks for none if it
+     *  moved: a region judged before the drop should not be marked done after it (permanent
+     *  warm hole otherwise).
+     *
+     *  <p>What that does and does not give. A walk that reads the moved value asks for no
+     *  mark. A mark already asked for is not taken back: one that waits in the control queue
+     *  when the generation moves, or whose walk made its last read a moment earlier, is
+     *  applied after the drop, and its region then counts as finished with rows gone. The
+     *  batcher takes control ops one per pass and sweeps inside a pass, so a mark can wait
+     *  there for an idle poll (200 ms) or for the operation in progress. A mask change cannot
+     *  meet this today (no walk runs during the startup sweep, and the platform's answer is
+     *  fixed for a run); a region folder that disappears while the server runs with periodic
+     *  sweeps on can, and so can {@code store invalidate all} during a walk. */
     private volatile long dropGeneration;
+    /** The line last logged for each dimension that a sweep of this run dropped whole (changed
+     *  mask or no region folder): at most one entry per dimension, replaced by a later
+     *  drop of the same dimension, never cleared, because "last logged" stays true. Kept for
+     *  the tests, which have no log to read and must see the startup sweep's line (the
+     *  {@code lastMetaVerdict} precedent); nothing in the store reads it. */
+    private final Map<String, String> lastDimensionDropLine = new ConcurrentHashMap<>();
     private int writerFailures;
 
     // Serving gate: false until the startup sweep completes — a not-yet-swept stale row
@@ -2403,7 +2451,7 @@ public final class SqliteLodStore implements LodStoreService {
         return this.policy.maxDbBytes();
     }
 
-    /** DropAll fence for the backfill's done-marks (review B9). */
+    /** The backfill's fence for its done-marks (review B9); what it guarantees is on the field. */
     long dropGeneration() {
         return this.dropGeneration;
     }
@@ -2715,13 +2763,25 @@ public final class SqliteLodStore implements LodStoreService {
                 regionDir = null;
             }
             if (regionDir == null || !Files.isDirectory(regionDir)) {
+                // The marks of finished backfill regions go with the rows here too (see the
+                // mask branch below for why, and why first): a dimension that is missing at
+                // one start (a mod taken out for a while, a folder moved) and back at a later
+                // one came back with no row and every region marked, and the backfill never
+                // filled it. Marks are keyed by the dimension's name, so there is nothing to
+                // list; and while the folder stays away the backfill skips the dimension, so
+                // forgetting costs no walk until there is something to walk.
+                //
+                // This branch runs at every sweep for as long as the folder is missing, also
+                // the periodic ones. After the first there is no row and no mark: then the
+                // delete finds nothing, the fence does not move and nothing is logged.
+                int forgotten = forgetBackfillProgress(dimension, dimId);
                 DropResult drop = dropDimensionRows(dimension, dimId);
                 if (!drop.completed()) throw new InterruptedException("shutdown during dimension drop");
                 int dropped = drop.rowsDeleted();
-                if (dropped > 0) {
-                    LSSLogger.warn("LOD store: region directory for " + dimension
-                            + " is unresolvable — dropped its " + dropped
-                            + " stored rows (fail-safe)");
+                if (dropped > 0 || forgotten > 0) {
+                    String line = noRegionFolderDropLine(dimension, dropped);
+                    this.lastDimensionDropLine.put(dimension, line);
+                    LSSLogger.warn(line);
                 }
                 continue;
             }
@@ -2729,6 +2789,33 @@ public final class SqliteLodStore implements LodStoreService {
             String fp = currentMaskFingerprint(dimension);
             String storedFp = storedMaskFingerprint(dimId);
             if (!fp.equals(storedFp)) {
+                // The backfill's marks of finished regions describe rows this drop removes,
+                // and a marked region is never walked again. Left in place they kept the
+                // store empty except where players went: after an x-ray mode change a live
+                // server logged "N region(s) to process … complete: 0 regions", twice, and
+                // was refilled by hand (invalidate all, backfill start). So the marks go
+                // with the rows — when the new fingerprint is a settled one.
+                //
+                // A per-boot fingerprint is the exception, and it must stay one. It differs
+                // at every start on purpose, so this branch runs at every start of such a
+                // server; forgetting the marks here would have the backfill read the whole
+                // world again at every start, for rows the next start drops whatever it
+                // finds. Those marks wait for the first start whose mask is settled: it
+                // differs from the stored per-boot value, lands here, and forgets them
+                // then. That start's rows are the first a later start can keep, so one walk
+                // there is work done once. (The rule looks at the fingerprint, never at the
+                // number of rows dropped: after a per-boot start nobody played on, the
+                // settled start drops nothing and still has an empty store with every
+                // region marked.)
+                //
+                // Before the rows, as eviction does (review B4). If the drop is cut short,
+                // the stored fingerprint stays the old one and the next start comes back
+                // here; but an operator who takes the setting back in between gets a start
+                // with no drift and part of the rows gone, and only regions without a mark
+                // are walked for them.
+                boolean storedPerBoot = isPerBootMaskFingerprint(storedFp);
+                boolean perBoot = isPerBootMaskFingerprint(fp);
+                int forgotten = perBoot ? 0 : forgetBackfillProgress(dimension, dimId);
                 DropResult drop = dropDimensionRows(dimension, dimId);
                 if (!drop.completed()) throw new InterruptedException("shutdown during dimension drop");
                 int dropped = drop.rowsDeleted();
@@ -2739,9 +2826,15 @@ public final class SqliteLodStore implements LodStoreService {
                     ps.executeUpdate();
                 }
                 this.writer.commit();
-                if (dropped > 0) {
-                    LSSLogger.info("LOD store: x-ray mask changed for " + dimension
-                            + " — dropped " + dropped + " rows (rebuilds from serves)");
+                // Said when this run removed something. What the line promises comes from
+                // the state it leaves, not from this run's counts: a drop cut short at an
+                // earlier start has already forgotten the marks, and this start, which
+                // forgets none, is still followed by a walk of the whole dimension.
+                if (dropped > 0 || forgotten > 0) {
+                    String line = maskDropLine(dimension, dropped, storedPerBoot, perBoot,
+                            perBoot && hasBackfillProgress(dimension));
+                    this.lastDimensionDropLine.put(dimension, line);
+                    LSSLogger.info(line);
                 }
                 continue; // fresh slate; mtimes recorded below next pass
             }
@@ -2761,6 +2854,107 @@ public final class SqliteLodStore implements LodStoreService {
                 return rs.next() && rs.getString(1) != null ? rs.getString(1) : "";
             }
         }
+    }
+
+    /** Before a sweep drops a whole dimension: removes its marks of finished backfill regions,
+     *  so the next backfill run walks it again, and returns how many there were. Committed at
+     *  once, like every delete. When the dimension has a mark or a row to lose, the drop
+     *  generation moves, before the rows go; what that fence guarantees and what it leaves
+     *  open is on {@link #dropGeneration}. With no mark and no row (a dimension whose folder
+     *  was already missing at an earlier sweep) nothing is written and the generation stays: a
+     *  periodic sweep must not cost a walk in another dimension its mark for nothing. */
+    private int forgetBackfillProgress(String dimension, int dimId) throws SQLException {
+        int forgotten;
+        try (PreparedStatement ps = this.writer.prepareStatement(
+                "DELETE FROM backfill WHERE dim=?")) {
+            ps.setString(1, dimension);
+            forgotten = ps.executeUpdate();
+        }
+        if (forgotten > 0 || holdsRows(dimId)) this.dropGeneration++;
+        this.writer.commit();
+        return forgotten;
+    }
+
+    /** Whether the dimension holds any row (one probe of its table). */
+    private boolean holdsRows(int dimId) throws SQLException {
+        try (Statement st = this.writer.createStatement();
+             ResultSet rs = st.executeQuery("SELECT 1 FROM lods_" + dimId + " LIMIT 1")) {
+            return rs.next();
+        }
+    }
+
+    /** Whether the backfill has any finished region marked in this dimension. */
+    private boolean hasBackfillProgress(String dimension) throws SQLException {
+        try (PreparedStatement ps = this.writer.prepareStatement(
+                "SELECT 1 FROM backfill WHERE dim=? LIMIT 1")) {
+            ps.setString(1, dimension);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    /** What fills a dropped dimension again. The store cannot know whether a backfill runs (it
+     *  starts after the startup sweep, and Paper has none), so the sentence says "if" and names
+     *  the switch. It is said whenever the marks are gone, whichever run forgot them. */
+    private static final String IS_FILLED_AGAIN = "the store is filled again from the world's"
+            + " region files by the backfill, if this server runs one"
+            + " (storage.lod_store.backfill.enabled), and as players load terrain.";
+
+    private static String columnOrColumns(int n) {
+        return n == 1 ? "column" : "columns";
+    }
+
+    private static String wasOrWereRemoved(int n) {
+        return n == 1 ? " was removed." : " were removed.";
+    }
+
+    /** The log line after a mask drop that removed something, in an operator's words: what was
+     *  removed and what fills the store again. Three cases: a per-boot fingerprint now (the
+     *  marks stay, and the line says so only if there are any: {@code finishedRegionsKept}); a
+     *  settled one after a stored per-boot one (the operator changed nothing, and the masking
+     *  may never have been settled before, so neither "changed" nor "again"); a settled one
+     *  after another. Package-visible: the tests read it here. */
+    static String maskDropLine(String dimension, int droppedRows, boolean storedPerBoot,
+                               boolean perBoot, boolean finishedRegionsKept) {
+        if (perBoot) {
+            return "LOD store: x-ray masking for " + dimension + " was not settled when the"
+                    + " server started (the anti-xray mod answered late), so its " + droppedRows
+                    + " stored " + columnOrColumns(droppedRows) + wasOrWereRemoved(droppedRows)
+                    + " Columns are stored again as players load terrain."
+                    + (finishedRegionsKept ? " The backfill does not read the regions it has"
+                            + " finished again for this; it does after a start that finds the"
+                            + " masking settled." : "");
+        }
+        String head;
+        if (storedPerBoot) {
+            head = "LOD store: x-ray masking for " + dimension + " is settled at this start"
+                    + (droppedRows == 0 ? "." : "; the " + droppedRows + " "
+                            + columnOrColumns(droppedRows) + " stored while it was not"
+                            + wasOrWereRemoved(droppedRows));
+        } else {
+            head = "LOD store: x-ray masking changed for " + dimension
+                    + (droppedRows == 0 ? "." : ", so its " + droppedRows + " stored "
+                            + columnOrColumns(droppedRows) + wasOrWereRemoved(droppedRows));
+        }
+        return head + " Now " + IS_FILLED_AGAIN;
+    }
+
+    /** The log line for a dimension with no region folder to check its rows against, when rows
+     *  or marks were removed (the first sweep without the folder; later ones find nothing).
+     *  "Could be found" covers both ways to get here: the platform named no folder for the
+     *  dimension at this start (a world that was not there yet), or the folder it named is not
+     *  on the disk. */
+    static String noRegionFolderDropLine(String dimension, int droppedRows) {
+        return "LOD store: no region folder could be found for " + dimension
+                + (droppedRows == 0 ? "." : ", so its " + droppedRows + " stored "
+                        + columnOrColumns(droppedRows) + wasOrWereRemoved(droppedRows))
+                + " Once the folder is found, " + IS_FILLED_AGAIN;
+    }
+
+    /** See {@link #lastDimensionDropLine}. */
+    String lastDimensionDropLineForTest(String dimension) {
+        return this.lastDimensionDropLine.get(dimension);
     }
 
     private void sweepDimension(String dimension, int dimId, Path regionDir) throws Exception {

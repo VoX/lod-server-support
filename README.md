@@ -199,7 +199,7 @@ names one problem at a time). A file 0.23.0 created and you did not edit loads a
 | `network` | Bandwidth limits in MiB/s before compression, queues, pacing and yielding to vanilla traffic. |
 | `storage.disk` | Read concurrency and reader-pool configuration. Concurrency reloads; changing the pool requires a restart. |
 | `storage.lod_store` | Cache processed columns to save repeated parsing/serialization CPU, using additional disk space that can be comparable to the world itself. Cap, resweep and backfill controls reload; enabling the store requires a restart. |
-| `privacy.xray` | Anti-xray policy and fallback masking. Changes require a restart. |
+| `privacy.xray` | Anti-xray policy and fallback masking. Changes require a restart. A change that alters what is hidden in a world (the mode, the block list, the height, or the server's own anti-xray) empties that world's part of the LOD store at the restart, because stored columns hide blocks the old way. With `storage.lod_store.backfill` on (Fabric, NeoForge and Sponge), the server then reads that world's region files again to refill it; otherwise, and on Paper, it refills as players load terrain. |
 | `privacy.request_no_map_ingestion` | Ask players' clients not to copy LOD terrain into map mods (below). Reloads. |
 | `far_players` | Distant player display/sharing policies and distances in blocks. Players control local rendering manually. `mode` is `off`, `opt_in`, `on` or `required` (everyone is shown; only holders of the far-player hide permission can opt out). `hide_permission_holders` (off by default) hides every player who holds that permission, as before 0.21.0. |
 

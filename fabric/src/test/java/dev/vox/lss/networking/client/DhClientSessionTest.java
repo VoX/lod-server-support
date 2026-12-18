@@ -882,6 +882,186 @@ class DhClientSessionTest {
         }
     }
 
+    /**
+     * The server answers a synchronization request with what it holds. For a tile at the edge
+     * of the chunks it has loaded around a player that is part of the tile (the capture here
+     * describes 8 of 16 chunks). That reply is an answer: the described chunks are written and
+     * the rest is asked for through generation, as frontier work. Booked as a failed attempt it
+     * went behind every untouched tile in range, and a band of terrain around the player
+     * stayed missing for as long as the far fill ran.
+     */
+    @Test void aSynchronizationReplyThatDescribesPartOfItsTileIsAnAnswerNotAFailedAttempt() throws Exception {
+        try(var bridge=new DeliveryBridge()) {
+            var s=partlyDescribedTile(true);var p=new DhPosition(6,-1,1);
+            assertEquals(8,counter(s,"columns"),"the described chunks are written");
+            assertEquals(0,counter(s,"tiles"));assertEquals(1,counter(s,"incomplete"));
+            assertEquals(0,policy(s).syncTimestamp(p),"a tile described in part is never a complete receipt");
+            assertTrue(policy(s).generationNeeded(p),"the rest of the tile is asked for through generation");
+            assertEquals(0,policy(s).acquisitionPriority(p),"and as frontier work, in ring order, not behind every untouched tile");
+            long now=System.nanoTime();
+            assertFalse(policy(s).due(p,now));assertTrue(policy(s).due(p,now+2_000_000_000L),"after the short wait an absent tile gets");
+        }
+    }
+
+    /** The same reply, as the player sees it: the tile next to them is asked for again before a farther one nobody has asked for. */
+    @Test void aTileDescribedInPartIsCompletedBeforeFartherUntouchedTiles() throws Exception {
+        try(var bridge=new DeliveryBridge()) {
+            var s=partlyDescribedTile(true);var p=new DhPosition(6,-1,1);
+            long now=System.nanoTime();
+            // Everything as near as the tile (rings 0 and 1 around the player's tile) is done; ring 2 and beyond is untouched.
+            for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++) {
+                var near=new DhPosition(6,x,z);
+                if(!near.equals(p))assertTrue(policy(s).accepted(near,0xffff,0xffff,1,now));
+            }
+            write(s,SESSION,"lastRequest",0L);write(s,SESSION,"lastSyncRequest",0L);write(s,SESSION,"lastGenerationRequest",0L);
+            var request=scan(s,now+3_000_000_000L);
+            assertNotNull(request);assertEquals(p,request.position());
+            assertNull(request.timestamp(),"a generation request: the server already said what it holds");
+        }
+    }
+
+    /** Without generation in reach nothing can complete the tile: it parks until movement changes that, as an absent tile does. */
+    @Test void aTileDescribedInPartParksWhenGenerationCannotCompleteIt() throws Exception {
+        try(var bridge=new DeliveryBridge()) {
+            var s=partlyDescribedTile(false);var p=new DhPosition(6,-1,1);
+            assertEquals(8,counter(s,"columns"));
+            assertFalse(policy(s).due(p,Long.MAX_VALUE));assertFalse(policy(s).retryExhausted(p));
+            policy(s).reconcileGeneration(p,true,5);
+            assertTrue(policy(s).due(p,5));assertTrue(policy(s).generationNeeded(p));assertEquals(0,policy(s).acquisitionPriority(p));
+        }
+    }
+
+    /** A generation reply that leaves chunks out did not do what was asked: that still uses the rejection budget. */
+    @Test void aGenerationReplyThatDescribesPartOfItsTileStillTakesAStrike() throws Exception {
+        try(var bridge=new DeliveryBridge()) {
+            var s=deliverySession(-64,384);var p=new DhPosition(6,-1,1);
+            write(s,SESSION,"config",new DhMessage.SessionConfig(DhMessage.GeneratorPlan.SURFACE_ONLY,32,0,0,0,20,false,0,true,12,1,500));
+            pendingMap(s).put(2,newPending(s,p,true,System.nanoTime(),0));assembly(s).expect(2,p);
+            for(int frame=4;frame<=6;frame++)capture(resource("dh-official-3.3.3-neoforge-partial",String.format("received-%04d.bin",frame)),System.nanoTime()).receive();
+            settleDelivery(s);
+            assertEquals(8,counter(s,"columns"));
+            assertEquals(1,policy(s).acquisitionPriority(p));assertFalse(policy(s).due(p,System.nanoTime()+29_000_000_000L));
+        }
+    }
+
+    // ---- the order of requests: terrain that is missing, nearest first; then refreshes ----
+
+    /** Rings 0 and 1 around the player's tile (0, 0) are accepted except {@code open}; ring 2 and beyond was never asked for. */
+    private Object nearRingsDoneExcept(DhPosition open, long now) throws Exception {
+        var s=updateSession();
+        for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++) {
+            var near=new DhPosition(6,x,z);
+            if(!near.equals(open))assertTrue(policy(s).accepted(near,0xffff,0xffff,1,now));
+        }
+        write(s,SESSION,"lastRequest",0L);write(s,SESSION,"lastSyncRequest",0L);write(s,SESSION,"lastGenerationRequest",0L);
+        return s;
+    }
+
+    /**
+     * A tile next to the player that failed once and is due again is terrain the player is
+     * missing. It used to wait until every untouched tile in range had been asked for, however
+     * far that reached; its own cooldown is what bounds it.
+     */
+    @Test void aNearTileWaitingToBeAskedAgainComesBeforeFartherUntouchedTiles() throws Exception {
+        long now=System.nanoTime();var near=new DhPosition(6,1,0);
+        var s=nearRingsDoneExcept(near,now);
+        policy(s).cooldown(near,now-31_000_000_000L);
+        assertEquals(1,policy(s).acquisitionPriority(near));assertTrue(policy(s).due(near,now));
+        var request=scan(s,now);
+        assertNotNull(request);assertEquals(near,request.position());
+        assertEquals(1,(int)read(s,SESSION,"retryBurst"));
+    }
+
+    /** A live update can reach a tile before it was ever asked for; the rest of that tile is missing terrain too. */
+    @Test void aTileALiveUpdateReachedFirstIsCompletedBeforeFartherUntouchedTiles() throws Exception {
+        long now=System.nanoTime();var near=new DhPosition(6,0,-1);
+        var s=nearRingsDoneExcept(near,now);
+        policy(s).refetchAfterPush(near,now-DhSessionPolicy.PUSH_REFETCH_DELAY_NANOS-1);
+        assertEquals(1,policy(s).acquisitionPriority(near));
+        var request=scan(s,now);
+        assertNotNull(request);assertEquals(near,request.position());
+    }
+
+    /**
+     * The refetch after a live update re-lights a tile the client already has. On a busy server
+     * live updates arrive all the time and each refetch is a whole tile from the server's
+     * database: it waits for the missing terrain, as it always did.
+     */
+    @Test void aRefetchOfATileThatIsAlreadyThereWaitsForTheMissingTerrain() throws Exception {
+        long now=System.nanoTime();var near=new DhPosition(6,1,0);
+        var s=nearRingsDoneExcept(null,now);
+        policy(s).refetchAfterPush(near,now-DhSessionPolicy.PUSH_REFETCH_DELAY_NANOS-1);
+        assertEquals(1,policy(s).acquisitionPriority(near));assertTrue(policy(s).due(near,now));
+        assertTrue(policy(s).holdsTerrain(near),"premise: the tile was accepted whole before the update");
+        var request=scan(s,now);
+        assertNotNull(request);assertNotEquals(near,request.position());
+        assertEquals(2,Math.max(Math.abs(request.position().x()),Math.abs(request.position().z())),"the untouched frontier first");
+        assertEquals(0,(int)read(s,SESSION,"retryBurst"));
+    }
+
+    /** So does a second update that arrives while the first one's refetch still waits: the session
+     *  drops the tile's receipt then, and the knowledge that the terrain is there is handed back. */
+    @Test void aSecondLiveUpdateKeepsTheRefetchBehindTheMissingTerrain() throws Exception {
+        long now=System.nanoTime();var near=new DhPosition(6,1,0);
+        var s=nearRingsDoneExcept(null,now);
+        policy(s).refetchAfterPush(near,now-3*DhSessionPolicy.PUSH_REFETCH_DELAY_NANOS);
+        long acceptedBefore=policy(s).acceptedAt(near);assertTrue(acceptedBefore>0);
+        policy(s).invalidate(near);                                         // what the session does for a pushed tile without a clean snapshot
+        policy(s).refetchAfterPush(near,now-DhSessionPolicy.PUSH_REFETCH_DELAY_NANOS-1,acceptedBefore);
+        assertTrue(policy(s).holdsTerrain(near));assertTrue(policy(s).due(near,now));
+        var request=scan(s,now);
+        assertNotNull(request);assertNotEquals(near,request.position());
+    }
+
+    /** A near tile that waits and is not due yet does not stop the scan: the frontier behind it is asked for. */
+    @Test void aNearTileStillCoolingDownLetsTheScanReachTheFrontier() throws Exception {
+        long now=System.nanoTime();var near=new DhPosition(6,1,0);
+        var s=nearRingsDoneExcept(near,now);
+        policy(s).cooldown(near,now);
+        assertFalse(policy(s).due(near,now));
+        var request=scan(s,now);
+        assertNotNull(request);
+        assertEquals(2,Math.max(Math.abs(request.position().x()),Math.abs(request.position().z())));
+    }
+
+    /** A run of failing tiles cannot keep the frontier waiting: after three retries in a row the untouched tiles go first for a scan. */
+    @Test void afterThreeRetriesInARowTheUntouchedFrontierGetsItsTurn() throws Exception {
+        long now=System.nanoTime();var near=new DhPosition(6,1,0);
+        var s=nearRingsDoneExcept(near,now);
+        policy(s).cooldown(near,now-31_000_000_000L);
+        write(s,SESSION,"retryBurst",3);
+        var request=scan(s,now);
+        assertNotNull(request);assertNotEquals(near,request.position());
+        assertEquals(2,Math.max(Math.abs(request.position().x()),Math.abs(request.position().z())),"the nearest untouched ring");
+        assertEquals(0,(int)read(s,SESSION,"retryBurst"));
+    }
+
+    /** What is there and only due for a check still waits for what is missing, as before. */
+    @Test void aRefreshOfTerrainThatIsThereStillWaitsForMissingTerrain() throws Exception {
+        long now=System.nanoTime();
+        var s=nearRingsDoneExcept(null,now);
+        var held=new DhPosition(6,1,0);
+        policy(s).revalidate(held,now);
+        assertEquals(2,policy(s).acquisitionPriority(held));assertTrue(policy(s).due(held,now));
+        var request=scan(s,now);
+        assertNotNull(request);assertNotEquals(held,request.position());
+        assertEquals(2,Math.max(Math.abs(request.position().x()),Math.abs(request.position().z())));
+    }
+
+    /** Replays the captured reply that describes 8 of the 16 chunks of tile (-1, 1) against a synchronization request. */
+    private Object partlyDescribedTile(boolean generationInReach) throws Exception {
+        minecraft.player=mcMock(LocalPlayer.class);write(minecraft.player,LocalPlayer.class,"connection",connection);
+        doReturn(new ChunkPos(2,2)).when(minecraft.player).chunkPosition();
+        var s=deliverySession(-64,384);var p=new DhPosition(6,-1,1);
+        write(s,SESSION,"config",generationInReach
+                ?new DhMessage.SessionConfig(DhMessage.GeneratorPlan.SURFACE_ONLY,32,0,0,0,20,false,0,true,12,1,500)
+                :new DhMessage.SessionConfig(DhMessage.GeneratorPlan.DISABLED,0,0,0,0,0,false,0,true,12,1,500));
+        pendingAt(s,2,p,0);
+        for(int frame=4;frame<=6;frame++)capture(resource("dh-official-3.3.3-neoforge-partial",String.format("received-%04d.bin",frame)),System.nanoTime()).receive();
+        settleDelivery(s);
+        return s;
+    }
+
     @Test void vanillaAuthorityBeforeExpansionSkipsOnlyItsColumn() throws Exception {
         try(var bridge=new DeliveryBridge()) {
             var s=deliverySession(-128,512);DhClientSession.vanillaLoaded(level,-12,0);
