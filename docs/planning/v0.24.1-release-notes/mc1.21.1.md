@@ -3,7 +3,7 @@
 - **Server lag with anti-xray** — On servers that hide ores (Paper and its forks with anti-xray on; Fabric or NeoForge with an anti-xray mod), sending the terrain that is loaded around players could take most of a tick. That work now takes a fraction of the time (on Fabric, a twelfth in our test flight) and has a time limit.
 - **Distant Horizons 3.4 servers** — With Voxy on a server that runs Distant Horizons 3.4 (and not this mod), distant terrain arrives again. The first time you join such a server the mod asks you to rejoin once.
 - **Far players** — From a distance, a player in a helmet has a face again, and wings, shields and held items are no longer drawn through the body.
-- **Far players on mounts** — A player in a boat sits the way the boat points, a mount that turns under a rider who is not moving turns for far viewers too, and armor no longer shows through a boat, or through a horse under a rider in full armor.
+- **Far players on mounts** — A player in a boat sits the way the boat points, a mount that turns under a rider who is not moving turns for far viewers too, and armor shows much less through a boat, or through a horse when the rider wears full armor.
 
 ### Changed
 
