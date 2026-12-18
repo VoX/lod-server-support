@@ -91,8 +91,8 @@ final class DhColumnConverter {
                             :sky(tile,span,material,y));
                     // Sample the (2,2,2) voxel at each 4x4x4 biome-cell center.
                     if((x&3)==2 && (z&3)==2 && (y&3)==2)
-                        ((PalettedContainer<Holder<Biome>>)section.section().getBiomes())
-                                .set(x/4,(y&15)/4,z/4,material.biome);
+                        setCellBiome((PalettedContainer<Holder<Biome>>)section.section().getBiomes(),
+                                x/4,(y&15)/4,z/4,material.biome);
                 }
             }
             for(int i=0;i<tile.spanCount(index);i++) {
@@ -105,6 +105,23 @@ final class DhColumnConverter {
             }
         }
         return new VoxelColumnData(sections,0);
+    }
+    /** Whether this line's sections hold one biome per block (4096 entries, from
+     *  Minecraft 26.4) and not one per 4x4x4 cell (64 entries): line data. */
+    private static final boolean PER_BLOCK_BIOMES =
+            dev.vox.lss.common.wire.NativeSectionShape.NATIVE_BIOMES.perBlock();
+    /**
+     * Gives one 4x4x4 cell of a section its biome, whichever of the two the section's
+     * container holds: the cell's one entry, or each of the cell's 64 blocks. (Written
+     * with the cell's coordinates into a per-block container, the 64 cells of a section
+     * land in its first 4x4x4 BLOCKS and the rest keeps the default biome.) Far terrain
+     * has one biome a cell on every line, as a column LSS serves does.
+     */
+    private static void setCellBiome(PalettedContainer<Holder<Biome>> biomes, int qx, int qy, int qz,
+                                     Holder<Biome> biome) {
+        if(!PER_BLOCK_BIOMES) { biomes.set(qx,qy,qz,biome); return; }
+        for(int dy=0;dy<4;dy++) for(int dz=0;dz<4;dz++) for(int dx=0;dx<4;dx++)
+            biomes.set(4*qx+dx,4*qy+dy,4*qz+dz,biome);
     }
     private List<Material> materials(DhTerrainTile tile) {
         var materials=new ArrayList<Material>();
