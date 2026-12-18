@@ -40,6 +40,8 @@ import java.util.function.Consumer;
 public final class DhClientSession {
     /** Voxy section backlog above which DH stops admitting work. One overworld tile is up to 384 sections. */
     public static final int INGEST_GATE = 1024;
+    /** A request pass over tiles whose terrain is missing: never asked for, or waiting to be asked again with nothing accepted yet. */
+    private static final int MISSING_TERRAIN = -1;
     /** Worker-to-client handoff deadline. A test seam: tests shorten it instead of racing 5 s. */
     static volatile long handoffTimeoutMillis = 5_000;
     private static Consumer<byte[]> sender;
@@ -979,7 +981,8 @@ public final class DhClientSession {
             return ids;
         }
         private enum PushAdmission { APPLY, OUT_OF_RANGE, PRESSURE }
-        private record PushPlan(PushAdmission admission, List<Integer> cancelled, boolean hadSnapshot, long previousStamp) {}
+        /** {@code acceptedBefore}: when the whole tile was last accepted, read before the push dropped any receipt. */
+        private record PushPlan(PushAdmission admission, List<Integer> cancelled, boolean hadSnapshot, long previousStamp, long acceptedBefore) {}
         void receiveUpdate(DhMessage.PartialUpdate update, long arrival, long lossEpoch) throws Exception {
             if (!updatesAllowed() || levelKey == null || !levelKey.equals(update.level())) { assembly.discard(update.bufferId()); return; }
             assembly.allowPush(true);
@@ -998,15 +1001,15 @@ public final class DhClientSession {
                         if (!inRange) {
                             // Any local claim to this tile is now stale, held or not.
                             if (policy.hasSnapshot(p) || stored.containsKey(p) || pending.values().stream().anyMatch(r -> r.position.equals(p)))
-                                return new PushPlan(PushAdmission.OUT_OF_RANGE, List.of(), false, 0);
+                                return new PushPlan(PushAdmission.OUT_OF_RANGE, List.of(), false, 0, 0);
                             return null;
                         }
                         if (DhVoxyBridge.backlog() > INGEST_GATE || worker.getQueue().size() > 4)
-                            return new PushPlan(PushAdmission.PRESSURE, List.of(), false, 0);
-                        boolean had = policy.hasSnapshot(p); long previous = policy.timestamp(p);
+                            return new PushPlan(PushAdmission.PRESSURE, List.of(), false, 0, 0);
+                        boolean had = policy.hasSnapshot(p); long previous = policy.timestamp(p), acceptedBefore = policy.acceptedAt(p);
                         if (!had) policy.invalidate(p);
                         nextScanAt = 0;
-                        return new PushPlan(PushAdmission.APPLY, cancelPending(p), had, previous);
+                        return new PushPlan(PushAdmission.APPLY, cancelPending(p), had, previous, acceptedBefore);
                     });
                     if (plan == null) return;
                     if (plan.admission() == PushAdmission.OUT_OF_RANGE) { deferUpdate(p, "out-of-range update; tile reacquired when in range"); return; }
@@ -1034,7 +1037,7 @@ public final class DhClientSession {
                     main(() -> {
                         // The receipt keeps the pre-push stamp: a later conditional request then
                         // learns the server row changed. Incomplete edits are reacquired normally.
-                        if (refetch) { policy.refetchAfterPush(p, System.nanoTime()); forgetReceipt(p); }
+                        if (refetch) { policy.refetchAfterPush(p, System.nanoTime(), plan.acceptedBefore()); forgetReceipt(p); }
                         else if (plan.hadSnapshot() && completeEdit) policy.accepted(p, 1, 1, plan.previousStamp(), System.nanoTime());
                         else { policy.invalidate(p); forgetReceipt(p); }
                     });
@@ -1081,8 +1084,24 @@ public final class DhClientSession {
             probeReceipts(player, range);
             boolean waitingServer = false;
             int cx = Math.floorDiv(player.x(), 4), cz = Math.floorDiv(player.z(), 4), rings = (range + 3) / 4;
-            // Bound retry preference while retaining the untouched frontier's first priority.
-            for (int priority : retryBurst >= 3 ? new int[]{0, 2, 1} : new int[]{0, 1, 2}) {
+            // The order of requests, one a scan:
+            //  1. Terrain that is missing, nearest ring first: tiles never asked for (priority 0)
+            //     and tiles that wait to be asked again with nothing accepted yet (priority 1
+            //     without terrain: a strike, a deferral, a live update that reached the tile
+            //     before it was ever asked for). These used to wait for the whole untouched
+            //     frontier, however far it reached, so one such tile next to the player stayed
+            //     a hole for as long as the far fill ran.
+            //  2. Tiles that wait to be asked again and hold terrain (priority 1 with terrain:
+            //     the refetch that re-lights a tile after a live update, a failed refresh).
+            //     They improve what is there, and stay behind the frontier as they always were:
+            //     on a busy server live updates arrive all the time, and each refetch is a whole
+            //     tile from the server's database.
+            //  3. Refreshes that are due (priority 2), oldest first.
+            // A struck tile comes back after 30, 60, 120 s and is then held; a deferred one after
+            // 2 s with no limit. So after three priority-1 requests in a row, of either kind, one
+            // scan asks in the order frontier, refreshes, retries: no run of them can keep the
+            // untouched frontier or the refreshes waiting.
+            for (int pass : retryBurst >= 3 ? new int[]{0, 2, 1} : new int[]{MISSING_TERRAIN, 1, 2}) {
                 DhPosition oldest = null; long oldestDue = Long.MAX_VALUE;
                 for (int ring = 0; ring <= rings; ring++) for (int dx = -ring; dx <= ring; dx++) for (int dz = -ring; dz <= ring; dz++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != ring) continue;
@@ -1095,7 +1114,8 @@ public final class DhClientSession {
                             : config.synchronize() && config.syncRate() > 0 && distance <= config.syncDistance());
                     policy.reconcileRange(p, rangeEpoch, reachable, now);
                     policy.reconcileGeneration(p, generationAvailable(p, player), now);
-                    if (policy.acquisitionPriority(p) != priority) continue;
+                    int priority = policy.acquisitionPriority(p);
+                    if (pass == MISSING_TERRAIN ? priority == 2 || priority == 1 && policy.holdsTerrain(p) : priority != pass) continue;
                     // A persisted receipt waits for its destination probe; never full-request it first.
                     // That includes one the policy evicted on a long flight (bounded window).
                     // Only a true eviction re-probes: a tile on cooldown or deferred keeps its policy state.
@@ -1129,7 +1149,7 @@ public final class DhClientSession {
                     request(p, priority, gen, now); activity = Activity.WORKING; return;
                 }
                 if (oldest != null) {
-                    request(oldest, priority, profile.support() || !config.synchronize() || policy.generationNeeded(oldest), now);
+                    request(oldest, 2, profile.support() || !config.synchronize() || policy.generationNeeded(oldest), now);
                     activity = Activity.WORKING; return;
                 }
             }
@@ -1368,7 +1388,16 @@ public final class DhClientSession {
                     else failedColumns.incrementAndGet();
                 }
                 if (partial) return (accepted & attempted) == attempted && (eligibleMask & completeMask & ~attempted) == 0;
-                boolean success = policy.accepted(position, eligibleMask, accepted, stamp, System.nanoTime());
+                // A synchronization reply that describes only part of its tile is an answer, not a
+                // failed attempt: the server holds terrain for some of the tile's chunks (typically
+                // the ones it has loaded around a player) and none for the rest. Every chunk it
+                // described was written; the rest is asked for through generation. A strike here
+                // put the tile behind every untouched tile in range (the policy serves incomplete
+                // retries last), which left a band of terrain around the player missing for as
+                // long as the far fill ran.
+                boolean describedInPart = !generation && (eligibleMask & ~attempted) != 0 && (accepted & attempted) == attempted
+                        && !policy.retryExhausted(position);
+                boolean success = !describedInPart && policy.accepted(position, eligibleMask, accepted, stamp, System.nanoTime());
                 // A tile just delivered is as fresh as a load check: the first portal return
                 // within the debounce must not revalidate the whole disc again.
                 if (success) markLoaded(connectionState.loadedAt(dimension), position, System.nanoTime());
@@ -1383,7 +1412,9 @@ public final class DhClientSession {
                 }
                 if (active && (eligibleMask & ~attempted) != 0 && !generation && !policy.retryExhausted(position)) {
                     var player = Minecraft.getInstance().player;
-                    policy.absent(position, System.nanoTime(), player != null && generationAvailable(position, player.chunkPosition()));
+                    boolean reach = player != null && generationAvailable(position, player.chunkPosition());
+                    if (describedInPart) policy.describedInPart(position, System.nanoTime(), reach);
+                    else policy.absent(position, System.nanoTime(), reach);
                 }
                 return success;
             });
