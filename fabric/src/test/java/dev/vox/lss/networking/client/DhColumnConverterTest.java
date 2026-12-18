@@ -273,9 +273,19 @@ class DhColumnConverterTest {
             var converter=new DhColumnConverter(biomes);
             for(int c:new int[]{0,3,12,15}) {
                 var data=converter.convert(tile,c);assertNotNull(data);
+                // Read through the section's own container, whose entry count is the line's
+                // (64: one per 4x4x4 cell; 4096 from Minecraft 26.4: one per block). Every
+                // entry of a cell has the biome of the cell's centre voxel: where a section
+                // holds a biome per block, that is all 64 blocks of the cell, and a
+                // converter that writes with cell coordinates fills one corner and leaves
+                // the rest at the default.
+                int side=dev.vox.lss.common.wire.NativeSectionShape.NATIVE_BIOMES.perBlock()?16:4, per=side/4;
                 for(int sy=0;sy<2;sy++) for(int x=0;x<4;x++) for(int z=0;z<4;z++) for(int y=0;y<4;y++) {
                     String expected=((c/4*4+x+c%4*4+z+sy)&1)==0?"minecraft:plains":"minecraft:desert";
-                    assertEquals(expected,data.sections()[sy].section().getNoiseBiome(x,y,z).unwrapKey().orElseThrow().location().toString());
+                    var container=data.sections()[sy].section().getBiomes();
+                    for(int dx=0;dx<per;dx++) for(int dy=0;dy<per;dy++) for(int dz=0;dz<per;dz++)
+                        assertEquals(expected,container.get(x*per+dx,y*per+dy,z*per+dz).unwrapKey().orElseThrow().location().toString(),
+                                "column "+c+" section "+sy+" cell "+x+","+y+","+z+" entry +"+dx+","+dy+","+dz);
                     assertEquals(5+sy*6,data.sections()[sy].blockLight().get(x*4+2,y*4+2,z*4+2));
                 }
             }
