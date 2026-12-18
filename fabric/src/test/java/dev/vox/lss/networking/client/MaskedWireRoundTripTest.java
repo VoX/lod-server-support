@@ -93,12 +93,15 @@ class MaskedWireRoundTripTest {
             buf.writeVarInt(sections.size());
             for (int i = 0; i < sections.size(); i++) {
                 var section = sections.get(i);
-                if (mask != null) {
-                    var masked = XrayMaskFilter.mask(section, i, mask, FallbackKind.OVERWORLD, FACTORY);
-                    section = masked;
-                }
+                XrayMaskFilter.Masked masked = mask == null ? null
+                        : XrayMaskFilter.maskStates(section.getStates(), section.hasOnlyAir(), i, mask,
+                                FallbackKind.OVERWORLD, FACTORY);
                 buf.writeByte(i);
-                section.write(buf);
+                if (masked != null) {
+                    masked.write(buf, section.getBiomes());
+                } else {
+                    section.write(buf);
+                }
                 buf.writeBoolean(blockLight[i] != null);
                 if (blockLight[i] != null) buf.writeBytes(blockLight[i]);
                 buf.writeBoolean(skyLight[i] != null);

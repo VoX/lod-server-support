@@ -5,7 +5,6 @@ import net.minecraft.core.Registry;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 
@@ -33,25 +32,6 @@ final class PaperSectionConstruction {
      *  form with real containers. */
     static LevelChunkSection empty(Registry<Biome> biomeRegistry) {
         return new LevelChunkSection(biomeRegistry);
-    }
-
-    /**
-     * A section from parsed containers (the NBT serializer's object path). Unpack always
-     * returns the mutable container, so the instanceof matches for parsed AND default
-     * biomes (the pre-headless code had the same shape); the factory fallback covers the
-     * declared-RO case.
-     */
-    static LevelChunkSection fromContainers(PalettedContainer<BlockState> states,
-                                            PalettedContainerRO<Holder<Biome>> biomes,
-                                            Registry<Biome> biomeRegistry) {
-        return biomes instanceof PalettedContainer<Holder<Biome>> biomeContainer
-                ? new LevelChunkSection(states, biomeContainer)
-                // 1.21.1 line: the factory's createForBiomes becomes the explicit
-                // default-biome container build (same shape production uses).
-                : new LevelChunkSection(states, new PalettedContainer<>(
-                        biomeRegistry.asHolderIdMap(),
-                        biomeRegistry.getHolderOrThrow(Biomes.PLAINS),
-                        PalettedContainer.Strategy.SECTION_BIOMES));
     }
 
     /**
