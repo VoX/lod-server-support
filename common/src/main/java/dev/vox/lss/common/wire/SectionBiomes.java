@@ -59,18 +59,45 @@ public final class SectionBiomes {
         return ((y >> 2) << 4) | ((z >> 2) << 2) | (x >> 2);
     }
 
+    /** {@link #sampleCells(long[], int, int[], int, int, FaultCounters)} asked not to
+     *  repair: a sampled index beyond the palette is a {@link WireFormatException}. */
+    static final int STRICT = -1;
+
+    /**
+     * {@link #sampleCells(long[], int, int[], int, int, FaultCounters)} for a caller
+     * that owns its input (tools, tests): a sampled index beyond the palette is a
+     * {@link WireFormatException}.
+     */
+    static int[] sampleCells(long[] data, int bits, int[] palette) {
+        return sampleCells(data, bits, palette, STRICT, 0, null);
+    }
+
     /**
      * The 64 cells of a packed per-block container (4096 values at {@code bits}; the
      * {@code SimpleBitStorage} layout). With a palette the values are indices into it
      * and the result holds palette VALUES; without one ({@code null}: a container that
      * holds its values directly) the values themselves. Only the 64 sampled values are
-     * read, so an index beyond the palette is the pinned failure only where a cell
-     * takes it.
+     * read, so an index beyond the palette matters only where a cell takes it.
      *
-     * @throws WireFormatException on a wrong data length or a sampled index beyond the
-     *                             palette
+     * <p><b>A sampled index beyond the palette</b> is in the file, not made by LSS:
+     * bit-rot, or a region an editor wrote. The game's own {@code
+     * PalettedContainer.unpack} copies a per-block biome array unchecked at every
+     * indexed width, so a loaded chunk holds it too and writes it out again. The
+     * serving paths pass the default biome as {@code beyondPalette}: that cell reads as
+     * it, the rest of the section keeps its biomes, and the section is counted once as
+     * {@code biome.shape} (the count a 64-entry tag with such an index already gets).
+     * Throwing here failed the whole column on every serve, and from a region file the
+     * failure read as "not there", which can end in generation over terrain that is
+     * fine. With {@link #STRICT} it stays a {@link WireFormatException}.
+     *
+     * @param beyondPalette the value of a cell whose sampled index the palette does not
+     *                      have, or {@link #STRICT}
+     * @param sectionY      for the diagnostics line only
+     * @throws WireFormatException on a wrong data length, or under {@link #STRICT} on a
+     *                             sampled index beyond the palette
      */
-    static int[] sampleCells(long[] data, int bits, int[] palette) {
+    static int[] sampleCells(long[] data, int bits, int[] palette, int beyondPalette,
+                             int sectionY, FaultCounters faults) {
         if (bits <= 0 || bits > 32) {
             throw new WireFormatException("biome container width " + bits);
         }
@@ -81,16 +108,29 @@ public final class SectionBiomes {
                     + " longs, " + bits + " bits imply " + expected);
         }
         int[] cells = new int[CELLS];
+        int beyond = -1;
         for (int cell = 0; cell < CELLS; cell++) {
             int value = valueAt(data, bits, sampleIndex(cell));
             if (palette == null) {
                 cells[cell] = value;
             } else if (value < palette.length) {
                 cells[cell] = palette[value];
-            } else {
+            } else if (beyondPalette == STRICT) {
                 throw new WireFormatException("packed biome value " + value
                         + " outside palette of " + palette.length);
+            } else {
+                cells[cell] = beyondPalette;
+                if (beyond < 0) {
+                    beyond = value;
+                }
             }
+        }
+        if (beyond >= 0) {
+            int first = beyond;
+            int n = palette.length;
+            faults.record(FaultCounters.Site.BIOME_SHAPE, () -> "the per-block biomes of"
+                    + " section Y=" + sectionY + " point at entry " + first + " of a palette of "
+                    + n + " at a block a cell is read at; such cells have the default biome");
         }
         return cells;
     }

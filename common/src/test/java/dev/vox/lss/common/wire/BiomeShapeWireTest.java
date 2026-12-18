@@ -1,5 +1,6 @@
 package dev.vox.lss.common.wire;
 
+import dev.vox.lss.common.FaultCounters;
 import dev.vox.lss.common.wire.WireSectionCursor.Layout;
 import dev.vox.lss.common.wire.WireSectionCursor.WireColumn;
 import dev.vox.lss.common.wire.WireSectionCursor.WireContainer;
@@ -426,6 +427,86 @@ class BiomeShapeWireTest {
         for (int c = 0; c < 64; c++) {
             assertEquals(new int[] {12, 3, 12, 40, 41, 99}[threeBit[centreOf(c)]], cells[c]);
         }
+    }
+
+    @Test
+    void aSampledIndexBeyondThePaletteIsTheDefaultBiomeOnBothRoutesAndCountedOnce() {
+        // A per-block container whose palette has three entries at two bits: the value 3
+        // points at nothing. The game's own unpack keeps such an array as it is, so a
+        // region file and a loaded chunk can both hold it. Where a cell is read at such a
+        // block the cell is the default biome, the other cells are untouched, and the
+        // section is counted once; where no cell is read it changes nothing.
+        int[] palette = {12, 40, 41};
+        int defaultBiome = 1;
+        var rng = new Random(5);
+        int[] clean = new int[4096];
+        for (int i = 0; i < 4096; i++) {
+            clean[i] = rng.nextInt(3);
+        }
+        int[] rotten = clean.clone();
+        rotten[centreOf(cell(1, 2, 3))] = 3;
+        rotten[centreOf(cell(0, 0, 0))] = 3;
+        rotten[block(0, 0, 0)] = 3;
+        int[] unsampled = clean.clone();
+        unsampled[block(0, 0, 0)] = 3;
+        unsampled[block(5, 9, 12)] = 3;
+
+        java.util.function.BiFunction<int[], FaultCounters, byte[]> viaTranslate = (blocks, faults) ->
+                NativeToV20Translator.translate(
+                        nativeBody(BLOCKS, new WireContainer(2, palette, WireSectionCursor.pack(blocks, 2))),
+                        BLOCK_NAMES, BIOME_NAMES, BLOCKS, defaultBiome, faults);
+        java.util.function.BiFunction<int[], FaultCounters, byte[]> direct = (blocks, faults) -> {
+            var dict = new IdentityDictionary();
+            var section = new WireSection(0, 4096, 0,
+                    NativeToV20Translator.convertIndexed(STONE.bits(), STONE.palette(), STONE.data(),
+                            true, dict, BLOCK_NAMES, BLOCKS),
+                    NativeToV20Translator.convertIndexedBiomes(2, palette, WireSectionCursor.pack(blocks, 2),
+                            dict, BIOME_NAMES, BLOCKS, 0, defaultBiome, faults),
+                    null, null);
+            return WireSectionCursor.emit(new WireColumn(dict.entries(), List.of(section)), Layout.V20);
+        };
+
+        byte[] expectedClean = null;
+        byte[] expectedRotten = null;
+        for (var route : List.of(viaTranslate, direct)) {
+            var faults = new FaultCounters(() -> 0L, line -> { });
+            byte[] served = route.apply(rotten, faults);
+            int[] cells = v20Cells(served, 0);
+            for (int c = 0; c < 64; c++) {
+                boolean beyond = c == cell(1, 2, 3) || c == cell(0, 0, 0);
+                assertEquals(beyond ? defaultBiome : palette[clean[centreOf(c)]], cells[c], "cell " + c);
+            }
+            assertEquals(1, faults.count(FaultCounters.Site.BIOME_SHAPE), "one section, counted once");
+
+            byte[] cleanBytes = route.apply(clean, faults);
+            assertArrayEquals(cleanBytes, route.apply(unsampled, faults), "an index no cell reads changes nothing");
+            assertEquals(1, faults.count(FaultCounters.Site.BIOME_SHAPE), "and counts nothing");
+
+            if (expectedClean == null) {
+                expectedClean = cleanBytes;
+                expectedRotten = served;
+            }
+            assertArrayEquals(expectedClean, cleanBytes, "the two routes, clean");
+            assertArrayEquals(expectedRotten, served, "the two routes, with the index beyond the palette");
+        }
+
+        // A caller that names no default (tools, tests that own their input) keeps the refusal.
+        byte[] rottenNative = nativeBody(BLOCKS, new WireContainer(2, palette, WireSectionCursor.pack(rotten, 2)));
+        assertThrows(WireFormatException.class, () -> toV20(rottenNative, BLOCKS));
+        assertThrows(WireFormatException.class, () -> NativeToV20Translator.convertIndexed(2, palette,
+                WireSectionCursor.pack(rotten, 2), false, new IdentityDictionary(), BIOME_NAMES, BLOCKS));
+
+        // A line with cells never samples: the same call with the cell shape hands its
+        // 64 entries on as they are, default or not.
+        int[] cellIndices = new int[64];
+        for (int c = 0; c < 64; c++) {
+            cellIndices[c] = c % 3;
+        }
+        byte[] cellNative = nativeBody(CELLS, indexed(palette, cellIndices));
+        var none = new FaultCounters(() -> 0L, line -> { });
+        assertArrayEquals(toV20(cellNative, CELLS), NativeToV20Translator.translate(cellNative,
+                BLOCK_NAMES, BIOME_NAMES, CELLS, defaultBiome, none));
+        assertEquals(0, none.count(FaultCounters.Site.BIOME_SHAPE));
     }
 
     @Test

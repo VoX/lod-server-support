@@ -1044,9 +1044,12 @@ final class PaperNbtSectionSerializer {
      *  the C6-gated follow-up, all-transcoded disk columns bypass this via
      *  {@link #emitV20Direct}; this route remains for live/mixed/masked columns. */
     static byte[] toV20(byte[] nativeBody, RegistryAccess registryAccess) {
+        // The default biome: what a cell reads as where a per-block container points
+        // beyond its palette at the block the cell is read at (counted, biome.shape).
+        var scoped = scopedFor(registryAccess);
         return dev.vox.lss.common.wire.NativeToV20Translator.translate(nativeBody,
                 PaperIdentityTables::blockIdentityFor,
-                biomeIdentityLookup(registryAccess));
+                scoped.biomeIdentityFor(), scoped.biomeResolver().defaultId());
     }
 
     /** The direct transcode-path v20 emit (C6 follow-up) — Fabric's
@@ -1059,7 +1062,9 @@ final class PaperNbtSectionSerializer {
         DIRECT_V20_EMITS.incrementAndGet();
         var dict = new dev.vox.lss.common.wire.IdentityDictionary();
         java.util.function.IntFunction<String> blockIdentity = PaperIdentityTables::blockIdentityFor;
-        var biomeIdentity = biomeIdentityLookup(registryAccess);
+        var scoped = scopedFor(registryAccess);
+        var biomeIdentity = scoped.biomeIdentityFor();
+        int defaultBiome = scoped.biomeResolver().defaultId();
         var sections = new java.util.ArrayList<dev.vox.lss.common.wire.WireSectionCursor.WireSection>(parsed.size());
         for (var p : parsed) {
             var t = p.transcoded();
@@ -1077,8 +1082,9 @@ final class PaperNbtSectionSerializer {
                             ? p.fluidCount() : 0,
                     dev.vox.lss.common.wire.NativeToV20Translator.convertIndexed(
                             t.blockBits(), t.blockIds(), t.blockData(), true, dict, blockIdentity),
-                    dev.vox.lss.common.wire.NativeToV20Translator.convertIndexed(
-                            t.biomeBits(), t.biomeIds(), t.biomeData(), false, dict, biomeIdentity),
+                    dev.vox.lss.common.wire.NativeToV20Translator.convertIndexedBiomes(
+                            t.biomeBits(), t.biomeIds(), t.biomeData(), dict, biomeIdentity,
+                            (byte) p.sectionY(), defaultBiome),
                     p.litByBlock() ? p.blockLight() : null,
                     p.litBySky() ? p.skyLight() : null));
         }

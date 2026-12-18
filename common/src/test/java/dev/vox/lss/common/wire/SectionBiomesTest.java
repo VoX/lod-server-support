@@ -141,6 +141,40 @@ class SectionBiomesTest {
     }
 
     @Test
+    void aSampledIndexBeyondThePaletteReadsAsTheGivenBiomeAndIsCountedOncePerSection() {
+        // Three entries pack at two bits, so 3 is an index the palette does not have.
+        // Two cells are read at such a block; a block no cell is read at holds it too.
+        int[] palette = {11, 12, 13};
+        int[] blocks = new int[4096];
+        for (int b = 0; b < 4096; b++) {
+            blocks[b] = b % 3;
+        }
+        int[] rotten = blocks.clone();
+        rotten[centre(9)] = 3;
+        rotten[centre(40)] = 3;
+        rotten[block(0, 0, 0)] = 3;
+        var faults = new FaultCounters(() -> 0L, line -> { });
+        int[] cells = SectionBiomes.sampleCells(WireSectionCursor.pack(rotten, 2), 2, palette, 77, -3, faults);
+        for (int c = 0; c < 64; c++) {
+            assertEquals(c == 9 || c == 40 ? 77 : palette[blocks[centre(c)]], cells[c], "cell " + c);
+        }
+        assertEquals(1, faults.count(FaultCounters.Site.BIOME_SHAPE), "once for the section, not once a cell");
+
+        // The same index where no cell is read changes nothing and counts nothing.
+        int[] unsampled = blocks.clone();
+        unsampled[block(0, 0, 0)] = 3;
+        unsampled[block(15, 15, 15)] = 3;
+        var quiet = new FaultCounters(() -> 0L, line -> { });
+        assertArrayEquals(SectionBiomes.sampleCells(WireSectionCursor.pack(blocks, 2), 2, palette, 77, -3, quiet),
+                SectionBiomes.sampleCells(WireSectionCursor.pack(unsampled, 2), 2, palette, 77, -3, quiet));
+        assertEquals(0, quiet.count(FaultCounters.Site.BIOME_SHAPE));
+
+        // A wrong length is no biome to default: it stays a refusal with a default named.
+        assertThrows(WireFormatException.class,
+                () -> SectionBiomes.sampleCells(new long[4], 3, new int[] {1, 2, 3, 4, 5}, 77, -3, quiet));
+    }
+
+    @Test
     void samplingRefusesAWrongLengthAndASampledIndexBeyondThePalette() {
         assertThrows(WireFormatException.class,
                 () -> SectionBiomes.sampleCells(new long[4], 3, new int[] {1, 2, 3, 4, 5}),
