@@ -708,11 +708,32 @@ class StoreBackfillTest {
         store.shutdown();
     }
 
+    /** The same defect through the neighbouring door: a start that cannot find the world's
+     *  region folder drops every row of the dimension. The marks used to stay, so when the
+     *  folder was back the backfill found every region finished and the store empty. */
+    @Test
+    void aWorldWhoseRegionFolderWasMissingForOneStartIsWalkedAgainWhenItIsBack() throws Exception {
+        writeWorld();
+        assertEquals(3, columnsReadInOneRun("off"), "premise: the first run walks the world");
+
+        Path away = this.tmp.resolve("region.moved-away");
+        Files.move(regionDir(), away);
+        assertEquals(0, columnsHeldAfterStart("off"),
+                "premise: a start without the region folder drops the dimension's rows");
+        Files.move(away, regionDir());
+
+        assertEquals(3, columnsReadInOneRun("off"),
+                "the folder is back and the rows are gone: the backfill must walk the world again");
+        assertEquals(3, columnsHeldAfterStart("off"), "and its rows are kept");
+        assertEquals(0, columnsReadInOneRun("off"), "once");
+    }
+
     /** The fence around the forgetting. A mask does not change while a server runs today (the
      *  platform hands the store one answer per start), so no walk is ever inside a region when
-     *  its marks are forgotten. The store does not rest on that: a walk that looked at part of
-     *  a region before the drop must not mark it finished after, or the columns it had already
-     *  passed are a hole no later run fills. */
+     *  its marks are forgotten. The store does not rest on that: a walk that is still inside a
+     *  region when the drop comes asks for no mark at its end, or the columns it had already
+     *  passed are a hole no later run fills. (A mark asked for before the drop is another
+     *  matter, and not closed: see {@code SqliteLodStore.dropGeneration}.) */
     @Test
     void aMaskDropUnderARunningWalkLeavesTheRegionItWasInUnmarked() throws Exception {
         writeSavedRegion(0, 0, 5, 6);
@@ -744,9 +765,9 @@ class StoreBackfillTest {
             assertTrue(store.hasRow(OW, first), "premise: the walk's first column is stored");
 
             mask.set("config:1a2b");
-            for (int i = 0; i < 800 && store.lastMaskDropLine(OW) == null; i++) Thread.sleep(25);
-            assertEquals(SqliteLodStore.maskDropLine(OW, 1, 0, false, false),
-                    store.lastMaskDropLine(OW),
+            for (int i = 0; i < 800 && store.lastDimensionDropLineForTest(OW) == null; i++) Thread.sleep(25);
+            assertEquals(SqliteLodStore.maskDropLine(OW, 1, false, false, false),
+                    store.lastDimensionDropLineForTest(OW),
                     "premise: a periodic sweep dropped the stored column under the walk");
             release.countDown();
             awaitDone(bf);
