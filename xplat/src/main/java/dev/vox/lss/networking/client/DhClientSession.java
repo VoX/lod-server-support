@@ -1368,7 +1368,16 @@ public final class DhClientSession {
                     else failedColumns.incrementAndGet();
                 }
                 if (partial) return (accepted & attempted) == attempted && (eligibleMask & completeMask & ~attempted) == 0;
-                boolean success = policy.accepted(position, eligibleMask, accepted, stamp, System.nanoTime());
+                // A synchronization reply that describes only part of its tile is an answer, not a
+                // failed attempt: the server holds terrain for some of the tile's chunks (typically
+                // the ones it has loaded around a player) and none for the rest. Every chunk it
+                // described was written; the rest is asked for through generation. A strike here
+                // put the tile behind every untouched tile in range (the policy serves incomplete
+                // retries last), which left a band of terrain around the player missing for as
+                // long as the far fill ran.
+                boolean describedInPart = !generation && (eligibleMask & ~attempted) != 0 && (accepted & attempted) == attempted
+                        && !policy.retryExhausted(position);
+                boolean success = !describedInPart && policy.accepted(position, eligibleMask, accepted, stamp, System.nanoTime());
                 // A tile just delivered is as fresh as a load check: the first portal return
                 // within the debounce must not revalidate the whole disc again.
                 if (success) markLoaded(connectionState.loadedAt(dimension), position, System.nanoTime());
@@ -1383,7 +1392,9 @@ public final class DhClientSession {
                 }
                 if (active && (eligibleMask & ~attempted) != 0 && !generation && !policy.retryExhausted(position)) {
                     var player = Minecraft.getInstance().player;
-                    policy.absent(position, System.nanoTime(), player != null && generationAvailable(position, player.chunkPosition()));
+                    boolean reach = player != null && generationAvailable(position, player.chunkPosition());
+                    if (describedInPart) policy.describedInPart(position, System.nanoTime(), reach);
+                    else policy.absent(position, System.nanoTime(), reach);
                 }
                 return success;
             });

@@ -882,6 +882,82 @@ class DhClientSessionTest {
         }
     }
 
+    /**
+     * The server answers a synchronization request with what it holds. For a tile at the edge
+     * of the chunks it has loaded around a player that is part of the tile (the capture here
+     * describes 8 of 16 chunks). That reply is an answer: the described chunks are written and
+     * the rest is asked for through generation, as frontier work. Booked as a failed attempt it
+     * went behind every untouched tile in range, and a band of terrain around the player
+     * stayed missing for as long as the far fill ran.
+     */
+    @Test void aSynchronizationReplyThatDescribesPartOfItsTileIsAnAnswerNotAFailedAttempt() throws Exception {
+        try(var bridge=new DeliveryBridge()) {
+            var s=partlyDescribedTile(true);var p=new DhPosition(6,-1,1);
+            assertEquals(8,counter(s,"columns"),"the described chunks are written");
+            assertEquals(0,counter(s,"tiles"));assertEquals(1,counter(s,"incomplete"));
+            assertEquals(0,policy(s).syncTimestamp(p),"a tile described in part is never a complete receipt");
+            assertTrue(policy(s).generationNeeded(p),"the rest of the tile is asked for through generation");
+            assertEquals(0,policy(s).acquisitionPriority(p),"and as frontier work, in ring order, not behind every untouched tile");
+            long now=System.nanoTime();
+            assertFalse(policy(s).due(p,now));assertTrue(policy(s).due(p,now+2_000_000_000L),"after the short wait an absent tile gets");
+        }
+    }
+
+    /** The same reply, as the player sees it: the tile next to them is asked for again before a farther one nobody has asked for. */
+    @Test void aTileDescribedInPartIsCompletedBeforeFartherUntouchedTiles() throws Exception {
+        try(var bridge=new DeliveryBridge()) {
+            var s=partlyDescribedTile(true);var p=new DhPosition(6,-1,1);
+            long now=System.nanoTime();
+            // Everything as near as the tile (rings 0 and 1 around the player's tile) is done; ring 2 and beyond is untouched.
+            for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++) {
+                var near=new DhPosition(6,x,z);
+                if(!near.equals(p))assertTrue(policy(s).accepted(near,0xffff,0xffff,1,now));
+            }
+            write(s,SESSION,"lastRequest",0L);write(s,SESSION,"lastSyncRequest",0L);write(s,SESSION,"lastGenerationRequest",0L);
+            var request=scan(s,now+3_000_000_000L);
+            assertNotNull(request);assertEquals(p,request.position());
+            assertNull(request.timestamp(),"a generation request: the server already said what it holds");
+        }
+    }
+
+    /** Without generation in reach nothing can complete the tile: it parks until movement changes that, as an absent tile does. */
+    @Test void aTileDescribedInPartParksWhenGenerationCannotCompleteIt() throws Exception {
+        try(var bridge=new DeliveryBridge()) {
+            var s=partlyDescribedTile(false);var p=new DhPosition(6,-1,1);
+            assertEquals(8,counter(s,"columns"));
+            assertFalse(policy(s).due(p,Long.MAX_VALUE));assertFalse(policy(s).retryExhausted(p));
+            policy(s).reconcileGeneration(p,true,5);
+            assertTrue(policy(s).due(p,5));assertTrue(policy(s).generationNeeded(p));assertEquals(0,policy(s).acquisitionPriority(p));
+        }
+    }
+
+    /** A generation reply that leaves chunks out did not do what was asked: that still uses the rejection budget. */
+    @Test void aGenerationReplyThatDescribesPartOfItsTileStillTakesAStrike() throws Exception {
+        try(var bridge=new DeliveryBridge()) {
+            var s=deliverySession(-64,384);var p=new DhPosition(6,-1,1);
+            write(s,SESSION,"config",new DhMessage.SessionConfig(DhMessage.GeneratorPlan.SURFACE_ONLY,32,0,0,0,20,false,0,true,12,1,500));
+            pendingMap(s).put(2,newPending(s,p,true,System.nanoTime(),0));assembly(s).expect(2,p);
+            for(int frame=4;frame<=6;frame++)capture(resource("dh-official-3.3.3-neoforge-partial",String.format("received-%04d.bin",frame)),System.nanoTime()).receive();
+            settleDelivery(s);
+            assertEquals(8,counter(s,"columns"));
+            assertEquals(1,policy(s).acquisitionPriority(p));assertFalse(policy(s).due(p,System.nanoTime()+29_000_000_000L));
+        }
+    }
+
+    /** Replays the captured reply that describes 8 of the 16 chunks of tile (-1, 1) against a synchronization request. */
+    private Object partlyDescribedTile(boolean generationInReach) throws Exception {
+        minecraft.player=mcMock(LocalPlayer.class);write(minecraft.player,LocalPlayer.class,"connection",connection);
+        doReturn(new ChunkPos(2,2)).when(minecraft.player).chunkPosition();
+        var s=deliverySession(-64,384);var p=new DhPosition(6,-1,1);
+        write(s,SESSION,"config",generationInReach
+                ?new DhMessage.SessionConfig(DhMessage.GeneratorPlan.SURFACE_ONLY,32,0,0,0,20,false,0,true,12,1,500)
+                :new DhMessage.SessionConfig(DhMessage.GeneratorPlan.DISABLED,0,0,0,0,0,false,0,true,12,1,500));
+        pendingAt(s,2,p,0);
+        for(int frame=4;frame<=6;frame++)capture(resource("dh-official-3.3.3-neoforge-partial",String.format("received-%04d.bin",frame)),System.nanoTime()).receive();
+        settleDelivery(s);
+        return s;
+    }
+
     @Test void vanillaAuthorityBeforeExpansionSkipsOnlyItsColumn() throws Exception {
         try(var bridge=new DeliveryBridge()) {
             var s=deliverySession(-128,512);DhClientSession.vanillaLoaded(level,-12,0);
