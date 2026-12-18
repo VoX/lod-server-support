@@ -358,6 +358,85 @@ class RegionProbeSchedulingTest {
                 "a region task answers a tick late, so what it left is not held: it reads from disk");
     }
 
+    /**
+     * What another request serialized a moment ago costs a region thread nothing, so a task
+     * takes it even when the thread's time is spent. Such a position used to count as a probe
+     * miss and went to disk, which holds an older copy of a chunk with unsaved changes.
+     */
+    @Test
+    void aRegionTaskTakesWhatWasJustSerializedEvenWithItsTimeSpent() {
+        var probeCalls = new AtomicInteger();
+        budgetWhereAColumnCosts(2, probeCalls);
+        var first = UUID.randomUUID(); var second = UUID.randomUUID();
+        for (var uuid : new UUID[] {first, second}) {
+            var state = service.registerPlayer(playerIn(uuid, level(Level.OVERWORLD)), 1);
+            offer(state, new IncomingRequest(1, 1, -1), new IncomingRequest(2, 2, -1), new IncomingRequest(3, 3, -1));
+        }
+
+        service.tick();
+        assertEquals(2, scheduledTasks.size());
+        scheduledTasks.get(0).run();       // serializes two of the three; then the thread's time is gone
+        scheduledTasks.get(1).run();       // no time left
+
+        assertEquals(2, probeCalls.get(), "the second task serialized nothing");
+        service.tick();
+        var made = probesInLastSnapshot(first);
+        var probes = probesInLastSnapshot(second);
+        assertNotNull(made);
+        assertNotNull(probes, "and still has what the first one made");
+        assertEquals(2, probes.size());
+        assertEquals(made.keySet(), probes.keySet());
+        assertEquals("In-memory serves: serialized=2, reused=2", service.sharedServesDiagLineOrNull());
+    }
+
+    /** A late claim is completed by such a column as by a fresh one: with the time spent it
+     *  used to be handed back for another tick. */
+    @Test
+    void aLateClaimIsCompletedByWhatWasJustSerialized() {
+        var probeCalls = new AtomicInteger();
+        var clock = budgetWhereAColumnCosts(5, probeCalls);
+        long wanted = PositionUtil.packPosition(1, 1);
+        // Another player's task serializes (1,1), and uses up the thread's time doing it.
+        var other = service.registerPlayer(playerIn(UUID.randomUUID(), level(Level.OVERWORLD)), 1);
+        offer(other, new IncomingRequest(1, 1, -1));
+        var state = service.registerPlayer(playerIn(UUID.randomUUID(), level(Level.OVERWORLD)), 1);
+        state.updatePlayerChunk(0, 0);
+        state.updateLateProbeRange(32);
+        state.noteLateProbeDiskSubmission(wanted, 7);
+
+        service.tick();
+        assertEquals(2, scheduledTasks.size());
+        for (var task : scheduledTasks) task.run();
+
+        assertEquals(1, probeCalls.get(), "one serialization in all");
+        assertEquals(0, state.claimLateProbes(8).length, "the claim was answered, not handed back");
+        assertNotNull(clock);
+    }
+
+    /** The share changes nothing about whose chunks a region task may publish (RP-003). */
+    @Test
+    void whatAnotherRegionSerializedIsNotPublishedByARegionThatDoesNotOwnTheChunk() {
+        var probeCalls = new AtomicInteger();
+        budgetWhereAColumnCosts(0, probeCalls);
+        var owner = UUID.randomUUID(); var stranger = UUID.randomUUID();
+        var ownerState = service.registerPlayer(playerIn(owner, level(Level.OVERWORLD)), 1);
+        offer(ownerState, new IncomingRequest(1, 1, -1));
+        service.tick();
+        scheduledTasks.get(0).run();       // the owning region serializes (1,1): the share holds it
+        assertEquals(1, probeCalls.get());
+
+        service.setRegionOwnershipCheck((level, cx, cz) -> false);   // from here on: a region that owns nothing
+        var strangerState = service.registerPlayer(playerIn(stranger, level(Level.OVERWORLD)), 1);
+        offer(strangerState, new IncomingRequest(1, 1, -1));
+        service.tick();
+        scheduledTasks.get(scheduledTasks.size() - 1).run();
+        service.tick();
+
+        assertEquals(1, probeCalls.get());
+        var probes = probesInLastSnapshot(stranger);
+        assertTrue(probes == null || probes.isEmpty(), "a region publishes only chunks it owns, reused or not");
+    }
+
     /** A claim the region had no time for is handed back and claimed again on the next
      *  tick. With a whole task open to them, a backlog of claims filled every task, and
      *  the want-set (positions that can still be served from memory before any disk
