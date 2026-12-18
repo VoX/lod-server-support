@@ -56,10 +56,14 @@ class WireSectionCursorTest {
         return new WireSection(y, 271, 3, blocks, biomes, light(0x12), light(0xFF));
     }
 
-    /** DIRECT blocks (bits 15) + DIRECT biomes (bits 4), no light. */
+    /** DIRECT blocks (bits 15) + DIRECT biomes (the first width past the line's indexed
+     *  biome palettes: 4 bits where a section holds 64 biomes, 9 where it holds 4096;
+     *  NativeSectionShape), no light. */
     private static WireSection directSection(int y) {
         var blocks = new WireContainer(15, null, filledData(4096, 15, y));
-        var biomes = new WireContainer(4, null, filledData(64, 4, y + 1));
+        var biomes = new WireContainer(NativeSectionShape.NATIVE_BIOME_PALETTE_MAX_BITS + 1, null,
+                filledData(NativeSectionShape.NATIVE_BIOME_ENTRIES,
+                        NativeSectionShape.NATIVE_BIOME_PALETTE_MAX_BITS + 1, y + 1));
         return new WireSection(y, 4096, 0, blocks, biomes, null, null);
     }
 
@@ -251,8 +255,10 @@ class WireSectionCursorTest {
                             new WireSection(0, 1, 0, badBlocks, okBiome, null, null))), Layout.NATIVE),
                     "native emit bits " + bits);
         }
-        // Biomes keep their 1-3-bit linear shapes — bits 2 biomes must stay legal.
-        var biome2 = new WireContainer(2, new int[] { 0, 1, 2 }, new long[2]);
+        // Biomes keep their 1-3-bit linear shapes — bits 2 biomes must stay legal
+        // (as many longs as the line's native biome entries need at 2 bits).
+        var biome2 = new WireContainer(2, new int[] { 0, 1, 2 },
+                new long[(NativeSectionShape.NATIVE_BIOME_ENTRIES + 31) / 32]);
         var single = new WireContainer(0, new int[] { 0 }, new long[0]);
         byte[] ok = WireSectionCursor.emit(new WireColumn(List.of(),
                 List.of(new WireSection(0, 1, 0, single, biome2, null, null))), Layout.NATIVE);

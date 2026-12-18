@@ -109,14 +109,17 @@ public final class NativeSectionShape {
      * serializers. Change it together with {@link #NATIVE_BIOME_PALETTE_MAX_BITS}:
      * {@link BiomeShape} refuses a pair vanilla never had.
      */
-    public static final int NATIVE_BIOME_ENTRIES = 64;
+    // 26.4 LINE VALUE: one biome per block (javap: PalettedContainerFactory's biome strategy is
+    // Strategy.createForBiomes at 4 bits an axis; createForNoiseBiomes is the old 2-bit shape).
+    public static final int NATIVE_BIOME_ENTRIES = 4096;
 
     /**
      * The widest INDEXED native biome container; a wider one holds registry ids
      * directly. 3 with 64 entries (up to 26.3), 8 with 4096 (26.4: linear up to 4
      * bits, hashmap from 5 to 8).
      */
-    public static final int NATIVE_BIOME_PALETTE_MAX_BITS = 3;
+    // 26.4 LINE VALUE: indexed up to 8 bits (linear to 4, hashmap from 5 to 8), global above.
+    public static final int NATIVE_BIOME_PALETTE_MAX_BITS = 8;
 
     /** The two fields above as the one argument the cursor and the translators take.
      *  Their overloads without it use this, so a line's code never names a shape. */
@@ -134,12 +137,15 @@ public final class NativeSectionShape {
      * other spelling, a root string of that name is somebody else's, and must not make a
      * finished chunk look unfinished.
      */
-    public static final String CHUNK_STATUS_KEY = "Status";
+    // 26.4 LINE VALUE: this line's game writes and reads "status" (MoveNoiseBiomesFix renames it).
+    public static final String CHUNK_STATUS_KEY = "status";
 
     /**
      * The status key of the lines on the other side of the 26.4 rename: read only where
      * {@link #CHUNK_STATUS_KEY} is absent. Region files are read without the DataFixer,
      * so a world holds chunks of whichever version saved them last.
      */
-    public static final String CHUNK_STATUS_KEY_OTHER = "status";
+    // 26.4 LINE VALUE: a chunk no 26.4 game has touched yet (a world opened without
+    // --forceUpgrade) still says "Status".
+    public static final String CHUNK_STATUS_KEY_OTHER = "Status";
 }

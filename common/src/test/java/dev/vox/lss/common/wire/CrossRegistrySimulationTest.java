@@ -67,6 +67,9 @@ class CrossRegistrySimulationTest {
             "xver:copper_grate[waterlogged=true]",            // 4
             "xver:tuff",                                      // 5
     };
+    /** Biome entries of a NATIVE section on this line (64 per-cell, 4096 per-block). */
+    private static final int BIOME_ENTRIES = NativeSectionShape.NATIVE_BIOME_ENTRIES;
+
     private static final String[] BIOMES_A = {
             "xver:plains", "xver:desert", "xver:river", "xver:grove",
     };
@@ -128,8 +131,13 @@ class CrossRegistrySimulationTest {
         }
         var blocks = new WireContainer(4, new int[] { 1, 2, 3, 4 },
                 WireSectionCursor.pack(blockValues, 4));
+        // The line's own native biome shape (NativeSectionShape): the 64 cells as they
+        // are where a section holds one biome per cell, and each cell's biome in all of
+        // its 4x4x4 blocks where it holds one per block. Same cells either way, so every
+        // drift case below asserts what it asserted before, over the line's entry count.
         var biomes = new WireContainer(2, new int[] { 0, 1, 2, 3 },
-                WireSectionCursor.pack(biomeValues, 2));
+                WireSectionCursor.pack(NativeSectionShape.NATIVE_BIOMES.perBlock()
+                        ? SectionBiomes.expandCells(biomeValues) : biomeValues, 2));
         var single = new WireSection(3, 1, 0,
                 new WireContainer(0, new int[] { 5 }, new long[0]),
                 new WireContainer(0, new int[] { 1 }, new long[0]), null, null);
@@ -182,8 +190,8 @@ class CrossRegistrySimulationTest {
             assertEquals(sa.fluidCount(), sb.fluidCount(), at);
             assertArrayEquals(voxelIdentities(sa.blocks(), 4096, blocksA),
                     voxelIdentities(sb.blocks(), 4096, blocksB), at + " blocks");
-            assertArrayEquals(voxelIdentities(sa.biomes(), 64, biomesA),
-                    voxelIdentities(sb.biomes(), 64, biomesB), at + " biomes");
+            assertArrayEquals(voxelIdentities(sa.biomes(), BIOME_ENTRIES, biomesA),
+                    voxelIdentities(sb.biomes(), BIOME_ENTRIES, biomesB), at + " biomes");
         }
     }
 
@@ -262,8 +270,8 @@ class CrossRegistrySimulationTest {
         var b = WireSectionCursor.parse(decoded, Layout.NATIVE);
         String[] srcBlocks = voxelIdentities(a.sections().get(0).blocks(), 4096, BLOCKS_A);
         String[] gotBlocks = voxelIdentities(b.sections().get(0).blocks(), 4096, blocksB);
-        String[] srcBiomes = voxelIdentities(a.sections().get(0).biomes(), 64, BIOMES_A);
-        String[] gotBiomes = voxelIdentities(b.sections().get(0).biomes(), 64, biomesB);
+        String[] srcBiomes = voxelIdentities(a.sections().get(0).biomes(), BIOME_ENTRIES, BIOMES_A);
+        String[] gotBiomes = voxelIdentities(b.sections().get(0).biomes(), BIOME_ENTRIES, biomesB);
         int substituted = 0;
         for (int i = 0; i < 4096; i++) {
             if (srcBlocks[i].equals("xver:deepslate")) {
@@ -274,7 +282,7 @@ class CrossRegistrySimulationTest {
             }
         }
         assertEquals(1024, substituted, "premise: the source actually served the missing block");
-        for (int i = 0; i < 64; i++) {
+        for (int i = 0; i < BIOME_ENTRIES; i++) {
             assertEquals(srcBiomes[i].equals("xver:grove") ? "xver:plains" : srcBiomes[i],
                     gotBiomes[i], "biome voxel " + i);
         }

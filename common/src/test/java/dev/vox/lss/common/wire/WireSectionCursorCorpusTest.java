@@ -102,24 +102,30 @@ class WireSectionCursorCorpusTest {
                 assertEquals(n.fluidCount(), v.fluidCount(), at);
                 assertArrayEquals(n.blockLight(), v.blockLight(), at);
                 assertArrayEquals(n.skyLight(), v.skyLight(), at);
-                assertVoxelsMatch(n.blocks(), v.blocks(), 4096, blockIdentity, v20.dictionary(), at + " blocks");
-                assertVoxelsMatch(n.biomes(), v.biomes(), 64, biomeIdentity, v20.dictionary(), at + " biomes");
+                assertVoxelsMatch(n.blocks(), v.blocks(), 4096, 4096, blockIdentity, v20.dictionary(), at + " blocks");
+                // v20 holds 64 biomes on every line; the native golden holds the line's
+                // own count (NativeSectionShape): 64, or 4096 where a section has one
+                // biome per block, and then a v20 cell is the biome of the block the
+                // reduction reads it at (SectionBiomes.sampleIndex).
+                assertVoxelsMatch(n.biomes(), v.biomes(), NativeSectionShape.NATIVE_BIOME_ENTRIES, 64,
+                        biomeIdentity, v20.dictionary(), at + " biomes");
             }
         }
     }
 
     private static void assertVoxelsMatch(WireSectionCursor.WireContainer nat,
                                           WireSectionCursor.WireContainer v20,
-                                          int entries,
+                                          int nativeEntries, int entries,
                                           java.util.function.IntFunction<String> identity,
                                           List<String> dict, String at) {
         int[] natValues = nat.bits() == 0 ? null
-                : WireSectionCursor.unpack(nat.data(), nat.bits(), entries);
+                : WireSectionCursor.unpack(nat.data(), nat.bits(), nativeEntries);
         int[] v20Values = v20.bits() == 0 ? null
                 : WireSectionCursor.unpack(v20.data(), v20.bits(), entries);
         for (int i = 0; i < entries; i++) {
+            int at0 = nativeEntries == entries ? i : SectionBiomes.sampleIndex(i);
             int natId = natValues == null ? nat.palette()[0]
-                    : (nat.isDirect() ? natValues[i] : nat.palette()[natValues[i]]);
+                    : (nat.isDirect() ? natValues[at0] : nat.palette()[natValues[at0]]);
             int dictIndex = v20Values == null ? v20.palette()[0] : v20.palette()[v20Values[i]];
             assertEquals(identity.apply(natId), dict.get(dictIndex), at + " voxel " + i);
         }

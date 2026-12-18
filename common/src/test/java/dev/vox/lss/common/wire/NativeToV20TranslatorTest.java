@@ -45,6 +45,59 @@ class NativeToV20TranslatorTest {
         return WireSectionCursor.pack(values, bits);
     }
 
+    // ---- the line's NATIVE biome shape (NativeSectionShape) --------------------
+    // A native section holds 64 biomes (one per 4x4x4 cell) up to Minecraft 26.3 and
+    // 4096 (one per block) from 26.4. The fixtures below are written as 64 CELLS and
+    // put into the line's own container by these helpers, so every case asserts on
+    // each line what it asserts on the others. On a per-cell line they are the
+    // containers the cases always built.
+
+    private static final boolean PER_BLOCK_BIOMES = NativeSectionShape.NATIVE_BIOMES.perBlock();
+
+    /** The first width past the line's indexed biome palettes: a native biome
+     *  container this wide holds registry ids directly (4 with 64 entries, 9 with 4096). */
+    private static final int DIRECT_BIOME_BITS = NativeSectionShape.NATIVE_BIOME_PALETTE_MAX_BITS + 1;
+
+    /** 64 cell values as the line's native entries: themselves, or every block of a
+     *  cell holding the cell's value. */
+    private static int[] nativeBiomeValues(int[] cells) {
+        return PER_BLOCK_BIOMES ? SectionBiomes.expandCells(cells) : cells;
+    }
+
+    /**
+     * An indexed native biome container out of 64 cell indices into {@code palette}.
+     * Per cell: as given (the translators ship an indexed per-cell container verbatim,
+     * whatever its palette order). Per block: the container v20 comes back as, since a
+     * per-block container is always re-palettized on the way to v20 (64 samples of
+     * 4096 entries): palette in first-use order, nothing unused, {@code ceillog2}
+     * bits. Any other per-block container round-trips to this one (equal at every
+     * cell, {@code BiomeShapeWireTest}); byte-exactness is this shape's.
+     */
+    private static WireContainer nativeIndexedBiomes(int[] palette, int[] cells) {
+        if (!PER_BLOCK_BIOMES) {
+            int bits = 32 - Integer.numberOfLeadingZeros(palette.length - 1);
+            return new WireContainer(bits, palette, packed(cells, bits));
+        }
+        int[] firstUse = new int[palette.length];
+        java.util.Arrays.fill(firstUse, -1);
+        int[] used = new int[palette.length];
+        int n = 0;
+        int[] remapped = new int[cells.length];
+        for (int i = 0; i < cells.length; i++) {
+            if (firstUse[cells[i]] < 0) {
+                firstUse[cells[i]] = n;
+                used[n++] = palette[cells[i]];
+            }
+            remapped[i] = firstUse[cells[i]];
+        }
+        if (n == 1) {
+            return new WireContainer(0, new int[] { used[0] }, new long[0]);
+        }
+        int bits = 32 - Integer.numberOfLeadingZeros(n - 1);
+        return new WireContainer(bits, java.util.Arrays.copyOf(used, n),
+                packed(SectionBiomes.expandCells(remapped), bits));
+    }
+
     @Test
     void indexedSectionsShipLongsVerbatimWithDictIndexPalettes() {
         var rng = new Random(7);
@@ -110,9 +163,10 @@ class NativeToV20TranslatorTest {
     void directBiomesRepackAtCeillog2IncludingTheSingleValueCollapse() {
         var biomeIds = new int[64];
         for (int i = 0; i < 64; i++) {
-            biomeIds[i] = (i < 32) ? 2 : 13;  // both fit the 4-bit DIRECT width
+            biomeIds[i] = (i < 32) ? 2 : 13;  // both fit the line's DIRECT width
         }
-        var directBiomes = new WireContainer(4, null, packed(biomeIds, 4));
+        var directBiomes = new WireContainer(DIRECT_BIOME_BITS, null,
+                packed(nativeBiomeValues(biomeIds), DIRECT_BIOME_BITS));
         var single = new WireContainer(0, new int[] { 9 }, new long[0]);
         byte[] v20 = NativeToV20Translator.translate(
                 nativeBody(new WireSection(0, 1, 0, single, directBiomes, null, null)),
@@ -125,7 +179,8 @@ class NativeToV20TranslatorTest {
         }
 
         // All-one-id DIRECT collapses to a single-value container (bits 0, no data).
-        var uniform = new WireContainer(4, null, packed(new int[64], 4)); // all id 0
+        var uniform = new WireContainer(DIRECT_BIOME_BITS, null,
+                packed(nativeBiomeValues(new int[64]), DIRECT_BIOME_BITS)); // all id 0
         byte[] v20b = NativeToV20Translator.translate(
                 nativeBody(new WireSection(0, 1, 0, single, uniform, null, null)),
                 BLOCKS, id -> "minecraft:the_void");
@@ -262,7 +317,13 @@ class NativeToV20TranslatorTest {
      * mode of both container types — single-value, indexed at every legal width
      * (blocks 4-8, biomes 1-3), and DIRECT synthesis (blocks &gt;256 distinct ids at
      * the 16-bit registry width, biomes &gt;8 at 7 bits) — must survive
-     * {@code toNative(toV20(x)) == x} BYTE-exact. Byte-exactness (not content
+     * {@code toNative(toV20(x)) == x} BYTE-exact. On a line whose native sections hold
+     * one biome per BLOCK the biome modes are the same 64 cells in that line's
+     * containers ({@link #nativeIndexedBiomes}): more than 8 biomes are then an indexed
+     * 4- to 6-bit container, the widest 64 cells can fill (a per-block DIRECT container
+     * needs more than 256 biomes in one section and cannot come back from v20's 64
+     * cells: {@code BiomeShapeWireTest.expandOfReduceAgreesWithTheOriginalAtEveryCentre}
+     * pins what survives of it). Byte-exactness (not content
      * equality) is the load-bearing strength: the store migration walk pins that a
      * migrated row byte-equals a fresh encode, and the C2 egress charges bandwidth on
      * the translated bytes, so ANY canonicalization drift on well-formed vanilla-shaped
@@ -326,22 +387,26 @@ class NativeToV20TranslatorTest {
                     case 1 -> {
                         int n = 2 + rng.nextInt(7); // [2, 8] -> bits 1..3
                         int[] palette = distinctIds(rng, n, FUZZ_BIOME_REGISTRY_SIZE);
-                        int bits = 32 - Integer.numberOfLeadingZeros(n - 1);
                         int[] values = new int[64];
                         for (int i = 0; i < 64; i++) {
                             values[i] = rng.nextInt(n);
                         }
-                        biomes = new WireContainer(bits, palette, packed(values, bits));
+                        biomes = nativeIndexedBiomes(palette, values);
                         biomeIndexed++;
                     }
                     default -> {
                         int n = 9 + rng.nextInt(56); // [9, 64] distinct -> above the 3-bit threshold
                         int[] ids = distinctIds(rng, n, FUZZ_BIOME_REGISTRY_SIZE);
+                        int[] cells = new int[64];
                         int[] data = new int[64];
                         for (int i = 0; i < 64; i++) {
-                            data[i] = i < n ? ids[i] : ids[rng.nextInt(n)];
+                            cells[i] = i < n ? i : rng.nextInt(n);
+                            data[i] = ids[cells[i]];
                         }
-                        biomes = new WireContainer(7, null, packed(data, 7));
+                        // Per cell: held directly, at the registry's 7 bits. Per block:
+                        // the same cells, indexed (4 to 6 bits; see the method comment).
+                        biomes = PER_BLOCK_BIOMES ? nativeIndexedBiomes(ids, cells)
+                                : new WireContainer(7, null, packed(data, 7));
                         biomeDirect++;
                     }
                 }
@@ -486,21 +551,27 @@ class NativeToV20TranslatorTest {
         // The direct-emit rung's identity pin (review finding 4): for every indexed
         // shape the NBT transcoder can produce — single (bits 0), 4-bit linear with a
         // DUPLICATE palette entry (the air-substitution shape), the 8-bit block /
-        // 3-bit biome boundary one short of the fallback — building the column via
+        // 3-bit biome boundary (8-bit where sections hold a biome per block) one short
+        // of the fallback — building the column via
         // convertIndexed must byte-equal translate() on the equivalent native body.
         var rng = new Random(11);
         int[] fourBit = new int[4096];
         for (int i = 0; i < 4096; i++) fourBit[i] = rng.nextInt(4);
         int[] eightBit = new int[4096];
         for (int i = 0; i < 4096; i++) eightBit[i] = rng.nextInt(256);
-        int[] biome2 = new int[64];
-        for (int i = 0; i < 64; i++) biome2[i] = rng.nextInt(3);
-        int[] biome3 = new int[64];
-        for (int i = 0; i < 64; i++) biome3[i] = rng.nextInt(8);
+        // Biomes over the line's native entry count (64 per-cell, 4096 per-block), the
+        // second at the line's widest indexed palette (3 bits / 8 biomes, 8 bits / 256):
+        // on a per-block line both routes REDUCE the container, and must agree as well.
+        int biomeEntries = NativeSectionShape.NATIVE_BIOME_ENTRIES;
+        int biomeTopBits = NativeSectionShape.NATIVE_BIOME_PALETTE_MAX_BITS;
+        int[] biome2 = new int[biomeEntries];
+        for (int i = 0; i < biomeEntries; i++) biome2[i] = rng.nextInt(3);
+        int[] biome3 = new int[biomeEntries];
+        for (int i = 0; i < biomeEntries; i++) biome3[i] = rng.nextInt(1 << biomeTopBits);
         int[] pal256 = new int[256];
         for (int i = 0; i < 256; i++) pal256[i] = i;
-        int[] biomePal8 = new int[8];
-        for (int i = 0; i < 8; i++) biomePal8[i] = i;
+        int[] biomePal8 = new int[1 << biomeTopBits];
+        for (int i = 0; i < biomePal8.length; i++) biomePal8[i] = i;
         byte[] blockLight = new byte[2048];
         blockLight[7] = 0x5A;
 
@@ -514,7 +585,8 @@ class NativeToV20TranslatorTest {
                         blockLight, null),
                 new WireSection(7, 4096, 12,
                         new WireContainer(8, pal256, packed(eightBit, 8)),
-                        new WireContainer(3, biomePal8, packed(biome3, 3)), null, null));
+                        new WireContainer(biomeTopBits, biomePal8, packed(biome3, biomeTopBits)),
+                        null, null));
 
         byte[] viaTranslate = NativeToV20Translator.translate(
                 nativeBody(shapes.toArray(new WireSection[0])), BLOCKS, BIOMES);
@@ -554,8 +626,9 @@ class NativeToV20TranslatorTest {
         assertThrows(IllegalArgumentException.class, () ->
                 NativeToV20Translator.convertIndexed(9, new int[512], new long[576], true,
                         dict, BLOCKS));
+        // Biomes: one bit past the line's indexed palettes (4 with 64 entries, 9 with 4096).
         assertThrows(IllegalArgumentException.class, () ->
-                NativeToV20Translator.convertIndexed(4, new int[16], new long[32], false,
-                        dict, BIOMES));
+                NativeToV20Translator.convertIndexed(DIRECT_BIOME_BITS,
+                        new int[1 << DIRECT_BIOME_BITS], new long[32], false, dict, BIOMES));
     }
 }
