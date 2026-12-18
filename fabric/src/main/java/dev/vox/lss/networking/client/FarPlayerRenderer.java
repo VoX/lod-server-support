@@ -775,9 +775,6 @@ public final class FarPlayerRenderer {
         return floorLight(dispatcher.getPackedLightCoords(entity, partialTick), fullBright);
     }
 
-    /** Fold (e): the lift for {@link LiftedSubmitCollector} — about five 24-bit depth steps at
-     *  CAMERA distance {@code d} (the depth buffer's basis — freecam/replay), floored where steps
-     *  are tiny and capped where the far plane is near. */
     /** The render type a lifted armor model is drawn with: the face-culling twin of the one the
      *  armor layer asked for, where there is one (plain armor; trims and anything else keep
      *  theirs). Unlifted, the request stands: nothing has moved, and vanilla's way is right. */
@@ -785,6 +782,9 @@ public final class FarPlayerRenderer {
         return lifted ? culledShells.getOrDefault(requested, requested) : requested;
     }
 
+    /** Fold (e): the lift for {@link LiftedSubmitCollector} — about five 24-bit depth steps at
+     *  CAMERA distance {@code d} (the depth buffer's basis — freecam/replay), floored where steps
+     *  are tiny and capped where the far plane is near. */
     private static float armorLiftBlocks(double distance) {
         return (float) Math.clamp(distance * distance * 6e-6, 0.02, 4.0);
     }
