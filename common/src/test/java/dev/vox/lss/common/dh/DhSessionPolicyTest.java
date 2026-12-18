@@ -72,6 +72,28 @@ class DhSessionPolicyTest {
         assertFalse(p.due(tile,Long.MAX_VALUE),"Movement cannot reset exhausted rejection retries");
         p.clearReceipts();assertTrue(p.due(tile,700));
     }
+    @Test void aTileDescribedInPartIsFrontierWorkForGenerationAndHoldsNoSnapshot() {
+        var p=new DhSessionPolicy();var tile=new DhPosition(6,3,0);
+        // A whole snapshot, revalidated on load; the server then describes only part of the tile.
+        assertTrue(p.accepted(tile,0xffff,0xffff,12,10));p.revalidate(tile,20);assertEquals(12,p.syncTimestamp(tile));
+        p.describedInPart(tile,30,true);
+        assertFalse(p.hasSnapshot(tile));assertEquals(0,p.syncTimestamp(tile),"part of the tile is newer: the next request asks for full data");
+        assertTrue(p.generationNeeded(tile));assertEquals(0,p.acquisitionPriority(tile),"frontier work, not a retry behind every untouched tile");
+        assertFalse(p.due(tile,2_000_000_029L));assertTrue(p.due(tile,2_000_000_030L));
+        assertFalse(p.retryExhausted(tile));assertFalse(p.parked(tile));
+    }
+    @Test void aTileDescribedInPartParksWhileGenerationIsOutOfReachAndKeepsItsStrikes() {
+        var p=new DhSessionPolicy();var tile=new DhPosition(6,20,0);
+        p.describedInPart(tile,0,false);
+        assertFalse(p.due(tile,Long.MAX_VALUE));assertTrue(p.parked(tile),"missing work, shown as such");
+        p.reconcileGeneration(tile,false,100);assertFalse(p.due(tile,Long.MAX_VALUE));
+        p.reconcileGeneration(tile,true,200);assertTrue(p.due(tile,200));assertTrue(p.generationNeeded(tile));
+        assertEquals(0,p.acquisitionPriority(tile));
+        // Strikes from real failures are not forgiven by a later partial answer.
+        for(int i=0;i<DhSessionPolicy.MAX_REJECTED_ATTEMPTS-1;i++)p.cooldown(tile,300);
+        p.describedInPart(tile,400,true);assertEquals(1,p.acquisitionPriority(tile));assertFalse(p.retryExhausted(tile));
+        p.cooldown(tile,500);assertTrue(p.retryExhausted(tile));
+    }
     @Test void emptyGenerationRetriesUseTheRejectionBudgetInsteadOfBecomingUntouchedAgain() {
         var p=new DhSessionPolicy();var tile=new DhPosition(6,1,1);
         p.absent(tile,0,true);assertEquals(0,p.acquisitionPriority(tile));
@@ -230,6 +252,32 @@ class DhSessionPolicyTest {
         assertTrue(p.due(tile,1_000+delay),"a later push in the burst keeps the scheduled refetch");
         p.refetchAfterPush(tile,1_000+2*delay);
         assertFalse(p.due(tile,1_000+3*delay-1),"after the refetch time passed, a new push starts a new window");
+    }
+
+    /** What a tile's wait is for: missing terrain, or better terrain. The order of requests rests on it. */
+    @Test void aTileHoldsTerrainFromItsFirstWholeAcceptanceUntilThatKnowledgeIsDropped() {
+        var p=new DhSessionPolicy(); var tile=new DhPosition(6,0,0); long delay=DhSessionPolicy.PUSH_REFETCH_DELAY_NANOS;
+        assertFalse(p.holdsTerrain(tile));
+        p.refetchAfterPush(tile,1_000);
+        assertFalse(p.holdsTerrain(tile),"a live update that reached the tile first wrote a few chunks of it: the rest is missing");
+        p.cooldown(tile,2_000); assertFalse(p.holdsTerrain(tile));
+        p.accepted(tile,1,1,42,3_000); assertTrue(p.holdsTerrain(tile)); assertEquals(3_000,p.acceptedAt(tile));
+        p.refetchAfterPush(tile,4_000); assertTrue(p.holdsTerrain(tile),"a refetch after a live update re-lights what is there");
+        p.cooldown(tile,5_000); assertTrue(p.holdsTerrain(tile),"a failed refresh leaves the old terrain in place");
+        p.defer(tile,6_000); assertTrue(p.holdsTerrain(tile));
+        p.invalidate(tile); assertFalse(p.holdsTerrain(tile));
+    }
+
+    /** The session drops a pushed tile's receipt when it has no clean snapshot; what was known comes back with the refetch. */
+    @Test void aRefetchTakesBackWhatWasKnownBeforeThePushDroppedTheReceipt() {
+        var p=new DhSessionPolicy(); var tile=new DhPosition(6,0,0);
+        p.accepted(tile,1,1,42,3_000); p.refetchAfterPush(tile,4_000);
+        long before=p.acceptedAt(tile); p.invalidate(tile);
+        p.refetchAfterPush(tile,5_000,before);
+        assertTrue(p.holdsTerrain(tile)); assertEquals(3_000,p.acceptedAt(tile)); assertEquals(1,p.acquisitionPriority(tile));
+        var never=new DhPosition(6,1,0);
+        p.refetchAfterPush(never,5_000,p.acceptedAt(never));
+        assertFalse(p.holdsTerrain(never),"nothing was known, nothing comes back");
     }
 
 }
