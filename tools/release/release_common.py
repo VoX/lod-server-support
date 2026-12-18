@@ -105,6 +105,11 @@ def release_lines(version, repo=REPO_ROOT, only=None):
     """[(line, tag)] for every line that has a local tag for this version, oldest first and the
     reference line (the one GitHub marks Latest) last. `only` restricts the set."""
     lines, reference = known_lines(repo)
+    unknown = sorted(set(only or ()) - set(lines), key=line_key)
+    if unknown:
+        # A line asked for by name and skipped in silence is a release that looks complete
+        # and is not: the tag chain, the VSS publish and the CurseForge upload all ask here.
+        raise SystemExit('unknown line(s) ' + ', '.join(unknown) + ': config/lines/lines.json lists ' + ', '.join(lines))
     rows = []
     for line in lines:
         if only and line not in only:
