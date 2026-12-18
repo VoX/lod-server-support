@@ -30,6 +30,11 @@ import java.util.function.ToIntFunction;
  *     fields; a client whose section shape wants different counts recomputes locally
  *     — §2.1).</li>
  * <li>A clear column ({0,0}) translates to the native clear ({0}).</li>
+ * <li>Where the native section holds PER-BLOCK biomes ({@link BiomeShape#PER_BLOCK}),
+ *     v20's 64 cells are EXPANDED: every block takes its cell's biome
+ *     ({@link SectionBiomes#cellOf}), indexed at {@code ceillog2(size)} bits (64 cells
+ *     never need more than 6 of that shape's 8). Never verbatim: the longs of 64
+ *     entries are not the longs of 4096. A single-value container stays one.</li>
  * </ul>
  */
 public final class V20ToNativeTranslator {
@@ -50,6 +55,19 @@ public final class V20ToNativeTranslator {
                                    ToIntFunction<String> blockIdResolver,
                                    ToIntFunction<String> biomeIdResolver,
                                    int blockRegistrySize, int biomeRegistrySize) {
+        return translate(v20Body, blockIdResolver, biomeIdResolver, blockRegistrySize,
+                biomeRegistrySize, NativeSectionShape.NATIVE_BIOMES);
+    }
+
+    /**
+     * {@link #translate(byte[], ToIntFunction, ToIntFunction, int, int)} to a native
+     * layout whose biome containers have the given shape instead of the line's own.
+     */
+    public static byte[] translate(byte[] v20Body,
+                                   ToIntFunction<String> blockIdResolver,
+                                   ToIntFunction<String> biomeIdResolver,
+                                   int blockRegistrySize, int biomeRegistrySize,
+                                   BiomeShape nativeBiomes) {
         var column = WireSectionCursor.parse(v20Body, WireSectionCursor.Layout.V20);
         // Resolve the dictionary ONCE; every palette entry is a lookup by index.
         var dict = column.dictionary();
@@ -61,22 +79,25 @@ public final class V20ToNativeTranslator {
         var sections = new ArrayList<WireSectionCursor.WireSection>(column.sections().size());
         for (var s : column.sections()) {
             var blocks = convert(s.blocks(), WireSectionCursor.BLOCK_ENTRIES, true,
-                    dict, blockIdFor, blockIdResolver, blockRegistrySize);
-            var biomes = convert(s.biomes(), WireSectionCursor.BIOME_ENTRIES, false,
-                    dict, biomeIdFor, biomeIdResolver, biomeRegistrySize);
+                    dict, blockIdFor, blockIdResolver, blockRegistrySize,
+                    WireSectionCursor.NATIVE_BLOCK_PALETTE_MAX_BITS, false);
+            var biomes = convert(s.biomes(), WireSectionCursor.V20_BIOME_ENTRIES, false,
+                    dict, biomeIdFor, biomeIdResolver, biomeRegistrySize,
+                    nativeBiomes.maxIndexedBits(), nativeBiomes.perBlock());
             sections.add(new WireSectionCursor.WireSection(s.sectionY(), s.nonEmptyBlockCount(),
                     s.fluidCount(), blocks, biomes, s.blockLight(), s.skyLight()));
         }
         return WireSectionCursor.emit(
                 new WireSectionCursor.WireColumn(java.util.List.of(), sections),
-                WireSectionCursor.Layout.NATIVE);
+                WireSectionCursor.Layout.NATIVE, nativeBiomes);
     }
 
     private static WireSectionCursor.WireContainer convert(WireSectionCursor.WireContainer c,
                                                            int entries, boolean isBlocks,
                                                            java.util.List<String> dict,
                                                            int[] memo, ToIntFunction<String> resolver,
-                                                           int registrySize) {
+                                                           int registrySize,
+                                                           int paletteThreshold, boolean expand) {
         // Resolve this container's palette of dict indices to native ids (memoized).
         int[] resolved = new int[c.palette().length];
         for (int i = 0; i < resolved.length; i++) {
@@ -116,13 +137,10 @@ public final class V20ToNativeTranslator {
             collapsedOf[i] = at;
         }
         int n = distinct.size();
-        int paletteThreshold = isBlocks
-                ? WireSectionCursor.NATIVE_BLOCK_PALETTE_MAX_BITS
-                : WireSectionCursor.NATIVE_BIOME_PALETTE_MAX_BITS;
         boolean collapsed = n != resolved.length;
         int nativeBits = nativeIndexedBits(n, isBlocks);
 
-        if (!collapsed && c.bits() <= paletteThreshold && nativeBits == c.bits()) {
+        if (!expand && !collapsed && c.bits() <= paletteThreshold && nativeBits == c.bits()) {
             // Vanilla-shaped and unchanged: palette values rewritten, longs verbatim.
             return new WireSectionCursor.WireContainer(c.bits(), resolved, c.data());
         }
@@ -144,6 +162,10 @@ public final class V20ToNativeTranslator {
             return new WireSectionCursor.WireContainer(0,
                     new int[] { distinct.get(0) }, new long[0]);
         }
+        if (expand) {
+            // Per-block native biomes: one v20 cell fills its 4x4x4 blocks.
+            remapped = SectionBiomes.expandCells(remapped);
+        }
         if (nativeBits <= paletteThreshold) {
             int[] palette = new int[n];
             for (int i = 0; i < n; i++) {
@@ -155,8 +177,8 @@ public final class V20ToNativeTranslator {
         // Native DIRECT at the receiving registry's width: data holds ids directly.
         int directBits = Math.max(paletteThreshold + 1,
                 32 - Integer.numberOfLeadingZeros(Math.max(1, registrySize - 1)));
-        int[] ids = new int[entries];
-        for (int i = 0; i < entries; i++) {
+        int[] ids = new int[remapped.length];
+        for (int i = 0; i < ids.length; i++) {
             ids[i] = distinct.get(remapped[i]);
         }
         return new WireSectionCursor.WireContainer(directBits, null,
@@ -164,8 +186,9 @@ public final class V20ToNativeTranslator {
     }
 
     /** Vanilla's indexed width for a palette of {@code n}: blocks {@code max(4, ceillog2)}
-     *  (up to 8), biomes {@code ceillog2} (up to 3); above the threshold the caller goes
-     *  DIRECT. n==1 is handled as single-value before this. */
+     *  (up to 8), biomes {@code ceillog2} (up to the native shape's threshold: 3 for 64
+     *  entries, 8 for 4096); above the threshold the caller goes DIRECT. n==1 is handled
+     *  as single-value before this. */
     private static int nativeIndexedBits(int n, boolean isBlocks) {
         int ceillog2 = n <= 1 ? 0 : 32 - Integer.numberOfLeadingZeros(n - 1);
         return isBlocks ? Math.max(4, ceillog2) : ceillog2;
