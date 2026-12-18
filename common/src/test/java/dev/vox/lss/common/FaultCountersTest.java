@@ -20,6 +20,18 @@ class FaultCountersTest {
         assertEquals("", this.counters.diagLine());
     }
 
+    /** The test seam for suites that make production code record into the process-wide
+     *  registry: a forgotten site is off the line, and the others stay. */
+    @Test
+    void aForgottenSiteIsOffTheDiagnosticsLine() {
+        this.counters.record(FaultCounters.Site.BIOME_SHAPE, "a layout nobody knows");
+        this.counters.record(FaultCounters.Site.STORE_MAINTENANCE, "kept");
+        assertEquals("Recovered errors: store.maintenance=1 biome.shape=1", this.counters.diagLine());
+        this.counters.forgetForTest(FaultCounters.Site.BIOME_SHAPE);
+        assertEquals(0, this.counters.count(FaultCounters.Site.BIOME_SHAPE));
+        assertEquals("Recovered errors: store.maintenance=1", this.counters.diagLine());
+    }
+
     @Test
     void everySurvivedFailureIsCountedUnderItsSite() {
         this.counters.record(FaultCounters.Site.STORE_MAINTENANCE, new IllegalStateException("disk full"));
