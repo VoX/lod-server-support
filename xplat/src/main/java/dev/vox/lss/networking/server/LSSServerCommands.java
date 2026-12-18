@@ -94,8 +94,20 @@ public class LSSServerCommands {
         return com.mojang.brigadier.Command.SINGLE_SUCCESS;
     }
 
+    /**
+     * The command's gate as the game's own kind of requirement, a permission check, and
+     * not a bare predicate. From Minecraft 26.4 a command tree is converted for parsing
+     * and for suggestions ({@code CommandBox.convertNodePermissionCheck}), and a node whose
+     * requirement is anything but a {@code PermissionProviderCheck} stops the server at
+     * start ("Unsupported predicate"). Up to 26.3 this is the same test the lambda made:
+     * {@code source.permissions().hasPermission(COMMANDS_GAMEMASTER)}.
+     */
+    private static final net.minecraft.server.permissions.PermissionProviderCheck<CommandSourceStack> GAMEMASTER =
+            Commands.hasPermission(new net.minecraft.server.permissions.PermissionCheck.Require(
+                    Permissions.COMMANDS_GAMEMASTER));
+
     private static boolean permissionLevelAllows(CommandSourceStack source) {
-        return source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
+        return GAMEMASTER.test(source);
     }
 
     /** Whether {@code player} may run this command (the settings-problem chat line's audience). */
@@ -117,7 +129,7 @@ public class LSSServerCommands {
     public static void register(com.mojang.brigadier.CommandDispatcher<CommandSourceStack> dispatcher) {
             dispatcher.register(
                     Commands.literal(Brand.serverCommand())
-                            .requires(LSSServerCommands::permissionLevelAllows)
+                            .requires(GAMEMASTER)
                             // Bare root = help (v0.11.0 stage C; a bare /lsslod used to
                             // be a Brigadier parse error). Review-verified safe: the
                             // .requires gate sits on THIS root literal, so a

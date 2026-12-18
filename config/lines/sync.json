@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "reference_commit": "85d2f90abc60d41aa7b3f943c8d8a626afbe1a99",
+  "reference_commit": "26aef3a64a840ab2c00db39a798d29f9d12eec25",
   "adapted": [
     ".github/line.env",
     ".github/workflows/build.yml",
@@ -104,7 +104,11 @@
     "xplat/src/main/java/dev/vox/lss/networking/server/NbtSectionSerializer.java"
   ],
   "absent": [
+    "fabric/src/test/java/dev/vox/lss/networking/server/UpgradedChunkTest.java",
     "fabric/src/test/java/dev/vox/lss/networking/server/XrayMaskTimingTool.java",
+    "fabric/src/test/resources/upgraded-chunks/*",
+    "paper/src/test/java/dev/vox/lss/paper/UpgradedChunkTest.java",
+    "paper/src/test/resources/upgraded-chunks/*",
     "tools/realstack/*"
   ]
 }
