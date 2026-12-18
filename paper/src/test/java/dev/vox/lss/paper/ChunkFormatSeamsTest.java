@@ -246,6 +246,69 @@ class ChunkFormatSeamsTest {
         // served and unserved; ChunkStatusNbt has the rule.
     }
 
+    /** What 26.4's chunk fix adds to a chunk it leaves waiting for a biome rerun. */
+    private static CompoundTag retrogen(String target, String... rerun) {
+        var tag = new CompoundTag();
+        tag.putString("target_status", target);
+        var list = new ListTag();
+        for (String status : rerun) list.add(StringTag.valueOf(status));
+        tag.put("statuses_to_rerun", list);
+        return tag;
+    }
+
+    /**
+     * The state 26.4's chunk fix leaves a finished chunk in, built by hand in this line's
+     * own blocks: status {@code noise_biomes}, a {@code retrogen} entry that targets full
+     * and re-runs only the biomes, and each section's biomes under {@code noise_biomes}
+     * in the 64-entry layout. It is served as the bytes of its twin that says full and
+     * holds the same cells under {@code biomes}, and it is not served when any part of
+     * that state differs. {@code UpgradedChunkTest} holds the same rule to real chunks of
+     * an upgraded world, which only a game at least as new as the one that saved them can
+     * decode; this case runs on every line.
+     */
+    @Test
+    void aChunkWaitingOnlyForItsBiomesIsServedAsItsFinishedTwin() {
+        var names = BIOMES.subList(0, 3);
+        int[] cells = new int[64];
+        for (int i = 0; i < 64; i++) cells[i] = (i * 7 + i / 5) % 3;
+        java.util.function.Supplier<CompoundTag> waitingSection = () -> {
+            var section = section(0, null);
+            section.put("noise_biomes", biomes(names, cells));
+            return section;
+        };
+        for (boolean transcode : new boolean[] {true, false}) {
+            byte[] twin = serve(fullChunk(section(0, biomes(names, cells))), transcode);
+            assertNotNull(twin, "premise: the finished twin is served");
+            assertFalse(Arrays.equals(twin, serve(fullChunk(section(0, paletteOnly(List.of(PLAINS)))), transcode)),
+                    "premise: its biomes are not the default");
+
+            var waiting = chunk("status", "minecraft:noise_biomes", waitingSection.get());
+            waiting.put("retrogen", retrogen("minecraft:full", "minecraft:biomes"));
+            assertArrayEquals(twin, serve(waiting, transcode), "served as its finished twin (transcode " + transcode + ")");
+
+            // At this status a biomes tag is the game's placeholder: it is not read.
+            var withPlaceholder = chunk("status", "minecraft:noise_biomes", waitingSection.get());
+            withPlaceholder.put("retrogen", retrogen("minecraft:full", "minecraft:biomes"));
+            ((CompoundTag) withPlaceholder.getList("sections").orElseThrow().get(0)).put("biomes", paletteOnly(List.of(PLAINS)));
+            assertArrayEquals(twin, serve(withPlaceholder, transcode), "the placeholder under biomes is not read");
+
+            // Anything else at noise_biomes is a chunk still being made.
+            assertNull(serve(chunk("status", "minecraft:noise_biomes", waitingSection.get()), transcode), "no retrogen entry");
+            for (var other : List.of(retrogen("minecraft:light", "minecraft:biomes"),
+                    retrogen("minecraft:full", "minecraft:biomes", "minecraft:features"),
+                    retrogen("minecraft:full"))) {
+                var notFinished = chunk("status", "minecraft:noise_biomes", waitingSection.get());
+                notFinished.put("retrogen", other);
+                assertNull(serve(notFinished, transcode), "not the state the fix leaves a finished chunk in: " + other);
+            }
+            var belowZero = chunk("status", "minecraft:noise_biomes", waitingSection.get());
+            var entry = retrogen("minecraft:full", "minecraft:biomes");
+            entry.putBoolean("has_below_zero_retrogen", true);
+            belowZero.put("retrogen", entry);
+            assertNull(serve(belowZero, transcode), "terrain below zero is still to be made");
+        }
+    }
+
     @Test
     void theLinesOwnSpellingDecidesWhereAChunkHoldsBoth() {
         // No Minecraft writes both. A chunk that holds both was written by this line's
