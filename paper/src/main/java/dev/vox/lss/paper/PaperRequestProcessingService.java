@@ -551,6 +551,9 @@ public class PaperRequestProcessingService {
     public PaperRequestProcessingService(MinecraftServer server, Plugin plugin, PaperConfig config) {
         this(server, config, productionWiring(server, plugin, config));
         this.plugin = plugin;
+        // As on the other platforms: a flag that changed the share's limits is confirmed at start.
+        String shareLine = this.loadedShare.settingsLineOrNull();
+        if (shareLine != null) LSSLogger.info(shareLine);
         if (plugin instanceof LSSPaperPlugin lss) {
             // The grant sweep's re-offer: the stored handshake replays through the
             // plugin's PRODUCTION receiver body — full ladder, real gate, deferred reply.
