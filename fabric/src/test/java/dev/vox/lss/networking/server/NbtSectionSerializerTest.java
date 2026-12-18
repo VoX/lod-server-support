@@ -1837,6 +1837,122 @@ class NbtSectionSerializerTest {
                 "the above-cutoff ore stays real (height gate)");
     }
 
+    /**
+     * A masked column from disk leads each rebuilt section with counts the mask made
+     * itself: the serve paths build no section, whose constructor would count the blocks
+     * and the fluids. The column must be, byte for byte, what sections built of the same
+     * masked states write (their constructor counts), and each header must be the count
+     * of the cells that follow it. The sections are the shapes where a count goes wrong
+     * if it is the source's, adjusted: a hidden block that holds water, a replacement that
+     * is a fluid, a cutoff through the section; and two the mask leaves alone.
+     */
+    @Test
+    void maskedColumnLeadsEachSectionWithTheCountsOfItsMaskedStates() {
+        var stone = Blocks.STONE.defaultBlockState();
+        var water = Blocks.WATER.defaultBlockState();
+        var ore = Blocks.DIAMOND_ORE.defaultBlockState();
+        var wetChest = Blocks.CHEST.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true);
+        var mask = XrayMaskFilter.MaskSet.resolve(List.of("chest", "diamond_ore"), 56);
+        var kind = dev.vox.lss.common.XrayMaskPolicy.FallbackKind.OVERWORLD;
+        var entry = new XrayMaskManager.MaskEntry(mask, kind, "test");
+
+        var bySectionY = new java.util.LinkedHashMap<Integer, net.minecraft.world.level.chunk.PalettedContainer<
+                net.minecraft.world.level.block.state.BlockState>>();
+        for (int sectionY : new int[] {-1, 0, 1, 2, 3, 4}) {
+            var states = FACTORY.createForBlockStates();
+            for (int i = 0; i < 4096; i++) {
+                var state = switch (sectionY) {
+                    // Stone with waterlogged chests, a layer of water and one of air.
+                    case -1 -> i % 37 == 0 ? wetChest : i >= 15 << 8 ? Blocks.AIR.defaultBlockState()
+                            : i >= 14 << 8 ? water : stone;
+                    // Water with ores: the replacement is water.
+                    case 0 -> i % 9 == 0 ? ore : i % 50 == 1 ? stone : water;
+                    // Stone with ores.
+                    case 1 -> i % 31 == 0 ? ore : stone;
+                    // Nothing hidden: left alone.
+                    case 2 -> i % 5 == 0 ? water : stone;
+                    // y 48..63 under a cutoff of 56: ores and waterlogged chests on both sides.
+                    case 3 -> i % 11 == 0 ? ore : i % 13 == 0 ? wetChest : i % 7 == 0 ? water : stone;
+                    // Above the cutoff: left alone, ores and all.
+                    default -> i % 11 == 0 ? ore : i % 13 == 0 ? wetChest : stone;
+                };
+                states.set(i & 15, i >> 8, (i >> 4) & 15, state);
+            }
+            bySectionY.put(sectionY, states);
+        }
+        var sectionTags = new ArrayList<CompoundTag>();
+        bySectionY.forEach((sectionY, states) -> sectionTags.add(sectionFrom(sectionY, states, FACTORY.createForBiomes())));
+        var chunk = chunkNbt("minecraft:full", sectionTags.toArray(new CompoundTag[0]));
+
+        // The same column out of built sections. A section the mask leaves alone is
+        // written as read from disk, so its states take that way here too.
+        var expected = new FriendlyByteBuf(Unpooled.buffer());
+        byte[] expectedWire;
+        int rebuilt = 0;
+        try {
+            expected.writeVarInt(bySectionY.size());
+            for (var e : bySectionY.entrySet()) {
+                var codec = FACTORY.blockStatesContainerCodec();
+                var states = codec.parse(NbtOps.INSTANCE, codec.encodeStart(NbtOps.INSTANCE, e.getValue()).getOrThrow())
+                        .getOrThrow();
+                var section = new LevelChunkSection(states, FACTORY.createForBiomes());
+                var masked = XrayMaskFilter.mask(section, e.getKey(), mask, kind, FACTORY);
+                if (masked != section) rebuilt++;
+                expected.writeByte(e.getKey());
+                masked.write(expected);
+                expected.writeBoolean(false);
+                expected.writeBoolean(false);
+            }
+            expectedWire = new byte[expected.readableBytes()];
+            expected.readBytes(expectedWire);
+        } finally {
+            expected.release();
+        }
+        assertEquals(4, rebuilt, "premise: the mask rebuilds four of the six sections");
+
+        for (boolean transcode : new boolean[] {true, false}) {
+            byte[] actual = NbtSectionSerializer.serializeChunkNbt(chunk, REGISTRY_ACCESS, entry,
+                    Integer.MIN_VALUE, Integer.MAX_VALUE, transcode);
+            assertArrayEquals(NbtSectionSerializer.toV20(expectedWire, REGISTRY_ACCESS), actual,
+                    "the masked column (transcode " + transcode + ")");
+            for (var decoded : decode(actual)) {
+                int nonEmpty = 0, fluid = 0;
+                for (int i = 0; i < 4096; i++) {
+                    var state = decoded.section().getBlockState(i & 15, i >> 8, (i >> 4) & 15);
+                    if (state.isAir()) continue;
+                    nonEmpty++;
+                    if (!state.getFluidState().isEmpty()) fluid++;
+                }
+                var header = new FriendlyByteBuf(Unpooled.buffer());
+                try {
+                    decoded.section().write(header);
+                    // 1.21.11 line: one count short leads a section, holding this family's fold of the
+                    // two counts (NativeSectionShape); the two-short form is main's.
+                    assertEquals(1, dev.vox.lss.common.wire.NativeSectionShape.NATIVE_COUNT_SHORTS);
+                    assertEquals(dev.vox.lss.common.wire.NativeSectionShape.foldedCountFabricFamily(nonEmpty, fluid), header.readShort(),
+                            "section " + decoded.y() + ": the count in the header (" + nonEmpty + " blocks, " + fluid + " fluids)");
+                } finally {
+                    header.release();
+                }
+                if (decoded.y() < 3) {
+                    assertEquals(0, countHidden(decoded.section(), mask, 16), "section " + decoded.y() + " is masked");
+                }
+                if (decoded.y() == 3) {
+                    assertEquals(0, countHidden(decoded.section(), mask, 8), "under the cutoff, section 3 is masked");
+                    assertTrue(countHidden(decoded.section(), mask, 16) > 0, "above it, section 3 is not");
+                }
+            }
+        }
+    }
+
+    private static int countHidden(LevelChunkSection section, XrayMaskFilter.MaskSet mask, int layers) {
+        int hidden = 0;
+        for (int i = 0; i < layers << 8; i++) {
+            if (mask.contains(section.getBlockState(i & 15, i >> 8, (i >> 4) & 15))) hidden++;
+        }
+        return hidden;
+    }
+
     /** The exact pre-size must never fall back to the copy path — a mismatch means
      *  {@code getSerializedSize} drifted from {@code write} and the zero-copy steal died. */
     @Test
