@@ -143,7 +143,7 @@ class FarPlayerRenderSourceContractTest {
         // Fold (e): armor/held items are depth-lifted — on this line's deferred-submit pipeline
         // through the wrapping submit collector, which scales every non-skin submit's POSE
         // toward the camera (the skin's own type passes through with the original pose); the
-        // overlay layers are distance-gated. Mounts are submitted through the bare collector.
+        // overlay layers are distance-gated. Mounts are lifted only under riders in full armor.
         // A lifted shell is drawn without its far side (2026-12-13: a far player in a helmet
         // had no face from about 220 blocks out, because the helmet's far wall was pulled in
         // front of it). The twin is the same texture with face culling, the swap happens only
@@ -158,7 +158,7 @@ class FarPlayerRenderSourceContractTest {
                 tree + ": the proxy draw must go through the lifting submit collector");
         // Wings and held things are no shells: they are lifted only on the camera's side of the
         // body and drawn a step further behind it; what is worn on the head stays a shell; a
-        // mount is lifted as far as its rider's leggings; a boat's rider sits along the boat
+        // mount is lifted only under riders in full armor; a boat's rider sits along the boat
         // (2026-12-13, the far-player visual pass: wings covered a far player who faced the
         // camera, a block held behind the body was drawn across it, leg armor showed through
         // the side of a boat, and a rider who looked aside sat twisted in the boat). The
