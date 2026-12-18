@@ -16,6 +16,8 @@ import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.util.datafix.DataFixTypes;
+import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.level.biome.Biome;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -221,6 +223,36 @@ class UpgradedChunkTest {
             compared++;
         }
         assertTrue(compared >= 8, "sections compared: " + compared);
+    }
+
+    @Test
+    void whateverThisMinecraftsOwnChunkFixDoesToAChunkItIsServedAsBefore() throws IOException {
+        // The fixtures are files; this is the game. Its own DataFixer, in this JVM, takes
+        // the chunk 26.3 saved to this Minecraft's version: nothing happens where this
+        // Minecraft is 26.3, and from 26.4 the fix leaves the chunk waiting at
+        // noise_biomes. Either way the chunk is terrain that is there, and it is served
+        // as the very column it was.
+        int current = SharedConstants.getCurrentVersion().dataVersion().version();
+        var before = load(SAVED_BY_26_3);
+        int savedBy = before.getIntOr("DataVersion", -1);
+        assertEquals(5023, savedBy, "premise: the fixture's data version (26.3)");
+        var fixed = DataFixTypes.CHUNK.update(DataFixers.getDataFixer(), load(SAVED_BY_26_3), savedBy, current);
+        for (boolean transcode : new boolean[] {true, false}) {
+            byte[] was = serve(before, transcode);
+            assertNotNull(was);
+            assertArrayEquals(was, serve(fixed, transcode),
+                    "the chunk as this Minecraft's own fix leaves it (data version " + current
+                            + ", status " + fixed.getStringOr("status", fixed.getStringOr("Status", "?"))
+                            + ") is the column it was (transcode " + transcode + ")");
+        }
+        // And on the Minecraft that made the upgraded fixture, the fixer's result IS that
+        // fixture: the file is what the game writes, not a one-off of one world.
+        var kept = load(FORCEUPGRADED);
+        if (current == kept.getIntOr("DataVersion", -1)) {
+            assertEquals(kept.get("status"), fixed.get("status"));
+            assertEquals(kept.get("retrogen"), fixed.get("retrogen"));
+            assertEquals(kept.get("sections"), fixed.get("sections"));
+        }
     }
 
     // ---- and nothing else at that status is ---------------------------------------------
