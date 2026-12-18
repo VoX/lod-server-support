@@ -1,25 +1,24 @@
 {
   "schema_version": 1,
   "facts": {
-    "line": "26.3",
+    "line": "26.4",
     "targets": {
-      "fabric": "26.3",
-      "paper": "26.3",
-      "neoforge": "26.3",
-      "sponge": "26.3"
+      "fabric": "26.4",
+      "paper": "26.4",
+      "neoforge": "26.4",
+      "sponge": "26.4"
     },
     "java": 25,
     "common_java": 21,
     "mapping": "official",
-    "neoforge_shipping": true,
+    "neoforge_shipping": false,
     "neoforge_renderer": "unsupported",
     "paper_loaders": [
       "paper",
-      "purpur",
-      "folia"
+      "purpur"
     ],
     "fabric_client_gametests": true,
-    "sponge_shipping": true
+    "sponge_shipping": false
   },
   "support_tier": "full",
   "capability_states": [
@@ -29,8 +28,9 @@
     "unknown"
   ],
   "notes": [
-    "Folia remains experimental where present.",
-    "Sponge (SpongeVanilla server plugin) is experimental and ships from this line only."
+    "Folia has no 26.4 build: this line ships Paper and Purpur only.",
+    "NeoForge 26.4 is beta upstream: the module builds here and does not ship.",
+    "Sponge builds here but ships from main (26.3) only since 0.22.0."
   ],
-  "role": "reference"
+  "role": "follower"
 }
