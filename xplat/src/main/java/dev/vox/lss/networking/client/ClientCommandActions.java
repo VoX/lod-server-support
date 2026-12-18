@@ -361,12 +361,17 @@ public final class ClientCommandActions {
     public static boolean commandListHas(String name) {
         var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
         if (connection == null) return false;
-        // LINE FLAVOR (26.4): the list is a SuggestionBox (getCommands() is gone), and a
-        // box keeps its dispatcher to itself. A parse of nothing hands out the tree's
-        // root without touching it.
-        var root = connection.commandSuggestions().parse("", connection.getSuggestionsProvider())
-                .parseResults().getContext().getRootNode();
-        return root.getChild(name) != null;
+        // LINE FLAVOR (26.4): the list is a SuggestionBox (getCommands() is gone).
+        return rootOf(connection.commandSuggestions(), connection.getSuggestionsProvider())
+                .getChild(name) != null;
+    }
+
+    /** LINE FLAVOR (26.4): the root of the command tree a SuggestionBox holds. A box keeps
+     *  its dispatcher to itself; a parse of nothing consumes no node and hands out the
+     *  tree's root ({@code ClientCommandListRootTest} holds that to the game's class). */
+    static com.mojang.brigadier.tree.CommandNode<net.minecraft.commands.suggestions.SuggestionContext> rootOf(
+            net.minecraft.commands.SuggestionBox box, net.minecraft.commands.suggestions.SuggestionContext context) {
+        return box.parse("", context).parseResults().getContext().getRootNode();
     }
 
     /** The identity of the server's command list this client holds now; null when not connected. */

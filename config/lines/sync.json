@@ -22,6 +22,7 @@
     "fabric/src/test/java/dev/vox/lss/compat/JourneyMapSnapshotEncoderTest.java",
     "fabric/src/test/java/dev/vox/lss/compat/XaeroLoadPixelParityTest.java",
     "fabric/src/test/java/dev/vox/lss/compat/XaeroTileExtractorTest.java",
+    "fabric/src/test/java/dev/vox/lss/networking/client/ClientCommandListRootTest.java",
     "fabric/src/test/java/dev/vox/lss/networking/client/DhClientSessionTest.java",
     "fabric/src/test/java/dev/vox/lss/networking/client/LightlessChunkDeliveryTest.java",
     "fabric/src/test/java/dev/vox/lss/networking/server/NbtSectionSerializerTest.java",
