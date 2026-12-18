@@ -46,6 +46,7 @@ public final class LoadedProbeShare {
     private volatile boolean holding;
     private long reused;
     private long serialized;
+    private long unsaved;
 
     public LoadedProbeShare() {
         this(millisFlag(System.getProperty(TTL_PROPERTY)) * 1_000_000L, mibFlag(System.getProperty(BYTES_PROPERTY)) << 20);
@@ -157,11 +158,23 @@ public final class LoadedProbeShare {
     public synchronized long heldBytes() { return this.heldBytes; }
     public synchronized int size() { return this.entries.size(); }
 
+    /**
+     * Notes whether a chunk that was just serialized had changes its last save does not hold.
+     * Only such a chunk needs its bytes from memory at all (the region file has the rest), so
+     * the count says how much of this work a later change could spare. Where the platform does
+     * not report it the count stays out of the line.
+     */
+    public synchronized void noteUnsaved(boolean chunkHadUnsavedChanges) {
+        if (chunkHadUnsavedChanges) this.unsaved++;
+        this.unsavedKnown = true;
+    }
+    private boolean unsavedKnown;
+
     /** The diag line, or null while nothing was shared. */
     public String diagLineOrNull() {
-        long shared, fresh;
-        synchronized (this) { shared = this.reused; fresh = this.serialized; }
+        long shared, fresh, dirty; boolean known;
+        synchronized (this) { shared = this.reused; fresh = this.serialized; dirty = this.unsaved; known = this.unsavedKnown; }
         if (shared == 0) return null;
-        return "Shared serves: reused=" + shared + ", serialized=" + fresh;
+        return "Shared serves: reused=" + shared + ", serialized=" + fresh + (known ? ", unsaved=" + dirty : "");
     }
 }

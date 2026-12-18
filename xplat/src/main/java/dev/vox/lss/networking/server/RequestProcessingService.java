@@ -2421,6 +2421,7 @@ public class RequestProcessingService {
             if (shared != null) return shared;
             LoadedColumnData fresh = serializer.serialize(l,c,x,z);
             share.offer(dimension, packed, before, fresh, now);
+            if (fresh != null && c != null) share.noteUnsaved(c.isUnsaved());
             return before.bind(fresh);
         }, level, chunk, cx, cz, warnThrottle);
     }

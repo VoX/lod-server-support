@@ -31,6 +31,15 @@ class LoadedProbeShareTest {
         assertEquals("Shared serves: reused=1, serialized=1", share.diagLineOrNull());
     }
 
+    @Test void theLineCountsChunksWithUnsavedChangesOnlyWhereThePlatformReportsThem() {
+        var guard = new LoadedProbeGuard(); var share = new LoadedProbeShare(2 * SECOND, 1 << 20);
+        share.offer(DIM, P, guard.capture(DIM, P, new RequestRegistration()), column(100), 0);
+        share.reuse(DIM, P, guard.capture(DIM, P, new RequestRegistration()), 1);
+        assertEquals("Shared serves: reused=1, serialized=1", share.diagLineOrNull());
+        share.noteUnsaved(false); share.noteUnsaved(true); share.noteUnsaved(true);
+        assertEquals("Shared serves: reused=1, serialized=1, unsaved=2", share.diagLineOrNull());
+    }
+
     @Test void anInvalidationOfThePositionEndsTheEntryAtOnce() {
         var guard = new LoadedProbeGuard(); var share = new LoadedProbeShare(2 * SECOND, 1 << 20);
         share.offer(DIM, P, guard.capture(DIM, P, new RequestRegistration()), column(100), 0);
