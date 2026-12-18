@@ -1416,6 +1416,71 @@ class DhClientSessionTest {
             invoke(s,"retire");assertEquals(0,budget(s).used());
         }
     }
+    /** Sends one live update for the tile (a single chunk column of it) and returns without running any main-thread task. */
+    private void pushOneColumn(Object s,int bufferId,DhPosition tile) throws Exception {
+        capture(codec(s).encode(new DhMessage.Split(bufferId,unbakedChunkPush(tile),true)),System.nanoTime()).receive();
+        capture(codec(s).encode(new DhMessage.PartialUpdate("test-world",bufferId,List.of())),System.nanoTime()).receive();
+    }
+    /** Runs the main-thread tasks of the update one at a time until it has settled, checking after each. */
+    private int stepUntilSettled(Object s,int updates,Runnable afterEachMainTask) throws Exception {
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);int steps=0;
+        while(true) {
+            var task=mainTasks.poll(100,TimeUnit.MILLISECONDS);
+            if(task!=null) {task.run();steps++;afterEachMainTask.run();continue;}
+            if(counter(s,"receivedUpdates")==updates && frameCount(s)==0) {
+                waitWorker(s);
+                if(mainTasks.isEmpty())return steps;
+            }
+            assertTrue(System.nanoTime()<deadline,"the update did not settle");
+        }
+    }
+    /**
+     * A second live update for a tile whose refetch still waits, through the session itself.
+     * Between the main-thread tasks of that update (its admission, its write) a scan can run:
+     * at each of those points the tile must hold a receipt that is not due and still says the
+     * terrain is there. Without one the scan the admission wakes takes the tile for terrain never
+     * asked for and fetches all of it at once, nearest first, and the refetch scheduled after the
+     * write fetches it again.
+     */
+    @Test void aSecondLiveUpdateNeverLeavesTheTileWithoutItsReceipt() throws Exception {
+        try(var bridge=new DeliveryBridge()) {
+            var s=updateSession();var tile=new DhPosition(6,0,0);
+            assertTrue(policy(s).accepted(tile,0xffff,0xffff,42,System.nanoTime()));
+            pushOneColumn(s,4300,tile);
+            stepUntilSettled(s,1,()->{});
+            assertEquals(1,policy(s).acquisitionPriority(tile),"premise: the first update left a refetch waiting");
+            assertTrue(policy(s).holdsTerrain(tile));assertFalse(policy(s).due(tile,System.nanoTime()));
+
+            var seen=new ArrayList<String>();
+            pushOneColumn(s,4301,tile);
+            int steps=stepUntilSettled(s,2,()->{
+                var policy=policy(s);
+                seen.add((policy.contains(tile)?"receipt":"NO RECEIPT")+" priority="+policy.acquisitionPriority(tile)
+                        +(policy.due(tile,System.nanoTime())?" DUE":" waits")+(policy.holdsTerrain(tile)?" holds":" MISSING"));
+            });
+            assertTrue(steps>=2,"premise: the update's admission and its write are separate main-thread tasks, got "+steps);
+            for(String state:seen)assertEquals("receipt priority=1 waits holds",state,"after every main-thread task of the second update: "+seen);
+            assertEquals(2,counter(s,"receivedUpdates"),()->"Update rejected: "+read(s,SESSION,"problem"));
+            assertTrue(policy(s).due(tile,System.nanoTime()+DhSessionPolicy.PUSH_REFETCH_DELAY_NANOS),"and one refetch is still scheduled");
+            invoke(s,"retire");assertEquals(0,budget(s).used());
+        }
+    }
+    /** The same for a tile no request ever reached: it is missing terrain, and it too is asked for once, after the write. */
+    @Test void aLiveUpdateForATileNeverAskedForLeavesItWaitingNotDue() throws Exception {
+        try(var bridge=new DeliveryBridge()) {
+            var s=updateSession();var tile=new DhPosition(6,0,0);
+            assertFalse(policy(s).contains(tile));
+            var seen=new ArrayList<String>();
+            pushOneColumn(s,4300,tile);
+            stepUntilSettled(s,1,()->{
+                var policy=policy(s);
+                seen.add((policy.contains(tile)?"receipt":"NO RECEIPT")+(policy.due(tile,System.nanoTime())?" DUE":" waits")+(policy.holdsTerrain(tile)?" holds":" missing"));
+            });
+            for(String state:seen)assertEquals("receipt waits missing",state,"after every main-thread task of the update: "+seen);
+            assertEquals(1,policy(s).acquisitionPriority(tile));
+            invoke(s,"retire");assertEquals(0,budget(s).used());
+        }
+    }
     /** One chunk column (tile columns x,z 0..15) of AIR over stone, sky light 0 everywhere, stone block light 7. */
     private static byte[] unbakedChunkPush(DhPosition position) throws IOException {
         byte[][] blobs=new byte[8][];var raw=new ByteArrayOutputStream();var points=new DataOutputStream(raw);
