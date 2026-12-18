@@ -280,6 +280,15 @@ public class RequestProcessingService {
     /** The time the server thread may spend on in-memory serves; see the caps above. */
     private volatile ProbeBudget probeBudget = new ProbeBudget();
 
+    /** Loaded chunks serialized in the last moments, for the next player who wants one of them. */
+    private volatile dev.vox.lss.common.processing.LoadedProbeShare loadedShare = new dev.vox.lss.common.processing.LoadedProbeShare();
+
+    /** Test seam. */
+    void setLoadedShare(dev.vox.lss.common.processing.LoadedProbeShare share) { this.loadedShare = share; }
+
+    /** The diag line for shared in-memory serves; null while nothing was shared. */
+    public String sharedServesDiagLineOrNull() { return this.loadedShare.diagLineOrNull(); }
+
     /** Test seam: a budget with its own clock and limits. */
     void setProbeBudget(ProbeBudget budget) {
         this.probeBudget = budget;
@@ -1091,6 +1100,7 @@ public class RequestProcessingService {
         // the mailbox within milliseconds — a declare offered after the probe pass would
         // route its first cycle with zero probe coverage (release-review finding 1).
         tickV16Compat(config);
+        this.loadedShare.expire(System.nanoTime());
         var lifecycle = processPlayerLifecycle(config, generationReady);
 
         if (lifecycle.toRemove != null) {
@@ -2270,6 +2280,7 @@ public class RequestProcessingService {
         // (review P1: the enqueued-only filter left served/answered heads
         // re-serializing for up to a second). Both structures are any-thread safe
         // (pendingByPosition/diskReadDone are single-threaded and stay unconsulted).
+        String dimension = level.dimension().identifier().toString();
         return probeLoaded(batch.requests(), globalBudgetRemaining, this.probeBudget,
                 packed -> (skipPositions != null && skipPositions.contains(packed)) || state.skipProbe(packed),
                 (cx, cz) -> level.getChunkSource().getChunkNow(cx, cz),
@@ -2278,8 +2289,12 @@ public class RequestProcessingService {
                 // would make that save hash equal — silencing the dirty broadcast every OTHER
                 // client holding the old column needs. Only generation serves seed (freshly
                 // generated content cannot be stale-held by anyone).
-                (chunk, cx, cz, packed) -> serializeCapturedProbe(
-                        () -> this.offThreadProcessor.captureLoadedProbe(level.dimension().identifier().toString(), packed, state.registration()), SectionSerializer::serializeColumn,
+                //
+                // What another player was served from this chunk in the last moments is used
+                // again (LoadedProbeShare): the capture is this player's own and is taken first,
+                // as before a serialization.
+                (chunk, cx, cz, packed) -> serializeSharedProbe(this.loadedShare, dimension, packed, System::nanoTime,
+                        () -> this.offThreadProcessor.captureLoadedProbe(dimension, packed, state.registration()), SectionSerializer::serializeColumn,
                         level, chunk, cx, cz, this.probeFailureWarn));
     }
 
@@ -2381,6 +2396,32 @@ public class RequestProcessingService {
         return serializeProbeContained((l,c,x,z) -> {
             var before = capture.get();
             return before.bind(serializer.serialize(l,c,x,z));
+        }, level, chunk, cx, cz, warnThrottle);
+    }
+
+    /**
+     * As {@link #serializeCapturedProbe}, but a serialization another player's request made
+     * of this chunk a moment ago stands in for a new one while the position has not been
+     * invalidated since (see {@link dev.vox.lss.common.processing.LoadedProbeShare}). The
+     * capture is taken first in both cases, and everything runs inside the containment.
+     */
+    static LoadedColumnData serializeSharedProbe(
+            dev.vox.lss.common.processing.LoadedProbeShare share, String dimension, long packed,
+            java.util.function.LongSupplier clock,
+            java.util.function.Supplier<dev.vox.lss.common.processing.LoadedProbeGuard.Capture> capture,
+            ProbeColumnSerializer serializer, ServerLevel level, LevelChunk chunk,
+            int cx, int cz, LogThrottle warnThrottle) {
+        if (share == null || !share.enabled()) {
+            return serializeCapturedProbe(capture, serializer, level, chunk, cx, cz, warnThrottle);
+        }
+        return serializeProbeContained((l,c,x,z) -> {
+            var before = capture.get();
+            long now = clock.getAsLong();
+            LoadedColumnData shared = share.reuse(dimension, packed, before, now);
+            if (shared != null) return shared;
+            LoadedColumnData fresh = serializer.serialize(l,c,x,z);
+            share.offer(dimension, packed, before, fresh, now);
+            return before.bind(fresh);
         }, level, chunk, cx, cz, warnThrottle);
     }
 

@@ -262,6 +262,16 @@ public class PaperRequestProcessingService {
         if (this.generationService != null) this.generationService.setProbeBudget(budget);
     }
 
+    /** Loaded chunks serialized in the last moments, for the next player who wants one of them
+     *  (any thread: the pump and Folia's region tasks). */
+    private volatile dev.vox.lss.common.processing.LoadedProbeShare loadedShare = new dev.vox.lss.common.processing.LoadedProbeShare();
+
+    /** Test seam. */
+    void setLoadedShare(dev.vox.lss.common.processing.LoadedProbeShare share) { this.loadedShare = share; }
+
+    /** The diag line for shared in-memory serves; null while nothing was shared. */
+    public String sharedServesDiagLineOrNull() { return this.loadedShare.diagLineOrNull(); }
+
     /** The diag line for the time limit on in-memory serves: how many passes it stopped,
      *  how many times a request waited a tick for its loaded chunk because of it, and how
      *  many times a finished generation found no time and was put off to a later tick (one
@@ -2142,6 +2152,7 @@ public class PaperRequestProcessingService {
         // onDisable nulls the service field, so producers stop within a tick.
         if (this.shuttingDown)
             return;
+        this.loadedShare.expire(System.nanoTime());
         // ...but BEFORE the enabled guard: a disabled server still receives quits (onPlayerQuit
         // enqueues unconditionally) and the queue must not grow unbounded. Draining while
         // disabled is safe by construction: HandshakeGate never invokes the registrar when
@@ -2564,6 +2575,7 @@ public class PaperRequestProcessingService {
         var probes = new Long2ObjectOpenHashMap<LoadedColumnData>();
         int probed = 0;
         boolean outOfTime = false;
+        String dimension = level.dimension().identifier().toString();
         this.lastSyncPassSpentTime = false;
 
         var wantSet = state.peekIncomingBatch();
@@ -2606,7 +2618,15 @@ public class PaperRequestProcessingService {
                 probed++;
                 continue;
             }
-            var capture = this.offThreadProcessor.captureLoadedProbe(level.dimension().identifier().toString(), packed, state.registration());
+            var capture = this.offThreadProcessor.captureLoadedProbe(dimension, packed, state.registration());
+            // What another player was served from this chunk in the last moments is used again
+            // (LoadedProbeShare); the capture above is this player's own, taken first.
+            LoadedColumnData shared = this.loadedShare.reuse(dimension, packed, capture, System.nanoTime());
+            if (shared != null) {
+                probes.put(packed, shared);
+                probed++;
+                continue;
+            }
             long started = budget.now();
             LoadedColumnData column = null;
             try {
@@ -2627,6 +2647,7 @@ public class PaperRequestProcessingService {
                 }
             }
             if (column != null) {
+                this.loadedShare.offer(dimension, packed, capture, column, System.nanoTime());
                 probes.put(packed, capture.bind(column));
             }
             probed++;
@@ -2778,6 +2799,7 @@ public class PaperRequestProcessingService {
      *  The work stops when this thread has spent its time for in-memory serves. */
     private void runRegionProbe(UUID uuid, PaperPlayerRequestState capturedState, ServerLevel level,
             long[] positions, long heldGeneration, AbstractPlayerRequestState.LateProbeRequest[] late) {
+        String regionDimension = level.dimension().identifier().toString();
         var claims = new Long2ObjectOpenHashMap<AbstractPlayerRequestState.LateProbeRequest>();
         for (var request : late) claims.put(request.position(), request);
         var registration = capturedState.registration();
@@ -2804,19 +2826,24 @@ public class PaperRequestProcessingService {
                 if (claim != null) capturedState.completeLateProbe(claim, null);
                 continue;
             }
-            var capture = this.offThreadProcessor.captureLoadedProbe(level.dimension().identifier().toString(), packed, registration);
-            long started = budget.now();
-            LoadedColumnData column = null;
-            try {
-                column = this.loadedColumnProbe.probe(level, cx, cz);
-            } finally {
-                // As on the pump: only serializing is charged, not the lookup that finds nothing.
-                long elapsed = budget.now() - started;
-                if (column != null || elapsed >= LOOKUP_NANOS) budget.charge(elapsed);
+            var capture = this.offThreadProcessor.captureLoadedProbe(regionDimension, packed, registration);
+            // As on the pump: another player's serialization of this chunk stands in while current.
+            LoadedColumnData column = this.loadedShare.reuse(regionDimension, packed, capture, System.nanoTime());
+            boolean reused = column != null;
+            if (!reused) {
+                long started = budget.now();
+                try {
+                    column = this.loadedColumnProbe.probe(level, cx, cz);
+                } finally {
+                    // As on the pump: only serializing is charged, not the lookup that finds nothing.
+                    long elapsed = budget.now() - started;
+                    if (column != null || elapsed >= LOOKUP_NANOS) budget.charge(elapsed);
+                }
+                if (column != null) this.loadedShare.offer(regionDimension, packed, capture, column, System.nanoTime());
             }
             if (column != null) {
                 if (found == null) found = new Long2ObjectOpenHashMap<>();
-                var bound = capture.bind(column);
+                var bound = reused ? column : capture.bind(column);
                 found.put(packed, bound);
                 if (claim != null) capturedState.completeLateProbe(claim, bound);
                 else if (heldGeneration >= 0) capturedState.publishLateProbe(heldGeneration, bound);
