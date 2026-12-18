@@ -4,6 +4,8 @@ import dev.vox.lss.common.LSSLogger;
 import dev.vox.lss.common.XrayMaskPolicy.FallbackKind;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.BitStorage;
+import net.minecraft.util.SimpleBitStorage;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -144,10 +146,37 @@ public final class XrayMaskFilter {
     }
 
     /**
-     * Both serve paths (live copy and NBT-parsed): returns the section itself when
-     * untouched, or a REBUILT masked section. The source section is NEVER mutated (live
-     * chunks keep real terrain; parsed sections are simply abandoned). Call on whatever
-     * thread legally serializes the section.
+     * A rebuilt section as the wire wants it: the masked states, and the two counts that
+     * lead a section there ({@code LevelChunkSection}'s {@code nonEmptyBlockCount} and
+     * {@code fluidCount}). {@code replacedCells} is how many cells the mask changed:
+     * zero for a rebuild that only dropped a stale palette entry.
+     */
+    public record Masked(PalettedContainer<BlockState> states, int nonEmptyCount, int fluidCount,
+                         int replacedCells) {
+        /** What {@code LevelChunkSection.write} writes for a section of these states and
+         *  {@code biomes}. */
+        public void write(net.minecraft.network.FriendlyByteBuf buf,
+                          net.minecraft.world.level.chunk.PalettedContainerRO<
+                                  net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>> biomes) {
+            NbtSectionSerializer.writeNativeCountHeader(buf, this.nonEmptyCount, this.fluidCount);
+            this.states.write(buf);
+            biomes.write(buf);
+        }
+
+        /** How many bytes {@link #write} writes. */
+        public int serializedSize(net.minecraft.world.level.chunk.PalettedContainerRO<
+                net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>> biomes) {
+            return dev.vox.lss.common.wire.NativeSectionShape.NATIVE_COUNT_SHORTS * 2
+                    + this.states.getSerializedSize() + biomes.getSerializedSize();
+        }
+    }
+
+    /**
+     * Both serve paths (live copy and NBT-parsed): null when the section is to be served
+     * as it is, or its REBUILT masked states with the counts that go with them. The
+     * source container is NEVER mutated (live chunks keep real terrain; parsed sections
+     * are simply abandoned). Call on whatever thread legally serializes the section.
+     * {@code hasOnlyAir} is the section's own count of blocks being zero.
      *
      * <p>The rebuild is the point (review 2026-07-27): {@code PalettedContainer.set} never
      * prunes the palette and {@code write()} ships the palette verbatim, so an in-place
@@ -157,87 +186,465 @@ public final class XrayMaskFilter {
      * plus that never-secret seed — {@code recreate()} was not enough: it seeds the fresh
      * container with the SOURCE's palette entry 0 (the block at local (0,0,0) for any
      * disk-order palette), which survives unreferenced, so a hidden corner block still
-     * shipped its id (final review 2026-07-27). The factory supplies the section-states
-     * strategy; the section ctor recalculates the count headers from the masked states,
-     * which keeps live-vs-disk byte parity (both paths share this exact construction).
+     * shipped its id (final review 2026-07-27).
+     *
+     * <p>The palette-only pre-gate ({@code maybeHas}) fires on STALE entries too — live
+     * containers never prune, so a mined-out section keeps listing its ore forever — and the
+     * rebuild must still run for those (shipping the stale palette is the section-resolution
+     * ore-presence oracle the rebuild exists to prune), but the {@code masked_sections}
+     * diagnostic must not count them: zero cells changed ({@link Masked#replacedCells}).
+     * Accepted residual: the rebuilt live bytes still differ from the disk twin's
+     * vanilla-pruned palette ordering for such sections (one spurious re-serve per save;
+     * DirtyContentFilter is fail-open).
+     *
+     * <p>The counts are those of the MASKED states, counted anew from what the mask knows
+     * of them, never the source's adjusted: a waterlogged hidden block takes its fluid
+     * with it, and a replacement that is a fluid brings one (the fluid gotcha cuts both
+     * ways). They are what {@code LevelChunkSection}'s constructor counts out of the same
+     * states ({@code maskedCountsAreTheSectionConstructors}), without its pass over 4096
+     * cells.
+     */
+    public static Masked maskStates(PalettedContainer<BlockState> states, boolean hasOnlyAir, int sectionY,
+                                    MaskSet mask, FallbackKind kind, PalettedContainerFactory factory) {
+        if (!needsMasking(states, hasOnlyAir, sectionY, mask)) return null;
+        return maskedStates(states, sectionY, mask, kind, factory, false);
+    }
+
+    /**
+     * {@link #maskStates} for a caller that wants a section: the section itself when
+     * untouched, or a new one with the masked states and the source's biomes (by
+     * reference). The section constructor counts the blocks again, to the same counts.
      */
     public static LevelChunkSection mask(LevelChunkSection section, int sectionY, MaskSet mask, FallbackKind kind,
                                           PalettedContainerFactory factory) {
         return mask(section, sectionY, mask, kind, factory, new int[1]);
     }
 
-    /**
-     * As above, reporting how many cells were actually REPLACED in {@code replacedCellsOut[0]}.
-     * The palette-only pre-gate ({@code maybeHas}) fires on STALE entries too — live
-     * containers never prune, so a mined-out section keeps listing its ore forever — and the
-     * rebuild must still run for those (shipping the stale palette is the section-resolution
-     * ore-presence oracle the rebuild exists to prune), but the {@code masked_sections}
-     * diagnostic must not count them: zero cells changed. Accepted residual: the rebuilt
-     * live bytes still differ from the disk twin's vanilla-pruned palette ordering for such
-     * sections (one spurious re-serve per save; DirtyContentFilter is fail-open).
-     */
+    /** As above, reporting how many cells were actually REPLACED in {@code replacedCellsOut[0]}
+     *  ({@link Masked#replacedCells}). */
     public static LevelChunkSection mask(LevelChunkSection section, int sectionY, MaskSet mask, FallbackKind kind,
                                           PalettedContainerFactory factory, int[] replacedCellsOut) {
-        if (!needsMasking(section, sectionY, mask)) return section;
-        PalettedContainer<BlockState> masked = maskedStates(section.getStates(), sectionY, mask, kind, factory,
-                replacedCellsOut);
-        // The biome container is reused by REFERENCE (read-only here); only states
-        // differ. Construction + the mutable-narrow live in the S2 seam.
-        return dev.vox.lss.platform.SectionConstruction.withStates(
-                masked, dev.vox.lss.platform.SectionConstruction.biomes(section));
+        return mask(section, sectionY, mask, kind, factory, replacedCellsOut, false);
     }
 
     /**
-     * What {@link #maskedStates} keeps per thread: the section's 4096 states, read out
-     * once, and how often each occurs. The threads are whichever serialize sections (the
-     * server thread, Folia region threads, the disk readers). {@code busy} guards
-     * re-entry on one thread, which nothing does today: an inner call would get its own.
+     * {@link #mask} by the cell-by-cell way whatever the section: every cell through
+     * {@code get}, and {@code set} for each that is not the replacement. It is what the
+     * two faster ways are tested against ({@code bulkMaskMatchesTheCellByCellMask}) and
+     * timed against ({@code XrayMaskTimingTool}); only a section with a global palette
+     * is served this way.
+     */
+    static LevelChunkSection maskCellByCell(LevelChunkSection section, int sectionY, MaskSet mask, FallbackKind kind,
+                                            PalettedContainerFactory factory, int[] replacedCellsOut) {
+        return mask(section, sectionY, mask, kind, factory, replacedCellsOut, true);
+    }
+
+    private static LevelChunkSection mask(LevelChunkSection section, int sectionY, MaskSet mask, FallbackKind kind,
+                                          PalettedContainerFactory factory, int[] replacedCellsOut,
+                                          boolean cellByCell) {
+        if (!needsMasking(section.getStates(), section.hasOnlyAir(), sectionY, mask)) return section;
+        Masked masked = maskedStates(section.getStates(), sectionY, mask, kind, factory, cellByCell);
+        replacedCellsOut[0] = masked.replacedCells();
+        // The biome container is reused by REFERENCE (read-only here); only states
+        // differ. Construction + the mutable-narrow live in the S2 seam.
+        return dev.vox.lss.platform.SectionConstruction.withStates(
+                masked.states(), dev.vox.lss.platform.SectionConstruction.biomes(section));
+    }
+
+    /**
+     * What {@link #maskedStates} keeps per thread, so that a section costs no arrays. The
+     * threads are whichever serialize sections (the server thread, Folia region threads,
+     * the disk readers). {@code busy} guards re-entry on one thread, which nothing does
+     * today: an inner call would get its own.
      */
     private static final class Scratch {
-        final BlockState[] cells = new BlockState[4096];
+        /** Per palette id of the source: how many cells hold it, and how many of those
+         *  lie under the cutoff; its state, and whether the mask hides that state. */
+        final int[] cellsOf = new int[BULK_PALETTE_LIMIT];
+        final int[] cellsUnderCutoffOf = new int[BULK_PALETTE_LIMIT];
+        final BlockState[] stateOf = new BlockState[BULK_PALETTE_LIMIT];
+        final boolean[] hidden = new boolean[BULK_PALETTE_LIMIT];
+        /** Per palette id of the source, what a cell holding it gets in the fresh
+         *  container: the id of its state in the fresh palette, or -1 while that is not
+         *  known. Under the cutoff, a hidden state's cells get the replacement's id. */
+        final int[] freshIdOf = new int[BULK_PALETTE_LIMIT];
+        final int[] freshIdUnderCutoffOf = new int[BULK_PALETTE_LIMIT];
+        /** How often each state occurs, for the choice of the replacement. */
         final it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap<BlockState> counts =
                 new it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap<>();
+        /** For a source of 4 bits a cell: its storage as it was when the mask began, and
+         *  the fresh container's in the making. */
+        final long[] longs = new long[LONGS_OF_FOUR_BITS];
+        final long[] freshLongs = new long[LONGS_OF_FOUR_BITS];
+        /** For a source of another width, cell by cell in storage order: its palette ids,
+         *  and the ids the fresh container gets. */
+        int[] ids;
+        int[] freshIds;
+        /** The cell-by-cell path's states; most threads never take that path. */
+        BlockState[] cells;
         boolean busy;
+
+        int[] ids() {
+            if (this.ids == null) {
+                this.ids = new int[4096];
+                this.freshIds = new int[4096];
+            }
+            return this.ids;
+        }
     }
 
     private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
 
-    /** Reads the source container and returns a fresh replacement-seeded container with
-     *  same-or-replacement in every cell, whose palette ends minimal — never the source's
-     *  entry-0 seed that {@code recreate()} would smuggle in. */
-    private static PalettedContainer<BlockState> maskedStates(PalettedContainer<BlockState> states,
-                                                              int sectionY, MaskSet mask, FallbackKind kind,
-                                                              PalettedContainerFactory factory,
-                                                              int[] replacedCellsOut) {
+    /** The widest storage the bulk paths read: 8 bits, the widest a section has before
+     *  its palette becomes the global one (whose ids are registry ids, far too many to
+     *  keep a table of per section). */
+    private static final int BULK_BITS_LIMIT = 8;
+    private static final int BULK_PALETTE_LIMIT = 1 << BULK_BITS_LIMIT;
+    /** A storage of 4 bits a cell: 16 cells in each of 256 longs. */
+    private static final int LONGS_OF_FOUR_BITS = 256;
+    /** The lowest bit of each of a long's 16 cells: times an id, that id in all 16. */
+    private static final long SIXTEEN_CELLS = 0x1111111111111111L;
+
+    /**
+     * Reads the source container and returns a fresh replacement-seeded container with
+     * same-or-replacement in every cell, whose palette ends minimal — never the source's
+     * entry-0 seed that {@code recreate()} would smuggle in — and the counts of its cells
+     * ({@link Masked}).
+     *
+     * <p>The container is, bit for bit, what writing all 4096 cells into the fresh
+     * container one by one with {@code set} gives (the golden fixture, {@code
+     * maskMatchesTheCellByCellReference} and {@code bulkMaskMatchesTheCellByCellMask}
+     * hold it to that); the work is not. Masking is most of what a column costs on a
+     * server that masks (#455), and nearly all of that was 4096 calls of {@code get}
+     * and, for every cell that is not the replacement, one of {@code set} with its lock.
+     * So the source is read as what it is, palette ids in a packed storage, and:
+     *
+     * <ul>
+     * <li>Everything asked of a state (which state, is it hidden, how many cells) is
+     * asked once per palette entry that a cell uses. An entry no cell uses is never
+     * looked at, so a stale one cannot reach the result.</li>
+     * <li>{@code set} is called only for a cell whose state the fresh palette does not
+     * hold yet: those calls, in cell order, are what gives that palette its entries and
+     * their order, and the storage its width. Every other cell is an id written straight
+     * into the storage, the id {@code set} would have looked up and written.</li>
+     * <li>The counts need no pass of their own: how many cells hold each palette id is
+     * known, and which of them the mask replaced (a hidden state's, under the cutoff).</li>
+     * </ul>
+     *
+     * <p>Three ways, by the source's storage: 4 bits a cell (up to 16 palette entries,
+     * which is most sections underground) long by long; up to 8 bits id by id, in arrays;
+     * and the global palette through {@code get} and {@code set}, as before.
+     *
+     * <p>One difference in the choice of replacement from the first version, on data
+     * vanilla does not produce: a palette that lists the same state twice. That version
+     * took the counts per palette entry and so saw that state as two smaller ones; the
+     * counts here are per state, as they have been since 0.24.1.
+     */
+    private static Masked maskedStates(PalettedContainer<BlockState> states, int sectionY, MaskSet mask,
+                                       FallbackKind kind, PalettedContainerFactory factory, boolean cellByCell) {
         Scratch scratch = SCRATCH.get();
         if (scratch.busy) scratch = new Scratch();
         scratch.busy = true;
         try {
-            return maskedStates(states, sectionY, mask, kind, factory, replacedCellsOut, scratch);
+            // One read of the pair: a palette and the storage that indexes it.
+            var data = states.data; // access-widened; public (Moonrise) on the Paper twin
+            BitStorage storage = data.storage();
+            int bits = storage.getBits();
+            if (cellByCell || bits > BULK_BITS_LIMIT || storage.getSize() != 4096) {
+                int[] replaced = new int[1];
+                PalettedContainer<BlockState> fresh =
+                        maskedCellByCell(states, sectionY, mask, kind, factory, replaced, scratch);
+                int counts = NbtSectionSerializer.countNonEmptyAndFluid(fresh);
+                return new Masked(fresh, counts >>> 16, counts & 0xFFFF, replaced[0]);
+            }
+            // The source's cells are read once, here, into this thread's own arrays: all
+            // that follows agrees with itself whatever a writer on another thread does
+            // (none should: the caller owns the section).
+            long[] longs = null;
+            if (bits == 4 && storage.getClass() == SimpleBitStorage.class
+                    && storage.getRaw().length == LONGS_OF_FOUR_BITS) {
+                longs = scratch.longs;
+                System.arraycopy(storage.getRaw(), 0, longs, 0, LONGS_OF_FOUR_BITS);
+            } else {
+                storage.unpack(scratch.ids());
+            }
+
+            int bottomY = sectionY << 4;
+            // A section STRADDLING the cutoff keeps cells at/above it real — vanilla packets
+            // already reveal them, masking would only mismatch near terrain.
+            int yLimit = Math.max(0, Math.min(16, mask.maxBlockHeight - bottomY));
+            // Cells are indexed y-major (storage order), so the cells under the cutoff are
+            // the first yLimit layers.
+            int cellsUnderCutoff = yLimit << 8;
+
+            // How many cells hold each palette id: first those under the cutoff, then all.
+            int entries = 1 << bits;
+            int[] cellsOf = scratch.cellsOf;
+            int[] cellsUnderCutoffOf = scratch.cellsUnderCutoffOf;
+            java.util.Arrays.fill(cellsOf, 0, entries, 0);
+            if (longs != null) {
+                count(longs, 0, cellsUnderCutoff >> 4, cellsOf);
+                System.arraycopy(cellsOf, 0, cellsUnderCutoffOf, 0, entries);
+                count(longs, cellsUnderCutoff >> 4, LONGS_OF_FOUR_BITS, cellsOf);
+            } else {
+                int[] ids = scratch.ids;
+                for (int i = 0; i < cellsUnderCutoff; i++) cellsOf[ids[i]]++;
+                System.arraycopy(cellsOf, 0, cellsUnderCutoffOf, 0, entries);
+                for (int i = cellsUnderCutoff; i < 4096; i++) cellsOf[ids[i]]++;
+            }
+
+            // What each palette entry in use is, and how often each state occurs.
+            var palette = data.palette();
+            BlockState[] stateOf = scratch.stateOf;
+            boolean[] hidden = scratch.hidden;
+            var counts = scratch.counts;
+            counts.clear();
+            for (int id = 0; id < entries; id++) {
+                if (cellsOf[id] == 0) continue;
+                BlockState state = palette.valueFor(id);
+                stateOf[id] = state;
+                hidden[id] = mask.contains(state);
+                counts.addTo(state, cellsOf[id]);
+            }
+            BlockState replacement = chooseReplacement(counts, sectionY, mask, kind);
+
+            PalettedContainer<BlockState> fresh = null;
+            if (longs != null) {
+                fresh = maskedLongByLong(longs, entries, replacement, cellsUnderCutoff, factory, scratch);
+                if (fresh == null) {
+                    // The same cells, one id each, for the other way.
+                    int[] ids = scratch.ids();
+                    for (int i = 0; i < 4096; i++) ids[i] = (int) (longs[i >> 4] >>> ((i & 15) << 2)) & 15;
+                }
+            }
+            if (fresh == null) fresh = maskedIdById(entries, replacement, cellsUnderCutoff, factory, scratch);
+
+            // The counts of the result, by the rule of LevelChunkSection's own count: a
+            // cell that is not air is a block, and one of those with a fluid in it is a
+            // fluid. The cells the mask left alone, and those it gave the replacement
+            // (a hidden state's cells under the cutoff).
+            int nonEmpty = 0, fluid = 0, replaced = 0;
+            for (int id = 0; id < entries; id++) {
+                if (cellsOf[id] == 0) continue;
+                int gone = hidden[id] ? cellsUnderCutoffOf[id] : 0;
+                replaced += gone;
+                int kept = cellsOf[id] - gone;
+                BlockState state = stateOf[id];
+                if (kept != 0 && !state.isAir()) {
+                    nonEmpty += kept;
+                    if (!state.getFluidState().isEmpty()) fluid += kept;
+                }
+            }
+            if (replaced != 0 && !replacement.isAir()) {
+                nonEmpty += replaced;
+                if (!replacement.getFluidState().isEmpty()) fluid += replaced;
+            }
+            return new Masked(fresh, nonEmpty, fluid, replaced);
         } finally {
             scratch.busy = false;
         }
     }
 
+    /** Adds to {@code cellsOf}, per palette id, the cells of {@code longs[from..to)}:
+     *  a storage of 4 bits a cell. A long whose 16 cells hold one id is one comparison. */
+    private static void count(long[] longs, int from, int to, int[] cellsOf) {
+        for (int at = from; at < to; at++) {
+            long cells = longs[at];
+            int first = (int) cells & 15;
+            if (cells == first * SIXTEEN_CELLS) {
+                cellsOf[first] += 16;
+            } else {
+                for (int shift = 0; shift < 64; shift += 4) cellsOf[(int) (cells >>> shift) & 15]++;
+            }
+        }
+    }
+
     /**
-     * The result is, bit for bit, what writing all 4096 cells into the fresh container
-     * one by one gives (the golden fixture and {@code maskMatchesTheCellByCellReference}
-     * hold it to that); the work is not. Masking is most of what a column costs on a
-     * server that masks (#455), so each cell is read once, "is it hidden" is asked once
-     * per run of equal states and not once per cell (a registry lookup each), the tally
-     * for the replacement comes from the same read, and a cell that ends up holding the
-     * replacement is not written: the fresh container starts out full of it, and writing
-     * a value into a cell that already holds it changes neither palette nor storage. In
-     * a section of stone with ores that is nine cells in ten.
+     * A source of 4 bits a cell, whose result has 4 bits a cell too (or one state): 16
+     * cells at a time. A long whose 16 cells hold one id, which is most longs where one
+     * state fills most of the section, is one comparison and one long of the result.
      *
-     * <p>One difference in the choice of replacement, on data vanilla does not produce:
-     * a palette that lists the same state twice. The first version took the counts per
-     * palette entry and so saw that state as two smaller ones; this one counts per state.
+     * <p>The fresh container's storage is written once, at the end. Nothing reads it
+     * before: a palette of up to 16 entries takes a new state without looking at the
+     * cells, and the replacement keeps id 0. A 17th state would make vanilla rebuild the
+     * palette FROM the cells, so then (it takes all 16 entries in use and a replacement
+     * that is none of them) this returns null and the caller takes the other way.
      */
-    private static PalettedContainer<BlockState> maskedStates(PalettedContainer<BlockState> states,
-                                                              int sectionY, MaskSet mask, FallbackKind kind,
-                                                              PalettedContainerFactory factory,
-                                                              int[] replacedCellsOut, Scratch scratch) {
+    private static PalettedContainer<BlockState> maskedLongByLong(long[] longs, int entries, BlockState replacement,
+                                                                  int cellsUnderCutoff,
+                                                                  PalettedContainerFactory factory, Scratch scratch) {
+        long[] freshLongs = scratch.freshLongs;
+        PalettedContainer<BlockState> fresh =
+                new PalettedContainer<>(replacement, factory.blockStatesStrategy());
+        // The fresh container holds the replacement in every cell, as id 0.
+        learnAgain(scratch, entries, replacement, 0);
+        int longsUnderCutoff = cellsUnderCutoff >> 4;
+        boolean learned = false;
+        for (int at = 0; at < LONGS_OF_FOUR_BITS; at++) {
+            long cells = longs[at];
+            int[] freshIdOf = at < longsUnderCutoff ? scratch.freshIdUnderCutoffOf : scratch.freshIdOf;
+            int first = (int) cells & 15;
+            if (cells == first * SIXTEEN_CELLS) {
+                int freshId = freshIdOf[first];
+                if (freshId < 0) {
+                    freshId = learn(fresh, at << 4, first, scratch);
+                    if (freshId < 0) return null;
+                    learned = true;
+                }
+                freshLongs[at] = freshId * SIXTEEN_CELLS;
+                continue;
+            }
+            long freshCells = 0;
+            for (int shift = 0; shift < 64; shift += 4) {
+                int id = (int) (cells >>> shift) & 15;
+                int freshId = freshIdOf[id];
+                if (freshId < 0) {
+                    freshId = learn(fresh, (at << 4) + (shift >> 2), id, scratch);
+                    if (freshId < 0) return null;
+                    learned = true;
+                }
+                freshCells |= (long) freshId << shift;
+            }
+            freshLongs[at] = freshCells;
+        }
+        // Nothing learned: every cell is the replacement, which the fresh container is
+        // full of. Else learn() has made sure of the storage's width and layout.
+        if (learned) System.arraycopy(freshLongs, 0, fresh.data.storage().getRaw(), 0, LONGS_OF_FOUR_BITS);
+        return fresh;
+    }
+
+    /**
+     * Gives the fresh container the state of palette id {@code id}, at the cell where
+     * it first occurs, and returns its id there; -1 when the container is no longer
+     * what {@link #maskedLongByLong} writes into (4 bits a cell, vanilla's layout).
+     */
+    private static int learn(PalettedContainer<BlockState> fresh, int cell, int id, Scratch scratch) {
+        fresh.set(cell & 15, cell >> 8, (cell >> 4) & 15, scratch.stateOf[id]);
+        BitStorage storage = fresh.data.storage();
+        if (storage.getBits() != 4 || storage.getClass() != SimpleBitStorage.class
+                || storage.getRaw().length != LONGS_OF_FOUR_BITS) {
+            return -1;
+        }
+        int freshId = storage.get(cell);
+        learned(scratch, id, freshId);
+        return freshId;
+    }
+
+    /**
+     * A source of up to 8 bits a cell, as arrays of ids ({@code scratch.ids} holds the
+     * source's): any width of the result.
+     *
+     * <p>The fresh container's storage is brought up to date before each {@code set}.
+     * When a palette outgrows its form, vanilla builds the next one by reading the
+     * storage from cell 0 and numbering the states as they come, so the storage must
+     * hold, at that moment, what the cell-by-cell writes would have put there: the cells
+     * done so far, and the replacement in all the rest (which a fresh container is full
+     * of, and stays full of through every change of form). After a change of form every
+     * id is forgotten and learned again from the container, by the same {@code set};
+     * the replacement's is read from a cell not written yet.
+     */
+    private static PalettedContainer<BlockState> maskedIdById(int entries, BlockState replacement,
+                                                              int cellsUnderCutoff, PalettedContainerFactory factory,
+                                                              Scratch scratch) {
+        int[] ids = scratch.ids;
+        int[] freshIds = scratch.freshIds;
+        int[] freshIdOf = scratch.freshIdOf;
+        int[] freshIdUnderCutoffOf = scratch.freshIdUnderCutoffOf;
+        PalettedContainer<BlockState> fresh =
+                new PalettedContainer<>(replacement, factory.blockStatesStrategy());
+        var freshData = fresh.data;
+        // The fresh container holds the replacement in every cell, as id 0 until its
+        // palette changes form.
+        learnAgain(scratch, entries, replacement, 0);
+        int stored = 0; // the cells below this one are in the fresh storage
+        for (int i = 0; i < 4096; i++) {
+            int id = ids[i];
+            int freshId = (i < cellsUnderCutoff ? freshIdUnderCutoffOf : freshIdOf)[id];
+            if (freshId >= 0) {
+                freshIds[i] = freshId;
+                continue;
+            }
+            // A state whose id in the fresh palette is not known: it is not there yet,
+            // or the palette changed form since, or the source lists it twice.
+            store(freshData.storage(), freshIds, stored, i);
+            fresh.set(i & 15, i >> 8, (i >> 4) & 15, scratch.stateOf[id]);
+            stored = i + 1;
+            if (fresh.data != freshData) {
+                freshData = fresh.data;
+                learnAgain(scratch, entries, replacement, stored < 4096 ? freshData.storage().get(stored) : 0);
+            }
+            learned(scratch, id, freshData.storage().get(i));
+        }
+        store(freshData.storage(), freshIds, stored, 4096);
+        return fresh;
+    }
+
+    /** Forgets every id of the fresh palette but the replacement's, which is what a
+     *  hidden state's cells get under the cutoff. */
+    private static void learnAgain(Scratch scratch, int entries, BlockState replacement, int replacementId) {
+        for (int id = 0; id < entries; id++) {
+            boolean inUse = scratch.cellsOf[id] != 0;
+            int freshId = inUse && scratch.stateOf[id] == replacement ? replacementId : -1;
+            scratch.freshIdOf[id] = freshId;
+            scratch.freshIdUnderCutoffOf[id] = inUse && scratch.hidden[id] ? replacementId : freshId;
+        }
+    }
+
+    /** The state of palette id {@code id} has this id in the fresh palette. */
+    private static void learned(Scratch scratch, int id, int freshId) {
+        scratch.freshIdOf[id] = freshId;
+        if (!scratch.hidden[id]) scratch.freshIdUnderCutoffOf[id] = freshId;
+    }
+
+    /**
+     * Writes {@code ids[from..to)} into the same cells of {@code storage}: what
+     * {@code storage.set} does for each, without the division and the range checks per
+     * cell. The layout is {@code SimpleBitStorage}'s, which is also the wire's: each long
+     * holds {@code 64 / bits} cells, the first in its lowest bits. A storage of another
+     * class is written through its own {@code set}.
+     */
+    private static void store(BitStorage storage, int[] ids, int from, int to) {
+        if (from >= to) return;
+        int bits = storage.getBits();
+        // No bits: one state in every cell, the replacement, and nothing else was asked for.
+        if (bits == 0) return;
+        if (storage.getClass() != SimpleBitStorage.class) {
+            for (int i = from; i < to; i++) storage.set(i, ids[i]);
+            return;
+        }
+        long[] longs = storage.getRaw();
+        int cellsPerLong = 64 / bits;
+        int fullShift = cellsPerLong * bits;
+        long cellMask = (1L << bits) - 1;
+        int at = from / cellsPerLong;
+        int shift = (from - at * cellsPerLong) * bits;
+        long value = longs[at];
+        for (int i = from; i < to; i++) {
+            value = value & ~(cellMask << shift) | (long) ids[i] << shift;
+            shift += bits;
+            if (shift == fullShift) {
+                longs[at++] = value;
+                shift = 0;
+                if (i + 1 < to) value = longs[at];
+            }
+        }
+        if (shift != 0) longs[at] = value;
+    }
+
+    /**
+     * The mask without the bulk read (0.24.1), for a source the other two ways do not
+     * take: a section that has had more than 256 states since it was loaded (its palette
+     * is the global one), which hardly occurs. Each cell is read once, "is it hidden" is
+     * asked once per run of equal states, and a cell that ends up holding the replacement
+     * is not written: the fresh container starts out full of it, and writing a value into
+     * a cell that already holds it changes neither palette nor storage. Its result is the
+     * reference the other two are tested against ({@link #maskCellByCell}).
+     */
+    private static PalettedContainer<BlockState> maskedCellByCell(PalettedContainer<BlockState> states,
+                                                                  int sectionY, MaskSet mask, FallbackKind kind,
+                                                                  PalettedContainerFactory factory,
+                                                                  int[] replacedCellsOut, Scratch scratch) {
+        if (scratch.cells == null) scratch.cells = new BlockState[4096];
         BlockState[] cells = scratch.cells;
         var counts = scratch.counts;
         counts.clear();
@@ -265,11 +672,7 @@ public final class XrayMaskFilter {
         PalettedContainer<BlockState> fresh =
                 new PalettedContainer<>(replacement, factory.blockStatesStrategy());
         int bottomY = sectionY << 4;
-        // A section STRADDLING the cutoff keeps cells at/above it real — vanilla packets
-        // already reveal them, masking would only mismatch near terrain.
         int yLimit = Math.min(16, mask.maxBlockHeight - bottomY);
-        // Cells are indexed y-major (the order of the loop above), so the cells under
-        // the cutoff are the first yLimit layers.
         int cellsUnderCutoff = yLimit << 8;
         int replaced = 0;
         BlockState last = null;
@@ -291,14 +694,15 @@ public final class XrayMaskFilter {
         return fresh;
     }
 
-    private static boolean needsMasking(LevelChunkSection section, int sectionY, MaskSet mask) {
+    private static boolean needsMasking(PalettedContainer<BlockState> states, boolean hasOnlyAir, int sectionY,
+                                        MaskSet mask) {
         if (mask == null || mask.isEmpty()) return false;
         // Step 0, the height gate: a section entirely at/above the cutoff skips even the
         // palette scan (with the default 64 that is every section from sectionY 4 up).
         if ((sectionY << 4) >= mask.maxBlockHeight) return false;
-        if (section.hasOnlyAir()) return false;
+        if (hasOnlyAir) return false;
         // Step 1: palette-only scan — ore-free sections pay nothing further.
-        return section.getStates().maybeHas(mask::contains);
+        return states.maybeHas(mask::contains);
     }
 
     /**

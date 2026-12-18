@@ -1148,7 +1148,7 @@ final class NbtSectionSerializer {
      *  pair verbatim (matching {@code LevelChunkSection.write}); a 1-short line writes
      *  the family fold (1.21.11: {@code nonEmpty + fluid}). Both headless write sites
      *  route here so a port edits the DESCRIPTOR, not the sites. */
-    private static void writeNativeCountHeader(FriendlyByteBuf buf, int nonEmpty, int fluid) {
+    static void writeNativeCountHeader(FriendlyByteBuf buf, int nonEmpty, int fluid) {
         if (dev.vox.lss.common.wire.NativeSectionShape.NATIVE_COUNT_SHORTS == 2) {
             buf.writeShort(nonEmpty);
             buf.writeShort(fluid);

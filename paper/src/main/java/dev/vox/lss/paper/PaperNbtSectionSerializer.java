@@ -1047,7 +1047,7 @@ final class PaperNbtSectionSerializer {
      *  26.x: the two-short pair verbatim; a 1-short line writes the family fold
      *  (1.21.11: {@code nonEmpty} alone — Moonrise's recalc, a DIFFERENT fold from
      *  Fabric's on the same line). Both headless write sites route here. */
-    private static void writeNativeCountHeader(net.minecraft.network.FriendlyByteBuf buf,
+    static void writeNativeCountHeader(net.minecraft.network.FriendlyByteBuf buf,
                                                int nonEmpty, int fluid) {
         if (dev.vox.lss.common.wire.NativeSectionShape.NATIVE_COUNT_SHORTS == 2) {
             buf.writeShort(nonEmpty);
