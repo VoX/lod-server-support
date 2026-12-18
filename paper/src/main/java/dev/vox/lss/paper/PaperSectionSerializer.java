@@ -98,24 +98,26 @@ final class PaperSectionSerializer {
 
             for (var info : includedSections) {
                 var section = sections[info.index];
-                if (maskEntry != null) {
-                    // Masking INSIDE the choke point: probe, generation, and every consumer
-                    // see identical masked bytes by construction.
-                    int[] replacedCells = new int[1];
-                    var masked = PaperXrayMaskFilter.mask(section, info.sectionY,
-                            maskEntry.mask(), maskEntry.kind(), maskFactory, replacedCells);
-                    if (masked != section) {
-                        section = masked;
-                        // Count only when cells were actually hidden — see the Fabric twin.
-                        if (replacedCells[0] > 0) {
-                            var manager = PaperXrayMaskManager.current();
-                            if (manager != null) manager.countMaskedSection();
-                        }
-                    }
-                }
+                // Masking INSIDE the choke point: probe, generation, and every consumer
+                // see identical masked bytes by construction. Null: the section is
+                // served as it is.
+                PaperXrayMaskFilter.Masked masked = maskEntry == null ? null
+                        : PaperXrayMaskFilter.maskStates(section.getStates(), section.hasOnlyAir(), info.sectionY,
+                                maskEntry.mask(), maskEntry.kind(), maskFactory);
 
                 buf.writeByte(info.sectionY);
-                section.write(buf);
+                if (masked != null) {
+                    // Count only when cells were actually hidden — see the Fabric twin.
+                    if (masked.replacedCells() > 0) {
+                        var manager = PaperXrayMaskManager.current();
+                        if (manager != null) manager.countMaskedSection();
+                    }
+                    // The masked states under their own header, and the section's
+                    // biomes: what a section built of the two would write.
+                    masked.write(buf, section.getBiomes());
+                } else {
+                    section.write(buf);
+                }
 
                 // Block light (cached from pass 1)
                 buf.writeBoolean(info.hasBlockLight);
