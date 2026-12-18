@@ -10,10 +10,9 @@ import dev.vox.lss.config.LSSClientConfig;
 import dev.vox.lss.mixin.AccessorEntityRenderDispatcher;
 import dev.vox.lss.mixin.AccessorLivingEntity;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.Mesh;
-import net.fabricmc.fabric.api.client.renderer.v1.mesh.MeshView;
 import net.fabricmc.fabric.api.client.renderer.v1.render.ChunkSectionLayerHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.SubmitRenderPhase;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelSubmitContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.model.Model;
@@ -137,8 +136,16 @@ public final class FarPlayerRenderer {
 
     /** Whether THIS loader's tree renders far players (the options catalog hides the
      *  renderer-only options where it does not — sodium-options-page-generations-plan.md
-     *  implementation review). The NeoForge twin's render path is a no-op stub. */
-    public static final boolean RENDER_AVAILABLE = true;
+     *  implementation review). The NeoForge twin's render path is a no-op stub.
+     *
+     *  <p><b>LINE STATE (26.4): OFF.</b> Far players do not render on this line yet (26.4
+     *  line plan 3.3: "if the render phase cannot be made right in the train, far players
+     *  ship off on 26.4 with a note, never broken"). The renderer below COMPILES against
+     *  26.4 and its Fabric API, and is not registered ({@link #initRenderer}): what is
+     *  open is listed there. Flip this to true together with the registration, never
+     *  alone. As on the NeoForge twin, the tracker, the wire channels and the capability
+     *  bit are untouched (the bit carries the player's sharing preference). */
+    public static final boolean RENDER_AVAILABLE = false;
 
     /** Proxy entity-id base: far above vanilla's server-assigned counter AND disjoint
      *  from common mod-assigned blocks. Each id is
@@ -262,7 +269,7 @@ public final class FarPlayerRenderer {
     }
 
     /** The COLLECT_SUBMITS pass. */
-    public void render(LevelRenderContext context) {
+    public void render(LevelSubmitContext context) {
         if (crashLatched) return;
         // Review fold (D1): run above a sentinel pose that is ALWAYS unwound — see markPose.
         PoseStack poseStack = context.poseStack();
@@ -280,7 +287,7 @@ public final class FarPlayerRenderer {
         }
     }
 
-    private void renderContained(LevelRenderContext context) {
+    private void renderContained(LevelSubmitContext context) {
         var config = LSSClientConfig.CONFIG.snapshot().farPlayers();
         // The bit gate covers arm + the soak/benchmark properties; the EFFECTIVE
         // enabled term (explicit client visibility) is checked HERE because
@@ -1236,10 +1243,12 @@ public final class FarPlayerRenderer {
         // Fabric's renderer API injects mesh-carrying twins of the item/block submits (their
         // defaults drop the mesh and fall back to the vanilla method); forward them WITH the
         // mesh so an FRAPI-enhanced held item keeps its geometry.
+        // LINE FLAVOR (26.4, fabric-renderer-api 18): the item twin takes a Mesh like the
+        // block twins (a MeshView up to 26.3).
         @Override
         public void submitItem(PoseStack poseStack, ItemDisplayContext displayContext, int lightCoords,
                                int overlayCoords, int outlineColor, int[] tintLayers, ItemQuads quads,
-                               MeshView mesh, ItemStackRenderState.FoilType foilType) {
+                               Mesh mesh, ItemStackRenderState.FoilType foilType) {
             delegate.submitItem(liftedItem(poseStack, displayContext), displayContext, lightCoords, overlayCoords, outlineColor,
                     tintLayers, quads, mesh, foilType);
         }
@@ -1490,6 +1499,24 @@ public final class FarPlayerRenderer {
         private Vec3 lastWalkPosition;
         private int lastWalkTick = Integer.MIN_VALUE;
 
+        /** LINE FLAVOR (26.4): {@code Entity.wasTouchingWater} is gone. Water contact is
+         *  kept by an {@code EntityFluidInteraction} that only a ticking entity updates;
+         *  {@code isInWater()} asks it for water and {@code isVisuallyCrawling()} is
+         *  {@code isVisuallySwimming() && !isInSwimmableLiquid()} (javap, 26.4). A proxy
+         *  never ticks, so it answers both from the wire's swim flag, which is what
+         *  setting the old field did. */
+        private boolean farInWater;
+
+        @Override
+        public boolean isInWater() {
+            return this.farInWater;
+        }
+
+        @Override
+        public boolean isInSwimmableLiquid() {
+            return this.farInWater;
+        }
+
         private Proxy(ClientLevel level, UUID trackedUuid, String name, int entityId) {
             super(level, new GameProfile(trackedUuid, name));
             this.trackedUuid = trackedUuid;
@@ -1534,7 +1561,7 @@ public final class FarPlayerRenderer {
             this.yHeadRotO = sample.headYaw();
             this.setShiftKeyDown(sneaking);
             this.setSwimming(swimming);
-            this.wasTouchingWater = swimming; // F7: the swim pitch term + isVisuallyCrawling read it
+            this.farInWater = swimming; // F7: the swim pitch term + isVisuallyCrawling read it
             this.setPose(gliding ? Pose.FALL_FLYING
                     : swimming ? Pose.SWIMMING
                     : sneaking ? Pose.CROUCHING
@@ -1734,6 +1761,18 @@ public final class FarPlayerRenderer {
      * UNLOAD needs no hook, the per-frame real-present conjunct picks it up next pass).
      */
     public static void initRenderer() {
+        // LINE STATE (26.4): not registered, so nothing renders (RENDER_AVAILABLE is
+        // false). Open before this line may register it (26.4 line plan 3.3, B7 to B9):
+        //  1. The phase. Fabric API 30 split the old LevelRenderContext; COLLECT_SUBMITS
+        //     still exists and hands out a LevelSubmitContext with the same three things
+        //     this pass reads (pose stack, submit collector, level state). Whether it still
+        //     fires before 26.4's submit-storage drain is NOT verified against
+        //     LevelRenderer's bytecode (surfaces row 15: the event NAME is not the
+        //     invariant).
+        //  2. The proxy's water state (Proxy.isInWater / isInSwimmableLiquid) and the Mesh
+        //     twin of submitItem compile and are unseen.
+        //  3. The far-player visual rows, then a real-GPU look.
+        if (!RENDER_AVAILABLE) return;
         var renderer = new FarPlayerRenderer();
         FarPlayerRenderer.install(renderer);
         // PER-LINE INVARIANT (surfaces row 15): the event must fire BEFORE this

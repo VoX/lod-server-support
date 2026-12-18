@@ -140,7 +140,11 @@ class FarPlayerRenderSourceContractTest {
         assertTrue(src.contains("this.setSharedFlag(FLAG_FALL_FLYING, gliding);")
                         && src.contains("this.fallFlyTicks = gliding ? Math.min(this.fallFlyTicks + 1, 10) : 0;")
                         && src.contains("swim.lss$setSwimAmountO(swimAmount);")
-                        && src.contains("this.wasTouchingWater = swimming;")
+                        // LINE FLAVOR (26.4): Entity.wasTouchingWater is gone; the proxy answers
+                        // isInWater() and isInSwimmableLiquid() from its own flag.
+                        && src.contains("this.farInWater = swimming;")
+                        && src.contains("public boolean isInWater() {")
+                        && src.contains("public boolean isInSwimmableLiquid() {")
                         && src.contains("this.elytraAnimationState.tick();"),
                 tree + ": glide flag/ticks, swim amount, water flag and elytra state must be faked per tick on the proxy");
         // Fold (e): armor/held items are depth-lifted through the wrapping collector (the skin's
