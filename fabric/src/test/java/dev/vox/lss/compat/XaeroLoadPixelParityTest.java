@@ -297,8 +297,9 @@ class XaeroLoadPixelParityTest {
         when(world.getBiome(any())).thenAnswer(inv -> {
             BlockPos pos = inv.getArgument(0);
             var sd = sections.get(pos.getY() >> 4);
-            return sd == null ? null : sd.section().getNoiseBiome((pos.getX() & 15) >> 2, (pos.getY() & 15) >> 2,
-                    (pos.getZ() & 15) >> 2);
+            // LINE FLAVOR (26.4): one biome per block.
+            return sd == null ? null : sd.section().getBiome(pos.getX() & 15, pos.getY() & 15,
+                    pos.getZ() & 15);
         });
         LevelChunk chunk = mock(LevelChunk.class, withSettings().stubOnly());
         when(chunk.getPos()).thenReturn(new ChunkPos(CHUNK_X, CHUNK_Z));

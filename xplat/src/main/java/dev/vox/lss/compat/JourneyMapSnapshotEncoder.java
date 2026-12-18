@@ -18,7 +18,9 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
- * One received LSS column → JourneyMap's chunk-snapshot network format, version 2, the bytes
+ * One received LSS column → JourneyMap's chunk-snapshot network format (version 3 on this
+ * line, Minecraft 26.4: one biome per block; version 2, with one per 4x4x4 cell, up to
+ * 26.3; the layout below is otherwise the same), the bytes
  * JourneyMap's public {@code JMChunkSnapshot.decode(FriendlyByteBuf, Level)} reads
  * (map-ingestion plan §3.3). New LSS code written from the observed format — no JourneyMap
  * code is copied (JourneyMap is All Rights Reserved). Pure: no JourneyMap type is touched,
@@ -26,12 +28,12 @@ import net.minecraft.world.level.levelgen.Heightmap;
  *
  * <pre>
  * int32 chunkX, int32 chunkZ, VarInt payloadLength, payload
- * payload: int32 0x4A4D4353, u8 2, int32 minSectionY, int32 minBuildHeight, int32 maxBuildHeight(exclusive)
+ * payload: int32 0x4A4D4353, u8 3, int32 minSectionY, int32 minBuildHeight, int32 maxBuildHeight(exclusive)
  *          u8 nSections { u8 sectionIndex, blockStates, biomes }
  *          u8 1 { u8 WORLD_SURFACE ordinal, packed(256, ceillog2(height + 1)) of (h - minBuildHeight), index x + z*16 }
  *          u8 nLight { u8 sectionIndex, byte[2048] block light }
  * blockStates: VarInt n, n × VarInt state id, u8 bits (0 when n ≤ 1, else ceillog2(n)), packed(4096) in y,z,x order
- * biomes:      VarInt n, n × UTF identifier, u8 bits, packed(64) in y,z,x order (4×4×4)
+ * biomes:      VarInt n, n × UTF identifier, u8 bits, packed(4096) in y,z,x order (16×16×16)
  * packed:      ceil(size·bits/64) big-endian longs, values LSB-first, spanning long boundaries
  * </pre>
  *
@@ -41,9 +43,13 @@ import net.minecraft.world.level.levelgen.Heightmap;
  */
 final class JourneyMapSnapshotEncoder {
     static final int MAGIC = 0x4A4D4353;
-    static final int FORMAT = 2;
+    // LINE FLAVOR (26.4): JourneyMap's 26.4 builds read network format 3 and refuse 2
+    // ("unsupported format 2"); 3 is format 2 with one biome per BLOCK in a section
+    // (4096 values, in block order y, z, x) where 2 has one per 4x4x4 cell (64). Read off
+    // the golden jar's reader (6.0.12 for 26.4); JourneyMapDecoderParityTest runs it.
+    static final int FORMAT = 3;
     static final int SECTION_BLOCKS = 4096;
-    static final int SECTION_BIOMES = 64;
+    static final int SECTION_BIOMES = 4096;
     static final int LIGHT_BYTES = 2048;
     /** {@code nSections}/{@code nLight} and every section index are single unsigned bytes. */
     static final int MAX_SECTIONS = 255;
@@ -214,10 +220,12 @@ final class JourneyMapSnapshotEncoder {
         var byName = new java.util.HashMap<String, Integer>();
         int[] values = new int[SECTION_BIOMES];
         int i = 0;
-        for (int y = 0; y < 4; y++) {
-            for (int z = 0; z < 4; z++) {
-                for (int x = 0; x < 4; x++) {
-                    Holder<Biome> holder = section.getNoiseBiome(x, y, z);
+        // LINE FLAVOR (26.4): one biome per block, 16 an axis (4 an axis, per cell, and
+        // getNoiseBiome up to 26.3).
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    Holder<Biome> holder = section.getBiome(x, y, z);
                     Integer slot = indexOf.get(holder);
                     if (slot == null) {
                         String id = JourneyMapLineSurface.biomeId(holder);

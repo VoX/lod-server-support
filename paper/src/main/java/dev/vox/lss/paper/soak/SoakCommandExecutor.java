@@ -1,6 +1,5 @@
 package dev.vox.lss.paper.soak;
 
-import com.mojang.brigadier.context.ContextChain;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -26,16 +25,17 @@ public final class SoakCommandExecutor {
             failed[0] |= !success;
             value[0] = result;
         });
-        var parsed = commands.getDispatcher().parse(bare, recordingSource);
+        // LINE FLAVOR (26.4): Commands no longer hands out its dispatcher. The ParseBox
+        // parses, and ParseBox.Result.unpack() is the game's own two checks in one
+        // (validateParseResults, then the executable chain; an incomplete command is
+        // its "unknown command" error).
+        var parsed = commands.parseBox().parse(bare, net.minecraft.commands.ParseContext.of(recordingSource));
         try {
-            Commands.validateParseResults(parsed);
+            parsed.unpack();
         } catch (CommandSyntaxException e) {
             throw new IllegalArgumentException("Rejected soak command: " + command, e);
         }
-        if (ContextChain.tryFlatten(parsed.getContext().build(bare)).isEmpty()) {
-            throw new IllegalArgumentException("Incomplete soak command: " + command);
-        }
-        commands.performCommand(parsed, bare);
+        Commands.performCommand(recordingSource, parsed, bare);
         return new Result(seen[0] && !failed[0], value[0]);
     }
 

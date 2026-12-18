@@ -1148,7 +1148,7 @@ class DhClientSessionTest {
                         for(int x=0;x<16;x++)for(int z=0;z<16;z++)for(int y=0;y<16;y++) {
                             var state=call.section().getBlockState(x,y,z);
                             int block=state.isAir()?0:net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.getId(state);
-                            int biome=biomes.getId(call.section().getNoiseBiome(x>>2,y>>2,z>>2).value());
+                            int biome=biomes.getId(call.section().getBiome(x,y,z).value());
                             int light=call.skyLight().get(x,y,z)|(call.blockLight().get(x,y,z)<<4);
                             data[(((call.sectionY()&1)*16+y)<<10)|(((call.chunkZ()&1)*16+z)<<5)|((call.chunkX()&1)*16+x)]
                                     =((long)block<<27)|((long)biome<<47)|((long)light<<56);

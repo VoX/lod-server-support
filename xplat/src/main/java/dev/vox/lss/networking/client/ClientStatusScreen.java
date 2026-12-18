@@ -39,11 +39,12 @@ public final class ClientStatusScreen extends Screen {
         var client = net.minecraft.client.Minecraft.getInstance();
         if (client.player != null) client.gui.chatListener().handleSystemMessage(message, false);
     }
-    @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    // LINE FLAVOR (26.4): the mouse position and the tick delta moved into the extractor.
+    @Override public void extractRenderState(GuiGraphicsExtractor graphics) {
         graphics.fill(0, 0, width, height, 0xe0101010);
         // The newer text submission API discards zero-alpha colors. Use opaque
         // ARGB and submit foreground after the background/base screen.
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        super.extractRenderState(graphics);
         graphics.centeredText(font, title, width / 2, 12, 0xffffffff);
         var snapshot = ClientStatus.latest();
         var lines = ClientStatusComponents.lines(snapshot);

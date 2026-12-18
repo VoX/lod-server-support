@@ -2,7 +2,6 @@ package dev.vox.lss.seed;
 
 import dev.vox.lss.common.LSSLogger;
 import dev.vox.lss.config.LSSClientConfig;
-import dev.vox.lss.mixin.AccessorBiomeManager;
 import net.minecraft.client.Minecraft;
 
 import java.util.OptionalLong;
@@ -53,34 +52,31 @@ public final class ClientWorldSeed {
     }
 
     /**
-     * Reads {@code BiomeManager.biomeZoomSeed} through the {@code @Accessor}.
+     * LINE FLAVOR (26.4): there is no seed to read. Minecraft 26.4 no longer tells the
+     * client the world's hashed seed: {@code CommonPlayerSpawnInfo} lost {@code seed}, a
+     * {@code ClientLevel} has no {@code BiomeManager} and {@code Level.getBiomeManager()}
+     * is gone (javap, 26.4). Up to 26.3 this read {@code BiomeManager.biomeZoomSeed}
+     * through an accessor mixin, which this line does not carry.
      *
-     * <p>Empty means "we could not read it", and every reason lands here identically: no
-     * level yet, or the mixin never applied (a loader whose config missed the entry — the
-     * {@code instanceof} is the graceful-degradation seam, and it is why the value is never
-     * assumed). Contained: a seed read must never be the thing that breaks a join.
+     * <p>Empty means "we could not read it", as it always did, so every caller keeps the
+     * path it already has for that: client caches use the bare address bucket
+     * ({@link WorldSubKey}), and Distant Horizons receipts are off (26.4 line plan 3.4,
+     * with what that costs: a returning player downloads their radius once more after
+     * the server moves to 26.4, and worlds behind one proxy address share a bucket).
+     * {@code SeedAccessorContractTest} holds this to the game: it is red on the day a
+     * 26.4.x client is told a seed again.
      *
      * <p>{@code diagnose} keeps "switch off = zero behaviour change" true of the LOG as
-     * well as the key: with the switch on, a failed read IS the difference between the
-     * two behaviours and is worth one debug line.
+     * well as the key.
      */
     private static OptionalLong readBiomeZoomSeed(Minecraft mc, boolean diagnose) {
-        try {
-            var level = mc.level;
-            if (level == null) return OptionalLong.empty();
-            if (level.getBiomeManager() instanceof AccessorBiomeManager accessor) {
-                return OptionalLong.of(accessor.lss$getBiomeZoomSeed());
-            }
-            if (diagnose) {
-                LSSLogger.debug("world-seed accessor not applied — keeping the bare address bucket");
-            }
-            return OptionalLong.empty();
-        } catch (Throwable t) {
-            if (t instanceof VirtualMachineError vme) throw vme;
-            if (diagnose) {
-                LSSLogger.debug("world seed unreadable (" + t + ") — keeping the bare address bucket");
-            }
-            return OptionalLong.empty();
+        if (diagnose && mc.level != null && !SEED_ABSENCE_LOGGED) {
+            SEED_ABSENCE_LOGGED = true;
+            LSSLogger.debug("no world seed on this Minecraft — keeping the bare address bucket");
         }
+        return OptionalLong.empty();
     }
+
+    /** One debug line a client run, not one per derive point. */
+    private static volatile boolean SEED_ABSENCE_LOGGED;
 }

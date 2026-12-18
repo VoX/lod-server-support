@@ -360,13 +360,22 @@ public final class ClientCommandActions {
      *  server's own before the merge (see {@code ExtraCommandRootGuard}). */
     public static boolean commandListHas(String name) {
         var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
-        return connection != null && connection.getCommands().getRoot().getChild(name) != null;
+        if (connection == null) return false;
+        // LINE FLAVOR (26.4): the list is a SuggestionBox (getCommands() is gone), and a
+        // box keeps its dispatcher to itself. A parse of nothing hands out the tree's
+        // root without touching it.
+        var root = connection.commandSuggestions().parse("", connection.getSuggestionsProvider())
+                .parseResults().getContext().getRootNode();
+        return root.getChild(name) != null;
     }
 
     /** The identity of the server's command list this client holds now; null when not connected. */
     public static Object commandList() {
         var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
-        return connection == null ? null : connection.getCommands();
+        // LINE FLAVOR (26.4): the SuggestionBox. The game makes a new one for every
+        // command list the server sends (SuggestionBox.fromPacket) and carries the
+        // current one across the configuration phase (CommonListenerCookie).
+        return connection == null ? null : connection.commandSuggestions();
     }
 
     public static <S> LiteralArgumentBuilder<S> reloadSubtree(

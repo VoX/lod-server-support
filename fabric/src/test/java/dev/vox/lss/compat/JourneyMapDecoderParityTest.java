@@ -156,9 +156,11 @@ class JourneyMapDecoderParityTest {
                     assertSame(expected[i].getBlockState(x, y, z), decoded[i].getBlockState(x, y, z),
                             "section " + i + " block " + x + "," + y + "," + z);
                 }
-                for (int y = 0; y < 4; y++) for (int z = 0; z < 4; z++) for (int x = 0; x < 4; x++) {
-                    assertSame(expected[i].getNoiseBiome(x, y, z), decoded[i].getNoiseBiome(x, y, z),
-                            "section " + i + " biome cell " + x + "," + y + "," + z);
+                // LINE FLAVOR (26.4): a section holds one biome per block, and JourneyMap's
+                // format 3 carries all 4096.
+                for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                    assertSame(expected[i].getBiome(x, y, z), decoded[i].getBiome(x, y, z),
+                            "section " + i + " biome at " + x + "," + y + "," + z);
                 }
             }
             var light = (DataLayer) call(snapshot, "getBlockLight", i);

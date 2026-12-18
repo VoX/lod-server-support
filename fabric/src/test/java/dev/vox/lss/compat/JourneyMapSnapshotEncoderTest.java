@@ -87,7 +87,9 @@ class JourneyMapSnapshotEncoderTest {
         assertEquals(12, h.chunkZ());
         var in = h.payload();
         assertEquals(JourneyMapSnapshotEncoder.MAGIC, in.readInt());
-        assertEquals(2, in.readUnsignedByte());
+        // LINE FLAVOR (26.4): JourneyMap's network format 3 (one biome per block; 2 up to 26.3).
+        assertEquals(JourneyMapSnapshotEncoder.FORMAT, in.readUnsignedByte());
+        assertEquals(3, JourneyMapSnapshotEncoder.FORMAT);
         assertEquals(-4, in.readInt());
         assertEquals(-64, in.readInt());
         assertEquals(320, in.readInt(), "max build height EXCLUSIVE");
@@ -149,7 +151,7 @@ class JourneyMapSnapshotEncoderTest {
         unpack(in, 4096, bits);
         int biomes = readVarInt(in);
         for (int i = 0; i < biomes; i++) in.readUTF();
-        unpack(in, 64, in.readUnsignedByte());
+        unpack(in, JourneyMapSnapshotEncoder.SECTION_BIOMES, in.readUnsignedByte());
         assertEquals(1, in.readUnsignedByte());
         assertEquals(1, in.readUnsignedByte());
         assertEquals(256, unpack(in, 256, 9)[0]);

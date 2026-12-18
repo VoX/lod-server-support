@@ -40,9 +40,10 @@ public final class ClientSettingsSaveScreen extends Screen {
             onClose();
         }).bounds(x + 210, height - 40, 100, 20).build());
     }
-    @Override public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+    // LINE FLAVOR (26.4): the mouse position and the tick delta moved into the extractor.
+    @Override public void extractRenderState(GuiGraphicsExtractor graphics) {
         graphics.fill(0, 0, width, height, 0xe0101010);
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
+        super.extractRenderState(graphics);
         graphics.centeredText(font, title, width / 2, 20, 0xffffffff);
         Component message = Component.translatable(draft.outcome() == ClientSettingsEditSession.Outcome.CONFLICT
                 ? "lss.settings.conflict_detail" : "lss.settings.failure_detail");

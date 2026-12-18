@@ -96,8 +96,9 @@ class XaeroTileExtractorTest {
     private static void setBiome(LevelChunkSection section, int x, int y, int z,
                                  ResourceKey<Biome> biome) {
         Holder<Biome> holder = BIOME_LOOKUP.getOrThrow(biome);
+        // LINE FLAVOR (26.4): a section's container holds one biome per block.
         ((PalettedContainer<Holder<Biome>>) section.getBiomes())
-                .getAndSet(x >> 2, (y & 15) >> 2, z >> 2, holder);
+                .getAndSet(x & 15, y & 15, z & 15, holder);
     }
 
     /** Fill one full 16×16 layer of a section at local y. */

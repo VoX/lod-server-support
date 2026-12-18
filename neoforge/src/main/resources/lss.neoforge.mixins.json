@@ -21,7 +21,6 @@
     "AccessorScreenWidgets",
     "AccessorLivingEntity",
     "AccessorEntityRenderDispatcher",
-    "AccessorBiomeManager",
     "SodiumDraftHook"
   ]
 }

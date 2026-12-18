@@ -655,7 +655,10 @@ final class XaeroTileExtractor {
             var section = sectionFor(y);
             if (section == null) return null;
             try {
-                Holder<Biome> holder = section.getNoiseBiome(x >> 2, (y & 15) >> 2, z >> 2);
+                // LINE FLAVOR (26.4): a section holds one biome per BLOCK, and Xaero's
+                // own writer reads it per block (getBiome(x & 15, y & 15, z & 15)).
+                // getNoiseBiome (one per 4x4x4 cell) is gone.
+                Holder<Biome> holder = section.getBiome(x & 15, y & 15, z & 15);
                 return holder == null ? null : holder.unwrapKey().orElse(null);
             } catch (Throwable t) {
                 return null; // a biome-less section degrades to "no biome", never fails the tile
@@ -698,7 +701,9 @@ final class XaeroTileExtractor {
         // Water by TYPE, not tag (tag lookups throw while tags are unbound): the
         // approximation of Xaero's fluid-translucency test — water overlays, lava floors.
         var type = fluid.getType();
-        return type == Fluids.WATER || type == Fluids.FLOWING_WATER;
+        // LINE FLAVOR (26.4): one fluid per kind (vanilla's FluidRenameFix dropped the
+        // FLOWING_* twins), so still and flowing water are both Fluids.WATER.
+        return type == Fluids.WATER;
     }
 
     /** The native buggedStates memo: a throwing getMapColor is remembered so a bugged
