@@ -8,7 +8,7 @@ https://github.com/user-attachments/assets/721fb344-890e-4e03-ab36-539444427f7b
 
 ## Compatibility
 
-Clients use the Fabric mod on every version; on 26.3, 26.2, 26.1, and 1.21.1 a NeoForge client works as well. Voxy publishes 26.3 builds (0.2.20-beta, Fabric). Voxy runs on the OpenGL graphics backend only, so keep Graphics API on Default or OpenGL. No Voxy port exists for NeoForge 26.3, so a NeoForge 26.3 client gets map ingestion only. Voxy has no 26.4 build yet, so a 26.4 client gets map ingestion only, and far players within its own render distance. Supported servers:
+Clients use the Fabric mod on every version; on 26.3, 26.2, 26.1, and 1.21.1 a NeoForge client works as well. Voxy publishes 26.3 builds (0.2.20-beta, Fabric). Voxy runs on the OpenGL graphics backend only, so keep Graphics API on Default or OpenGL. No Voxy port exists for NeoForge 26.3, so a NeoForge 26.3 client gets map ingestion only. Voxy has no 26.4 build yet, so a 26.4 client gets map ingestion only. Supported servers:
 
 | Minecraft | Support | Fabric, Paper | Folia | NeoForge | Far players on a NeoForge client | Sponge |
 | --- | --- | --- | --- | --- | --- | --- |

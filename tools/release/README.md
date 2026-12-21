@@ -29,7 +29,7 @@ The publish tools print their plan by default and act only with `--publish`.
 
 1. Gate every shipping line on its final commit (`gate-locked.sh`), then record the results.
 2. Merge the release PRs, create the annotated tags locally (`git tag -a --cleanup=verbatim`).
-3. `tag_chain.sh <version>`. A beta ships the full lines: `LSS_RELEASE_LINES=1.21.1,26.3`, plus a follower line in its
+3. `tag_chain.sh <version>`. A beta ships 26.3 and 1.21.1: `LSS_RELEASE_LINES=1.21.1,26.3`, plus a follower line in its
    first releases (decision 0011): `LSS_RELEASE_LINES=1.21.1,26.4,26.3`. It refuses a
    support line whose sync point is behind the release commit on main. Frozen lines are not
    compared: a crash fix on 26.1 and 1.21.10 is `LSS_RELEASE_LINES=1.21.10,26.1` with no main tag.
