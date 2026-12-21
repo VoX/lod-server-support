@@ -5,7 +5,7 @@
 #
 # Usage: tag_chain.sh <version> [first-line]
 #   first-line resumes after a stop (for example "26.2"); verified lines are not pushed again.
-#   LSS_RELEASE_LINES=1.21.1,26.3 restricts the set (a beta ships two lines).
+#   LSS_RELEASE_LINES=1.21.1,26.4,26.3 restricts the set (a beta ships the full lines).
 # Tags must already exist locally: annotated, --cleanup=verbatim, on the merge commits.
 # A red release run is never re-run: recover from its attached artifacts (recover_modrinth.py).
 set -u
