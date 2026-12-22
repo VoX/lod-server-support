@@ -10,9 +10,10 @@ whose operator sets `far_players.map_markers` to `"world_map"` or `"all"`. The d
 The setting is a request to unmodified clients, like `privacy.request_no_map_ingestion`: the
 positions reach far-player clients either way.
 
-A marker follows the same rules as LSS's own far-player model where they apply: sneaking players
-and players the team name-tag rule hides get no marker, and a player who turned off Share My
-Position is never sent at all.
+Markers show exactly the players far players already show, so a player hidden from far players
+(excluded, opted out where the mode allows it, vanished, hidden by permission) never appears. On
+top of that, markers follow the far-player name tag's rules: sneaking players and players the team
+name-tag rule hides get no marker.
 
 LSS's own renderer keeps its stance: depth-tested only, no see-through pass. The see-through
 in-world heads that Xaero's Minimap draws for tracked players are Xaero's display, reached only

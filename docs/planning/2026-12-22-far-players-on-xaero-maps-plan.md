@@ -69,14 +69,21 @@ C. Speak Xaero's tracked-player packets from the LSS server. Rejected: impersona
 2. **Wire.** Two new `sessionFlags` bits: `SESSION_FLAG_FAR_PLAYER_WORLD_MAP = 0x10`,
    `SESSION_FLAG_FAR_PLAYER_MINIMAP = 0x20` (`"all"` sets both). One helper computes the whole
    per-session flags int (deny + marker bits) and every send site on both platforms passes that int,
-   so no site can drop a bit: Fabric/NeoForge `forSession` and its census, and Paper's own encoder
+   so no site can drop a bit. Marker bits also ride `enabled=false` frames (far players keep
+   running in a world whose distance is 0), except revocations and `OFF_SERVER` answers, where the
+   session has no far players and the helper zeroes them. The client reads the marker bits
+   whatever `enabled` says, as it does the deny bit. Sites: Fabric/NeoForge `forSession` and its census, and Paper's own encoder
    and sender interface (`PaperPayloadHandler`, `PaperRequestProcessingService`), whose wrapped
    sends get the same single value. `MapPolicyWiringContractTest` is extended so each site must
    read the marker setting, not loosened.
 3. **Live reload.** `/lsslod reload` that changes only `map_markers` runs the flags-only push
-   (`repushSessionConfig(true)`). The per-session memo `lastMapFlagsSent` widens from the deny
-   boolean to the flags int without reason bits; the map-policy sweep's count follows. Same on
-   Paper (`adoptedMapPolicy` path).
+   (`repushSessionConfig(true)`). That push carries each session's stored deny bit and replaces
+   only the marker bits, so a permission-backend failure during it cannot flip an exempt player to
+   deny (the sweep already keeps the last value on a failed read). The per-session memo
+   `lastMapFlagsSent` widens from the deny boolean to the flags int without reason bits; the
+   map-policy sweep's `Boolean.FALSE.equals(lastSent)` becomes a test of the deny bit. Same on
+   Paper (`adoptedMapPolicy` path). Map markers are independent of the map-ingestion policy:
+   `serverAllowsWrites` and `request_no_map_ingestion` do not touch them, nor they those.
 4. **Client gate.** `ClientSessionGate` keeps `serverFarPlayerMapBits` from the accept path,
    reset at JOIN and at disconnect (as the deny flag). The flags-only fast path fires when any
    non-reason flag bit changed, so a markers toggle never rebuilds the request manager.
@@ -87,20 +94,31 @@ C. Speak Xaero's tracked-player packets from the LSS server. Rejected: impersona
 6. **The Xaero adapter** (`xplat/.../compat/XaeroPlayerMarkers`):
    - Registers lazily on the client thread (first client tick), once per JVM, under the id
      `"lss_far_players"`; retries while `HudMod.INSTANCE` is null; a lookup failure logs one INFO
-     line and disables that half; nothing throws into Xaero.
+     line and disables that half; nothing throws into Xaero. Each system proxy is created once
+     (the Minimap compares `getSystem()` by identity) and its handler answers `equals`,
+     `hashCode` and `toString`. A completed registration calls `maybeSendPrefs()`, since it may
+     land after the session-ready prefs send.
    - One stable `Marker` per UUID, kept across a full roster while the UUID is still present;
      cleared at JOIN and at session end.
    - The iterator is empty unless: `show_on_maps` on, the server bit for that half set, a roster
      applied on this connection, and `tracker.dimension()` equals the client level's dimension.
-   - Skips: the local player; players the client has an entity for (`level.getPlayerByUUID`),
-     which Xaero's radar already shows (this also keeps the radar's "tracked" category and in-world
-     heads off near players); players with `POSE_SNEAK`; players the team name-tag ladder hides
-     (the renderer's rule, moved to one shared helper both call).
+   - Skips, both halves: the local player; players with `POSE_SNEAK`; players the team name-tag
+     rule hides (a new xplat helper keyed by player name: `level.getScoreboard().getPlayersTeam`
+     against the local player's team, the same ladder the Fabric renderer applies to its proxies;
+     NeoForge 26.3 has no renderer, so the helper cannot live there).
+   - Skips, Minimap half only: players the client has an entity for (`level.getPlayerByUUID`).
+     Xaero's radar already shows them, and reporting them would put every nearby player in the
+     radar's "tracked" category and give them in-world heads. The World Map half keeps them: it
+     already hides a marker the radar drew (`wasRenderedOnRadar`), and without a Minimap the skip
+     would leave nearby players off the map and make a far marker vanish at entity range.
    - Positions from `FarPlayerMotion.sample(now)`; the dimension key from `ResourceKey.create`
      through the line's seam (interned, as Xaero compares by reference).
-7. **Players can find out why.** `/lss status` gets a "Map markers:" line (shown / not allowed by
-   this server / server older than 0.26 / no Xaero map / Xaero version not supported / needs an
-   LOD session). `/lsslod diag`'s `FarPlayers:` line gets `map_markers=<off|world_map|all>`.
+7. **Players can find out why.** `/lss status` gets a "Map markers:" line: shown on <World Map /
+   World Map and Minimap>; this server allows the World Map only (when only the Minimap is
+   installed); not turned on by this server (also what a server older than 0.26 looks like: the
+   wire carries no server version); turned off in your settings; no Xaero map installed; this
+   Xaero version is not supported; needs an LOD connection (receiving on, and Voxy or Map
+   Ingestion). `/lsslod diag`'s `FarPlayers:` line gets `map_markers=<off|world_map|all>`.
 8. **Not included:** JourneyMap (not asked for; its plugin API could be a later backend, and the
    server setting is worded neutrally so it would fit), other dimensions (the server never sends
    them), a separate map range, a per-viewer permission (the bit is per session, so it can come
@@ -122,14 +140,24 @@ C. Speak Xaero's tracked-player packets from the LSS server. Rejected: impersona
 Server (Fabric/NeoForge `server.yaml` and Paper `paper.yaml` templates), a commented line with the
 default in code and a legacy name (decision 0009; `OutsideWorldBorderSettingsTest` pins the set):
 
+Exact form per the pinned commented-key convention (`OutsideWorldBorderSettingsTest`,
+`ShowPermissionRefusalSettingsTest`: `#key` with no space, continuation lines `#   `, above an
+existing key of the group, with the "delete the `#` … 0.25 and older … take the line out again"
+sentence; `SettingsStore` 203-210). Content:
+
 ```yaml
 far_players:
-  # Lets players with this mod and Xaero's maps see far players as map markers. A request to
-  # unmodified clients: positions are sent to far-player clients either way. "world_map" = World
-  # Map only; "all" = also the Minimap, which by default also shows them in the world, through
-  # terrain. Players who turned off Share My Position never appear.
-  # map_markers: "off" # "off", "world_map" or "all"
+  #map_markers: "off" # Show far players as markers on players' Xaero maps: "off", "world_map" or "all".
+  #   "world_map" = Xaero's World Map only; "all" = also the Minimap, which by default also shows
+  #   them in the world, through terrain. Markers show exactly the players far players already
+  #   show (needs mode other than "off"), minus sneaking players. A request to unmodified clients:
+  #   positions reach far-player clients either way. Delete the # to set it; versions 0.25 and
+  #   older refuse this line, so take the line out again before going back to them.
 ```
+
+A value check beside `far_players.mode` (off / world_map / all), a legacy name in
+`COMMENTED_SERVER_LEGACY_NAMES`, the hard-coded inline description, and the enum in
+`settings-schema.json`.
 
 Client, in the experimental sidecar (`SIDECAR_PATHS`), so the main client file stays readable by
 0.25 and older:
@@ -139,11 +167,15 @@ far_players:
   show_on_maps: true # Show far players on Xaero's maps where the server allows it.
 ```
 
+The client description is in the hard-coded inline-comment switch (`SettingsSchema` 80-88), since
+sidecar keys are not in `client.yaml`.
+
 Sodium option, visible on every loader, "Show on Maps" (zh_cn, zh_tw): tooltip "Shows far players
-on Xaero's Minimap and World Map. Needs Xaero's maps and a server that allows it. Works even when
-Show Far Players is off." When the server does not allow it: "Not allowed by this server."
-Share My Position tooltip becomes "Let other players see you at a distance, as a model and, on
-servers that allow it, on their maps."
+on Xaero's maps where the server allows it. See /lss status for why markers are missing." The
+tooltip states the server's current answer when connected: "This server allows the World Map
+only." / "Not turned on by this server." Share My Position tooltip becomes "Let other players see
+you at a distance, as a model and, on servers that allow it, on their maps." (true in mode
+"required" too: there the tooltip already says the server decides.)
 
 Defaults: server `"off"` (matches Xaero's `everyoneTracksEveryone`, default false; no existing
 server changes what players are exposed to after the update); client on (acts only where the
@@ -152,8 +184,8 @@ this plan does not propose it.
 
 Downgrade: a 0.26 server file loads on 0.25 unless the operator uncommented `map_markers` (then
 delete that line). A client sidecar holding `show_on_maps: false` makes 0.25 ignore the whole
-sidecar (its other values fall back to their defaults), as with `extend_far_plane`. Both go in
-settings.md and the README's downgrade paragraph. `docs/reference/settings-schema.json` is
+sidecar (its other values fall back to their defaults), as with `extend_far_plane`. A 0.25 save rewrites the sidecar without the key, so `false` reverts to the default after a
+round trip through 0.25. All go in settings.md and the README's downgrade paragraph. `docs/reference/settings-schema.json` is
 regenerated.
 
 ## 6. Wire and protocol impact
@@ -174,13 +206,15 @@ gets the disjointness pin.
 - Unit: prefs `enabled` truth table (toggle, RENDER_AVAILABLE, show_on_maps, bits, registered
   halves).
 - Unit: adapter: stable identity across updates and a full roster; removal when dropped; empty
-  for each gate; skips local, entity-present, sneaking and team-hidden players; dimension guard.
+  for each gate; skips local, sneaking and team-hidden players on both halves; skips
+  entity-present players on the Minimap half only and keeps them on the World Map half;
+  dimension guard; system proxies created once.
 - Binding surface: every resolved Xaero member against the World Map goldens and new Minimap
   goldens per line (classfile level, as `XaeroBindingSurfaceTest`), including the exact-return
   accessor choice on 1.21.1.
 - Settings: commented-key set, template round-trip, sidecar key, a 0.25-readable main file.
 - Mutation checks (each must fail a test): drop the server-bit check; a fresh object per update;
-  drop the sneak skip; drop the entity-present skip; a send site passing 0 for the marker bits;
+  drop the sneak skip; apply the entity-present skip to the World Map half; a send site passing 0 for the marker bits;
   the memo back to the deny boolean.
 - Live: Fabric 26.3 and Paper 26.3 servers, two clients with Xaero's Minimap and World Map, the
   second 1000 blocks away. `"world_map"`: on the World Map, not on the Minimap. `"all"`: both, and
@@ -210,12 +244,13 @@ Release notes (`### New Features`):
 Reply on decision:
 
 > @rmfandyplayz Thanks for the idea and the research. This is planned for LSS 0.26.0. Far players
-> will show on Xaero's World Map, and optionally the Minimap, as normal player markers. The server
-> owner has to turn it on first (`far_players.map_markers`, off by default, applies with
-> `/lsslod reload`). Each player can hide the markers on their own screen with a new "Show on
-> Maps" option, and a player who turns off "Share My Position" won't appear on anyone's map. It
-> only shows players the server already sends as far players, and hides players who are sneaking.
-> I'll update this issue when it ships.
+> will show on Xaero's World Map, and optionally the Minimap, as normal player markers. It is off
+> by default: the server owner turns it on with `far_players.map_markers` in the server config
+> (the line is commented out; it applies with `/lsslod reload`). The World Map only, or both maps,
+> is the owner's choice, because the Minimap also shows tracked players in the world. Markers show
+> exactly the players far players already show, minus anyone sneaking, so hiding from far players
+> also hides you from maps. Each player can also turn the markers off on their own screen with a
+> new "Show on Maps" option. I'll update this issue when it ships.
 
 ## 10. Risks
 
@@ -256,6 +291,23 @@ against the code or the jars before folding.
 | C14 | More broadcast work; distance follows the client's min/max | Stated in §3.5 |
 | C15 | Full roster resets marker identity | Fixed: keep identity by UUID |
 | C10' | JourneyMap "closed API" wording wrong | Fixed: §3.8 |
+
+Fold re-review (1 Opus, over the rewritten sections): no blockers.
+
+| # | Finding | Disposition |
+| --- | --- | --- |
+| R1 | Marker bits on `enabled=false` frames; zero them on revocation and `OFF_SERVER` | Fixed: §3.2 |
+| R2 | Markers-only push re-reads the deny permission; a backend failure could flip an exempt player | Fixed: carries the stored deny bit (§3.3) |
+| R3 | Entity-present skip belongs on the Minimap only (World Map already dedups by `wasRenderedOnRadar`; else a hole and a handoff flicker) | Fixed: §3.6, tests follow |
+| R4 | Team rule is private to the Fabric renderer and needs a proxy entity | Fixed: xplat helper by player name |
+| R5 | System proxies once; handler answers Object methods | Fixed: §3.6 |
+| R6 | Commented-key template form pinned by tests | Fixed: §5 exact form |
+| R7 | "Share My Position off = never appears" false in mode "required" (verified `server.yaml` 178-194) | Fixed: wording everywhere |
+| R8 | "Server older than 0.26" cannot be detected | Fixed: merged into "not turned on by this server" |
+| R9 | Status/tooltip miss "World Map only" and "turned off in your settings"; tooltip names an option hidden on NeoForge 26.3; LOD session requirement | Fixed: §3.7, §5 |
+| R10 | Decision 0012 says model rules; sneak and team are the name tag's rules | Fixed in 0012 |
+| R11 | Late registration must re-send prefs | Fixed: §3.6 |
+| R12 | A 0.25 save drops the sidecar key (reverts to default) | Noted under downgrade |
 
 ## 12. As built
 
