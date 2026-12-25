@@ -346,6 +346,11 @@ rebuild on markers-only reloads). Every finding verified against the code before
 | I11b | A full roster may make Xaero rebuild an element momentarily | Kept: unconfirmed; marker identity is kept by UUID across it |
 | I11c | The name `"all"` | Kept: its meaning is frozen in decision 0012 |
 | I11d | Default off | Kept: the owner's call to revisit |
+| F-R1 | Fold read: a refused or revoked session (its answer strips the bits) got the tooltip "Not turned on by this server." while `/lss status` said "not available on this connection" | Fixed: `MapMarkerAnswer.REFUSED` (the `MapMarkersStatus.refused` rule); the tooltip adds " Not available on this connection."; Share My Position adds nothing |
+| F-R2 | Fold read: zh_cn/zh_tw "not available" read as a broken connection | Fixed: 在此连接上不可用 / 在此連線上不可用 (status value and tooltip sentence) |
+| F-R3 | Fold read: the "identical reload pushes nothing" checks never reached the push path; the Fabric/NeoForge/Sponge diag line had no test | Fixed: a direct `repushSessionConfig(true, false)` memo-skip pin for an enabled session on both cores; `FarPlayersDiagLineTest` |
+| F-R4 | Fold read: "waiting" outranked "turned off in your settings" and "not connected" | Fixed: reordered |
+| F-R5 | Fold read: the client log line named only `map_markers` though a mode-off reload triggers it too; README named only the setting as the 0.19-0.25 restart trigger | Fixed: neutral log line; README names the mode switch |
 
 ## 12. As built
 
@@ -499,6 +504,22 @@ tooltip test and the gametest above.
   option placed last → `ClientOptionCatalogTest.theShippedShapeIsPinned`;
   no Xaero condition, and Share My Position without the maps sentence →
   `ClientOptionCatalogTest.showOnMapsStatesTheServersAnswer`.
+
+**Fold read (§11 F-R1..F-R5), as built.** `MenuContext.MapMarkerAnswer.of(answered, refused,
+bits)` with `REFUSED`; `Tooltip.mapMarkerAnswer(worldMapOnly, notOnServer, refused)` and a
+`markersRefusedKey`; `MapMarkersStatus` order: no Xaero map, unsupported, off in settings, not
+connected, waiting, needs an LOD connection, not available, then the server's bits. The client
+log line reads "This server does not show far players on maps right now (far_players.map_markers,
+far_players.mode)". `LSSServerCommands.farPlayersDiagLineOrNull` is package-private for
+`FarPlayersDiagLineTest`. Tests after it: `:common:test` 1613, `:fabric:test` 2557 (6 skipped
+tools), `:paper:test` 686, `:neoforge:test` 25, `:sponge:test` 29, all passed;
+`:fabric:runGameTest` all 105 passed. Mutation checks: `MapMarkerAnswer` ignoring the refusal →
+`ClientOptionCatalogTest.showOnMapsStatesTheServersAnswer`; the xplat diag line without the
+markers condition → `FarPlayersDiagLineTest.theLineShowsTheMarkersOnAnEmptyServerWheneverTheyAreOn`;
+"waiting" first again → `MapMarkersStatusTest.aPendingHalfIsNotOnAndOnlyPendingHalvesAreWaiting`;
+no memo skip on Paper → `PaperMapPolicyTest.aMarkersOnlyReloadPushesTheFlagsOnceToCapableSessions`
+(and three more); no memo skip on xplat → the gametest
+`aMarkersOnlyReloadPushesOnceAndAModeOffReloadDropsTheBits` (and two map-policy gametests).
 
 **Not done here:** the §8 visual pass (maintainer, real clients; the §7 live check passed);
 client gametests and `:sponge:bootSmoke` (they start a game client or a server); the ports to
