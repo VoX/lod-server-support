@@ -81,11 +81,13 @@ public final class FarPlayerClientSupport {
     private static volatile boolean framesWanted = true;
 
     /**
-     * A prefs frame is being sent (release review 0.26.0). After a "no" the server stops sending
+     * A prefs frame was sent (release review 0.26.0). After a "no" the server stops sending
      * without clearing this client's roster, so the tracker is cleared here and frames still in
      * flight are dropped until a "yes"; the server answers every prefs receipt with a full
-     * roster, which repopulates. Without this, turning markers (or the renderer) back on showed
-     * the frozen old positions until that roster arrived.
+     * roster, which repopulates (at most one per 5 s, so a quick off-on shows nothing for up to
+     * that long). Without this, turning markers (or the renderer) back on showed the frozen old
+     * positions until that roster arrived. Only a send that went counts: a failed "no" leaves the
+     * server subscribed, and its frames must keep applying (fold read).
      */
     static void notePrefsSent(boolean enabled) {
         framesWanted = enabled;
@@ -96,9 +98,17 @@ public final class FarPlayerClientSupport {
     }
 
     private static FarPlayerPreferenceDelivery.Outcome enqueuePreference(FarPlayerWire.Prefs prefs) {
-        notePrefsSent(prefs.enabled());
-        return FarPlayerPreferenceDelivery.Outcome.valueOf(dev.vox.lss.platform.LoaderServices.get().enqueueToServer(
-                new dev.vox.lss.networking.payloads.FarPlayerPrefsC2SPayload(FarPlayerWire.encodePrefs(prefs))).name());
+        return sendPrefs(prefs, p -> FarPlayerPreferenceDelivery.Outcome.valueOf(dev.vox.lss.platform.LoaderServices.get()
+                .enqueueToServer(new dev.vox.lss.networking.payloads.FarPlayerPrefsC2SPayload(FarPlayerWire.encodePrefs(p))).name()));
+    }
+
+    /** The send, then {@link #notePrefsSent} only when it went (client thread; frames hop to it,
+     *  so none lands in between). */
+    static FarPlayerPreferenceDelivery.Outcome sendPrefs(FarPlayerWire.Prefs prefs,
+            java.util.function.Function<FarPlayerWire.Prefs, FarPlayerPreferenceDelivery.Outcome> enqueue) {
+        var outcome = enqueue.apply(prefs);
+        if (outcome == FarPlayerPreferenceDelivery.Outcome.SENT) notePrefsSent(prefs.enabled());
+        return outcome;
     }
 
     /** The handshake-composition term. The soak/benchmark property gate (FARP §3.3):
