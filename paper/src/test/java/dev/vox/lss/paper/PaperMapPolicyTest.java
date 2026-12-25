@@ -932,6 +932,10 @@ class PaperMapPolicyTest {
         var same = config.snapshot();
         reload(same, 2);
         assertEquals(1, sent.size(), "an unchanged reload pushes nothing");
+        // The push path itself (fold read F-R3): the reload above never reaches it, a direct
+        // flags-only push does, and the memo skips the enabled session.
+        service.repushSessionConfig(true, false);
+        assertEquals(1, sent.size(), "a flags-only push with nothing new sends nothing");
 
         MutablePaperSettings.set(config, "far_players.map_markers", "all");
         reload(same, 3);

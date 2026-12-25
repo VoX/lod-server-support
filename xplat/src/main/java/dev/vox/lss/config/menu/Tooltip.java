@@ -15,7 +15,7 @@ import java.util.Objects;
  */
 public record Tooltip(Condition condition, String whenTrueKey, String whenFalseKey, String nativeOnlyKey,
                       String serverBlockedKey, String markersWorldMapOnlyKey, String markersNotOnServerKey,
-                      String markersBothKey) {
+                      String markersBothKey, String markersRefusedKey) {
 
     public Tooltip(Condition condition, String whenTrueKey, String whenFalseKey) {
         this(condition, whenTrueKey, whenFalseKey, null, null);
@@ -27,13 +27,13 @@ public record Tooltip(Condition condition, String whenTrueKey, String whenFalseK
 
     public Tooltip(Condition condition, String whenTrueKey, String whenFalseKey, String nativeOnlyKey,
                    String serverBlockedKey) {
-        this(condition, whenTrueKey, whenFalseKey, nativeOnlyKey, serverBlockedKey, null, null, null);
+        this(condition, whenTrueKey, whenFalseKey, nativeOnlyKey, serverBlockedKey, null, null, null, null);
     }
 
     /** A native-only integration has a truthful tooltip while DH is selected. */
     public Tooltip nativeOnly(String key) {
         return new Tooltip(condition, whenTrueKey, whenFalseKey, Objects.requireNonNull(key),
-                serverBlockedKey, markersWorldMapOnlyKey, markersNotOnServerKey, markersBothKey);
+                serverBlockedKey, markersWorldMapOnlyKey, markersNotOnServerKey, markersBothKey, markersRefusedKey);
     }
 
     /** Map ingestion's third display-time condition (map-policy plan A4): the connected
@@ -41,23 +41,25 @@ public record Tooltip(Condition condition, String whenTrueKey, String whenFalseK
      *  server" while that holds, whatever the local setting says. */
     public Tooltip serverBlocked(String key) {
         return new Tooltip(condition, whenTrueKey, whenFalseKey, nativeOnlyKey,
-                Objects.requireNonNull(key), markersWorldMapOnlyKey, markersNotOnServerKey, markersBothKey);
+                Objects.requireNonNull(key), markersWorldMapOnlyKey, markersNotOnServerKey, markersBothKey,
+                markersRefusedKey);
     }
 
     /** Show on Maps (far players on maps plan §5): the tooltip states the connected server's
      *  current answer — "This server allows the World Map only." / "Not turned on by this
      *  server." — and is the plain text with no connection or with both maps allowed. */
-    public Tooltip mapMarkerAnswer(String worldMapOnlyKey, String notOnServerKey) {
+    public Tooltip mapMarkerAnswer(String worldMapOnlyKey, String notOnServerKey, String refusedKey) {
         return new Tooltip(condition, whenTrueKey, whenFalseKey, nativeOnlyKey, serverBlockedKey,
-                Objects.requireNonNull(worldMapOnlyKey), Objects.requireNonNull(notOnServerKey), null);
+                Objects.requireNonNull(worldMapOnlyKey), Objects.requireNonNull(notOnServerKey), null,
+                Objects.requireNonNull(refusedKey));
     }
 
     /** Share My Position (implementation review fold): while the connected server sets either
-     *  map-marker bit, "This server also shows you on players' Xaero maps."; otherwise the plain
-     *  text. */
+     *  map-marker bit, "This server also shows you on players' Xaero maps."; otherwise (a refused
+     *  session included) the plain text. */
     public Tooltip whenMapMarkersOn(String key) {
         Objects.requireNonNull(key);
-        return new Tooltip(condition, whenTrueKey, whenFalseKey, nativeOnlyKey, serverBlockedKey, key, null, key);
+        return new Tooltip(condition, whenTrueKey, whenFalseKey, nativeOnlyKey, serverBlockedKey, key, null, key, null);
     }
 
     /** The environment tests a tooltip may switch on. Each maps to one {@link MenuContext}
@@ -106,6 +108,7 @@ public record Tooltip(Condition condition, String whenTrueKey, String whenFalseK
             case WORLD_MAP_ONLY -> markersWorldMapOnlyKey;
             case NOT_ON_SERVER -> markersNotOnServerKey;
             case WORLD_MAP_AND_MINIMAP -> markersBothKey;
+            case REFUSED -> markersRefusedKey;
             case NONE -> null;
         };
         if (answer != null) return answer;
@@ -117,7 +120,8 @@ public record Tooltip(Condition condition, String whenTrueKey, String whenFalseK
      *  request) must be read when the tooltip shows. */
     public boolean resolvesAtDisplay() {
         return condition == Condition.GOVERNOR_ON || nativeOnlyKey != null || serverBlockedKey != null
-                || markersWorldMapOnlyKey != null || markersNotOnServerKey != null || markersBothKey != null;
+                || markersWorldMapOnlyKey != null || markersNotOnServerKey != null || markersBothKey != null
+                || markersRefusedKey != null;
     }
 
     /** Renderers that register once call this from their display-time tooltip callback. */
@@ -128,7 +132,7 @@ public record Tooltip(Condition condition, String whenTrueKey, String whenFalseK
     /** Every key this tooltip can resolve to (distinct, in declaration order). */
     public List<String> keys() {
         return java.util.stream.Stream.of(whenTrueKey, whenFalseKey, nativeOnlyKey, serverBlockedKey,
-                        markersWorldMapOnlyKey, markersNotOnServerKey, markersBothKey)
+                        markersWorldMapOnlyKey, markersNotOnServerKey, markersBothKey, markersRefusedKey)
                 .filter(Objects::nonNull).distinct().toList();
     }
 }

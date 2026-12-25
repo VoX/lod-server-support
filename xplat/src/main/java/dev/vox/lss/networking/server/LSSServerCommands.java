@@ -409,7 +409,7 @@ public class LSSServerCommands {
      *  implementation review fold: an operator checks the setting on an empty server too).
      *  Inert servers at the default render nothing, so soak/benchmark diag output is
      *  byte-unchanged (E1 baseline neutrality). */
-    private static String farPlayersDiagLineOrNull(
+    static String farPlayersDiagLineOrNull(
             RequestProcessingService service) {
         var fp = service.getFarPlayerService();
         if (fp == null) return null; // partial rigs (mocked service seams)
