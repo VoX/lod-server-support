@@ -650,16 +650,22 @@ public class LSSPaperPlugin extends JavaPlugin implements PluginMessageListener,
                         boolean denyMapIngestion = dev.vox.lss.common.MapPolicy.decide(
                                 this.lssConfig.requestNoMapIngestion(),
                                 serviceGate::mapIngestionExempt).deny();
+                        // Far players on maps plan §3.2: the one flags int (deny and the
+                        // map-marker bits, read at send time); a disabled answer other than
+                        // "this world is off" drops the marker bits (SessionFlags.answer).
+                        int sessionFlags = dev.vox.lss.common.SessionFlags.of(capabilities,
+                                denyMapIngestion, this.lssConfig.mapMarkers());
                         int version = sessionConfigVersionFor(dialect);
                         PaperPayloadHandler.sendSessionConfig(bukkitPlayer,
                                 version,
                                 enabled, offReason, lodDistanceChunks, generationEnabled,
-                                capabilities, denyMapIngestion);
+                                sessionFlags);
                         if (service != null) {
                             // The last flags this session was sent (map-ingestion permission
                             // plan §3.3; a no-op unless the frame carries the field).
                             service.getServiceGateState().noteMapFlagsSent(nmsPlayer.getUUID(),
-                                    version, capabilities, denyMapIngestion);
+                                    version, dev.vox.lss.common.SessionFlags.answer(sessionFlags,
+                                            enabled, offReason));
                         }
                     }
                 }),

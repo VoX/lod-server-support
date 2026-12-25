@@ -24,7 +24,8 @@ copy any desired changes back into JSON before downgrading.
 Invalid authoritative YAML never falls back to JSON. Reload does not write files.
 
 Experimental client keys (`lod.source`, `lod.dh.*`, `lod.voxy_border_fill`,
-`integrations.map_ingestion.nether_store_mib`, `far_players.extend_far_plane`) live in a
+`integrations.map_ingestion.nether_store_mib`, `far_players.extend_far_plane`,
+`far_players.show_on_maps`) live in a
 sidecar file beside the selected client file (`lss-client-experimental.yaml` or
 `vss-client-experimental.yaml`), so the main client file stays readable by v0.16.0.
 The sidecar holds only nondefault values; deleting it restores the defaults. Allow DH
@@ -61,6 +62,20 @@ everyone, and a player can hide with Share My Position) and, new in 0.21.0, `req
 `vss.farplayers.hidden`; a player whose choice is overridden is told so once in chat).
 **Server downgrade exception:** LSS 0.20 and older reject the value `required`, so a
 server file that says `mode: "required"` loads there only after changing it.
+
+`far_players.map_markers` (0.26.0) shows far players as markers on players' Xaero maps:
+`off` (the default), `world_map` (Xaero's World Map only) or `all` (also the Minimap, which
+with Xaero's default options also shows them in the world, through terrain). It is applied
+by a reload and is a request to unmodified clients: positions reach far-player clients
+either way. Markers show the players far players show, minus sneaking players and players
+whose team hides their name tag. Each player can turn them off with Show on Maps
+(`far_players.show_on_maps`, client, experimental file, default on). **Server downgrade
+exception:** the templates carry the key as a commented line; LSS 0.25 and older reject
+it, so a server file where it was uncommented loads there only after deleting that line.
+**Client downgrade:** an experimental file holding `show_on_maps: false` makes 0.25 and
+older ignore that whole file (its other values fall back to their defaults), as with
+`extend_far_plane`; a save there rewrites it without the key, so `false` reverts to the
+default after a round trip through 0.25.
 
 ## Fabric / NeoForge / Sponge server
 
@@ -114,6 +129,7 @@ server file that says `mode: "required"` loads there only after changing it.
 | far_players.send_spectators | boolean | false |  | H | all |
 | far_players.excluded_players | string_list | [] |  | H | all |
 | far_players.hide_permission_holders | boolean | false |  | H | all |
+| far_players.map_markers | string | "off" |  | H | all |
 | paper.update_events | string_list | ["org.bukkit.event.block.BlockPlaceEvent","org.bukkit.event.block.BlockBreakEvent","org.bukkit.event.block.BlockExplodeEvent","org.bukkit.event.entity.EntityExplodeEvent","org.bukkit.event.block.BlockBurnEvent","org.bukkit.event.block.BlockFadeEvent","org.bukkit.event.block.BlockFormEvent","org.bukkit.event.block.BlockGrowEvent","org.bukkit.event.block.BlockSpreadEvent","org.bukkit.event.block.LeavesDecayEvent","org.bukkit.event.block.BlockPistonExtendEvent","org.bukkit.event.block.BlockPistonRetractEvent","org.bukkit.event.entity.EntityChangeBlockEvent","org.bukkit.event.world.StructureGrowEvent"] |  | R | paper |
 
 The generated document includes feature explanations, resource costs and zero meanings.
@@ -302,6 +318,13 @@ privacy:
 # Exclusions, spectator and invisibility rules, vanish and disguises apply in every mode.
 far_players:
   mode: "on" # "off", "opt_in", "on" (players may opt out) or "required" (only permission holders may).
+  #map_markers: "off" # Show far players as markers on players' Xaero maps: "off", "world_map" or "all".
+  #   "world_map" = Xaero's World Map only; "all" = also the Minimap, which by default also shows
+  #   them in the world, through terrain. Markers show the players far players already show
+  #   (needs mode other than "off"), minus sneaking players and players whose team hides their
+  #   name tag. A request to unmodified clients: positions reach far-player clients either way.
+  #   Delete the # to set it; versions 0.25 and older refuse this line, so take the line out
+  #   again before going back to them.
   update_interval_ticks: 10 # 10 ticks = two updates/second at 20 TPS; range 2–100.
   distance:
     min_blocks: 0 # 0 = no additional inner ring; cannot exceed max_blocks.
@@ -368,6 +391,7 @@ far_players:
 | far_players.send_spectators | boolean | false |  | H | all |
 | far_players.excluded_players | string_list | [] |  | H | all |
 | far_players.hide_permission_holders | boolean | false |  | H | all |
+| far_players.map_markers | string | "off" |  | H | all |
 | paper.update_events | string_list | ["org.bukkit.event.block.BlockPlaceEvent","org.bukkit.event.block.BlockBreakEvent","org.bukkit.event.block.BlockExplodeEvent","org.bukkit.event.entity.EntityExplodeEvent","org.bukkit.event.block.BlockBurnEvent","org.bukkit.event.block.BlockFadeEvent","org.bukkit.event.block.BlockFormEvent","org.bukkit.event.block.BlockGrowEvent","org.bukkit.event.block.BlockSpreadEvent","org.bukkit.event.block.LeavesDecayEvent","org.bukkit.event.block.BlockPistonExtendEvent","org.bukkit.event.block.BlockPistonRetractEvent","org.bukkit.event.entity.EntityChangeBlockEvent","org.bukkit.event.world.StructureGrowEvent"] |  | R | paper |
 
 The generated document includes feature explanations, resource costs and zero meanings.
@@ -549,6 +573,13 @@ privacy:
 # Exclusions, spectator and invisibility rules, vanish and disguises apply in every mode.
 far_players:
   mode: "on" # "off", "opt_in", "on" (players may opt out) or "required" (only permission holders may).
+  #map_markers: "off" # Show far players as markers on players' Xaero maps: "off", "world_map" or "all".
+  #   "world_map" = Xaero's World Map only; "all" = also the Minimap, which by default also shows
+  #   them in the world, through terrain. Markers show the players far players already show
+  #   (needs mode other than "off"), minus sneaking players and players whose team hides their
+  #   name tag. A request to unmodified clients: positions reach far-player clients either way.
+  #   Delete the # to set it; versions 0.25 and older refuse this line, so take the line out
+  #   again before going back to them.
   update_interval_ticks: 10 # 10 ticks = two updates/second at 20 TPS; range 2–100.
   distance:
     min_blocks: 0 # 0 = no additional inner ring; cannot exceed max_blocks.
@@ -619,6 +650,7 @@ paper:
 | far_players.full_bright | boolean | false |  | H | all |
 | far_players.render_distance_blocks | integer | 0 | 0–16384 blocks | H | all |
 | far_players.extend_far_plane | boolean | true |  | H | all |
+| far_players.show_on_maps | boolean | true |  | H | all |
 | far_players.animation_distance_blocks | integer | 512 | 0–16384 blocks | H | all |
 | far_players.sharing.enabled | boolean | true |  | H | all |
 | far_players.sharing.max_distance_blocks | integer | 0 | 0–16384 blocks | H | all |
@@ -720,6 +752,8 @@ far_players:
   # far clipping plane, out to the farthest far player; it only acts while an LOD mod such
   # as Voxy is drawing, and not while a shader pack is on. Fog can still hide very distant players:
   # turn off your LOD mod's fog if they fade out.
+  # show_on_maps (experimental file, default true) shows far players on Xaero's maps where
+  # the server allows it; /lss status says why markers are missing.
   animation_distance_blocks: 512 # Animate nearby proxies; 0 = no walk animation.
   # Controls whether others may see your position through the far-player feature.
   # This does not hide you from normal Minecraft tracking or unrelated systems.

@@ -331,6 +331,9 @@ public class PaperCommands implements CommandExecutor, TabCompleter {
             PaperRequestProcessingService service) {
         var fp = service.getFarPlayerService();
         if (fp == null) return null; // partial rigs (mocked service seams)
-        return fp.subscriberCount() > 0 || fp.rosterFramesSent() > 0 || fp.optedOut() > 0 ? fp.diagLine() : null;
+        if (!(fp.subscriberCount() > 0 || fp.rosterFramesSent() > 0 || fp.optedOut() > 0)) return null;
+        // Far players on maps (plan §3.7): the operator's map_markers, whatever the line's counts.
+        var config = service.getConfig();
+        return fp.diagLine(config == null ? null : config.mapMarkers());
     }
 }

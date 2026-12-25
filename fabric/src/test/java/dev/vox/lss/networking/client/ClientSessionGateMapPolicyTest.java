@@ -68,7 +68,7 @@ class ClientSessionGateMapPolicyTest {
     }
 
     private static SessionConfigS2CPayload v20(boolean deny) {
-        return SessionConfigS2CPayload.forSession(V, true, 64, true, 4554, CAPS, deny);
+        return SessionConfigS2CPayload.forSession(V, true, 64, true, 4554, dev.vox.lss.common.SessionFlags.of(CAPS, deny, "off"));
     }
 
     /** A v20 frame from an old server (or a site that omitted the field): flags absent. */
@@ -135,7 +135,7 @@ class ClientSessionGateMapPolicyTest {
     @Test
     void theClampKeepsEveryComponent() {
         gate.onJoin(true, false, true, true);
-        var hostile = SessionConfigS2CPayload.forSession(V, true, 1_000_000, true, 5023, CAPS, true);
+        var hostile = SessionConfigS2CPayload.forSession(V, true, 1_000_000, true, 5023, dev.vox.lss.common.SessionFlags.of(CAPS, true, "off"));
         gate.onSessionConfig(hostile, true, true);
         var cfg = built.getLast();
         assertEquals(LSSConstants.MAX_LOD_DISTANCE, cfg.lodDistanceChunks(), "still clamped");
@@ -170,7 +170,7 @@ class ClientSessionGateMapPolicyTest {
         assertNotSame(first, gate.getRequestManager(),
                 "an identical re-send keeps today's rebuild contract (the fast path is flags-ONLY)");
         var second = gate.getRequestManager();
-        gate.onSessionConfig(SessionConfigS2CPayload.forSession(V, true, 128, true, 4554, CAPS, true),
+        gate.onSessionConfig(SessionConfigS2CPayload.forSession(V, true, 128, true, 4554, dev.vox.lss.common.SessionFlags.of(CAPS, true, "off")),
                 true, true);
         assertNotSame(second, gate.getRequestManager(), "a distance change rebuilds");
         assertFalse(gate.serverAllowsMapIngestion(), "…and still applies the flag");
@@ -291,7 +291,7 @@ class ClientSessionGateMapPolicyTest {
         assertEquals(9, FarPlayerClientSupport.tracker().currentEpoch());
         events.clear();
 
-        gate.onSessionConfig(SessionConfigS2CPayload.forSession(V, false, 64, true, 4554, CAPS, true),
+        gate.onSessionConfig(SessionConfigS2CPayload.forSession(V, false, 64, true, 4554, dev.vox.lss.common.SessionFlags.of(CAPS, true, "off")),
                 true, true, true);
         assertFalse(gate.isServerEnabled());
         assertEquals(-1, FarPlayerClientSupport.tracker().currentEpoch(), "far players ended");

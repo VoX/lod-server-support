@@ -52,7 +52,7 @@ class YamlSettingsCodecTest {
         }
         var client=SettingsSchema.client();var cc=new YamlSettingsCodec<>(client);
         assertEquals(client.defaults(),cc.parse(cc.defaults()).normalized());
-        assertEquals(35,client.descriptors().size());
+        assertEquals(36,client.descriptors().size());
         assertTrue(client.descriptors().stream().allMatch(d->d.platform()==SettingsSchema.Platform.ALL));
     }
     @Test void retiredDhTimerAndProtocolSelectorLoadWithoutBecomingAnActiveSettingOrWeakeningUnknownKeyChecks() {

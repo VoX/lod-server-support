@@ -386,6 +386,18 @@ public final class LSSConstants {
     /** The three reason bits. */
     public static final int SESSION_FLAG_OFF_REASONS =
             SESSION_FLAG_OFF_SERVER | SESSION_FLAG_OFF_WORLD | SESSION_FLAG_OFF_PERMISSION;
+    /** Far players on maps (issue #538, plan §3.2/§6): the operator's
+     *  {@code far_players.map_markers} allows markers on Xaero's World Map. Read whatever
+     *  {@code enabled} says (far players keep running in a world whose distance is 0); zeroed
+     *  on an answer that ends the session's far players ({@link SessionFlags#answer}). Clients
+     *  0.19 to 0.22 test bit 0 only, 0.23 to 0.25 read only the reason bits on an
+     *  {@code enabled=false} answer, so these are invisible to them. */
+    public static final int SESSION_FLAG_FAR_PLAYER_WORLD_MAP = 0x10;
+    /** Also Xaero's Minimap (the setting's {@code "all"}, which sets both bits). */
+    public static final int SESSION_FLAG_FAR_PLAYER_MINIMAP = 0x20;
+    /** The two map-marker bits. */
+    public static final int SESSION_FLAG_FAR_PLAYER_MAP_MARKERS =
+            SESSION_FLAG_FAR_PLAYER_WORLD_MAP | SESSION_FLAG_FAR_PLAYER_MINIMAP;
     /** {@code sessionFlags} sentinel: the field is absent from the frame (the encoder omits
      *  it; the client decodes absence as "unchanged" and keeps the connection's value). */
     public static final int SESSION_FLAGS_ABSENT = -1;

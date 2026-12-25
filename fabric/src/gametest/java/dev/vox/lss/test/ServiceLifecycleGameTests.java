@@ -2535,7 +2535,7 @@ public class ServiceLifecycleGameTests {
             helper.assertTrue(push.enabled() && push.sessionFlags() == LSSConstants.SESSION_FLAG_DENY_MAP_INGESTION
                             && push.lodDistanceChunks() == 251,
                     "the full re-push carries the new distance and the armed flags: " + push);
-            helper.assertTrue(Boolean.TRUE.equals(service.getServiceGateState().lastMapFlagsSent(capable.getUUID())),
+            helper.assertTrue(Integer.valueOf(dev.vox.lss.common.LSSConstants.SESSION_FLAG_DENY_MAP_INGESTION).equals(service.getServiceGateState().lastMapFlagsSent(capable.getUUID())),
                     "…and records them");
             helper.assertTrue(pushes.get(0)[0] == old && !((SessionConfigS2CPayload) pushes.get(0)[1]).enabled()
                             && pushes.stream().filter(e -> e[0] == old).count() == 1,
@@ -2578,7 +2578,7 @@ public class ServiceLifecycleGameTests {
             LSSServerNetworking.handleHandshake(new HandshakeC2SPayload(
                     LSSConstants.PROTOCOL_VERSION, VOXEL | MAP_BIT), capable, service, replies::add);
             helper.assertTrue(replies.size() == 1 && replies.get(0).sessionFlags() == 0
-                            && Boolean.FALSE.equals(gateState.lastMapFlagsSent(uuid)),
+                            && Integer.valueOf(0).equals(gateState.lastMapFlagsSent(uuid)),
                     "premise: the granted capable client may ingest");
             var pushes = new ArrayList<SessionConfigS2CPayload>();
             service.setSessionConfigPusher((to, payload) -> { if (to == capable) pushes.add(payload); });
@@ -2589,7 +2589,7 @@ public class ServiceLifecycleGameTests {
             service.runMapPolicySweep(config);
             service.runMapPolicySweep(config);
             helper.assertTrue(pushes.isEmpty(), "a failed read pushes nothing, got " + pushes.size());
-            helper.assertTrue(Boolean.FALSE.equals(gateState.lastMapFlagsSent(uuid))
+            helper.assertTrue(Integer.valueOf(0).equals(gateState.lastMapFlagsSent(uuid))
                             && gateState.mapPolicyExemptCount() == 1,
                     "the session keeps what it was last told (and is counted so)");
             helper.assertTrue(service.denyMapIngestionFor(capable, config),
@@ -2808,6 +2808,53 @@ public class ServiceLifecycleGameTests {
     }
 
 
+    // ---- far players on maps (plan §3.2, §3.3) ----
+
+    /**
+     * The handshake reply carries the map-marker bits the setting asks for; a markers-only push
+     * (the reload's flags-only path, {@code repushSessionConfig(true, false)}) tells a capable
+     * session the new bits once, keeps the stored deny bit, and an unchanged second push sends
+     * nothing (the memo is the flags int).
+     */
+    @GameTest(structure = "fabric-gametest-api-v1:empty", maxTicks = 200)
+    public void mapMarkersRideTheReplyAndAMarkersOnlyPushTellsACapableSessionOnce(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        var server = level.getServer();
+        var capable = placeMockServerPlayer(helper);
+        var uuid = capable.getUUID();
+        var config = new ServiceSettingsFixture();
+        var service = new RequestProcessingService(server, config);
+        var gateState = service.getServiceGateState();
+        try {
+            config.set("far_players.map_markers", "world_map");
+            var replies = new ArrayList<SessionConfigS2CPayload>();
+            LSSServerNetworking.handleHandshake(new HandshakeC2SPayload(
+                    LSSConstants.PROTOCOL_VERSION, VOXEL | MAP_BIT), capable, service, replies::add);
+            helper.assertTrue(replies.size() == 1 && replies.get(0).enabled()
+                            && replies.get(0).sessionFlags() == LSSConstants.SESSION_FLAG_FAR_PLAYER_WORLD_MAP,
+                    "the reply carries the World Map bit: " + replies);
+            var pushes = new ArrayList<SessionConfigS2CPayload>();
+            service.setSessionConfigPusher((to, payload) -> { if (to == capable) pushes.add(payload); });
+            service.repushSessionConfig(true, false);
+            helper.assertTrue(pushes.isEmpty(), "nothing new: no push");
+            config.set("far_players.map_markers", "all");
+            service.repushSessionConfig(true, false);
+            helper.assertTrue(pushes.size() == 1
+                            && pushes.get(0).sessionFlags() == LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS
+                            && pushes.get(0).enabled()
+                            && pushes.get(0).lodDistanceChunks() == replies.get(0).lodDistanceChunks(),
+                    "one flags-only push with both bits: " + pushes);
+            helper.assertTrue(Integer.valueOf(LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS)
+                    .equals(gateState.lastMapFlagsSent(uuid)), "the memo holds the flags int");
+            service.repushSessionConfig(true, false);
+            helper.assertTrue(pushes.size() == 1, "a second push with nothing new sends nothing");
+        } finally {
+            service.shutdown();
+            server.getPlayerList().remove(capable);
+        }
+        helper.succeed();
+    }
+
     // ---- the map-ingestion exemption (map-ingestion permission plan §3, §6) ----
 
     /**
@@ -2840,7 +2887,7 @@ public class ServiceLifecycleGameTests {
             helper.assertTrue(replies.size() == 1 && replies.get(0).enabled()
                             && replies.get(0).sessionFlags() == LSSConstants.SESSION_FLAG_DENY_MAP_INGESTION,
                     "premise: a non-exempt capable client is told the request");
-            helper.assertTrue(Boolean.TRUE.equals(gateState.lastMapFlagsSent(uuid)),
+            helper.assertTrue(Integer.valueOf(dev.vox.lss.common.LSSConstants.SESSION_FLAG_DENY_MAP_INGESTION).equals(gateState.lastMapFlagsSent(uuid)),
                     "the handshake reply records the flags it sent");
             var pushes = new ArrayList<SessionConfigS2CPayload>();
             service.setSessionConfigPusher((to, payload) -> { if (to == capable) pushes.add(payload); });

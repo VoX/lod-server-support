@@ -88,9 +88,10 @@ class OutsideWorldBorderSettingsTest {
         }
     }
 
-    /** Both commented keys are handled by one list, in the schema and in the migration. */
-    @Test void theListOfCommentedKeysNamesBothAndTheirLegacyNames() {
-        assertEquals(java.util.Set.of("service.show_permission_refusal", KEY), SettingsSchema.COMMENTED_SERVER_KEYS.keySet());
+    /** Every commented key is handled by one list, in the schema and in the migration. */
+    @Test void theListOfCommentedKeysNamesEveryOneAndTheirLegacyNames() {
+        assertEquals(java.util.Set.of("service.show_permission_refusal", KEY, "far_players.map_markers"),
+                SettingsSchema.COMMENTED_SERVER_KEYS.keySet());
         assertEquals(SettingsSchema.COMMENTED_SERVER_KEYS.keySet(), SettingsSchema.COMMENTED_SERVER_LEGACY_NAMES.keySet());
         assertEquals(false, SettingsSchema.COMMENTED_SERVER_KEYS.get(KEY));
         assertEquals(true, SettingsSchema.COMMENTED_SERVER_KEYS.get("service.show_permission_refusal"));

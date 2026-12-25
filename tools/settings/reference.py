@@ -31,7 +31,8 @@ def render(data: dict | None = None) -> str:
               "copy any desired changes back into JSON before downgrading.",
               "Invalid authoritative YAML never falls back to JSON. Reload does not write files.", "",
               "Experimental client keys (`lod.source`, `lod.dh.*`, `lod.voxy_border_fill`,",
-              "`integrations.map_ingestion.nether_store_mib`, `far_players.extend_far_plane`) live in a",
+              "`integrations.map_ingestion.nether_store_mib`, `far_players.extend_far_plane`,",
+              "`far_players.show_on_maps`) live in a",
               "sidecar file beside the selected client file (`lss-client-experimental.yaml` or",
               "`vss-client-experimental.yaml`), so the main client file stays readable by v0.16.0.",
               "The sidecar holds only nondefault values; deleting it restores the defaults. Allow DH",
@@ -63,7 +64,20 @@ def render(data: dict | None = None) -> str:
               "(everyone is shown and cannot opt out, except holders of `lss.farplayers.hidden` /",
               "`vss.farplayers.hidden`; a player whose choice is overridden is told so once in chat).",
               "**Server downgrade exception:** LSS 0.20 and older reject the value `required`, so a",
-              "server file that says `mode: \"required\"` loads there only after changing it.", ""]
+              "server file that says `mode: \"required\"` loads there only after changing it.", "",
+              "`far_players.map_markers` (0.26.0) shows far players as markers on players' Xaero maps:",
+              "`off` (the default), `world_map` (Xaero's World Map only) or `all` (also the Minimap, which",
+              "with Xaero's default options also shows them in the world, through terrain). It is applied",
+              "by a reload and is a request to unmodified clients: positions reach far-player clients",
+              "either way. Markers show the players far players show, minus sneaking players and players",
+              "whose team hides their name tag. Each player can turn them off with Show on Maps",
+              "(`far_players.show_on_maps`, client, experimental file, default on). **Server downgrade",
+              "exception:** the templates carry the key as a commented line; LSS 0.25 and older reject",
+              "it, so a server file where it was uncommented loads there only after deleting that line.",
+              "**Client downgrade:** an experimental file holding `show_on_maps: false` makes 0.25 and",
+              "older ignore that whole file (its other values fall back to their defaults), as with",
+              "`extend_far_plane`; a save there rewrites it without the key, so `false` reverts to the",
+              "default after a round trip through 0.25.", ""]
     for key, title in [("server", "Fabric / NeoForge / Sponge server"), ("paper", "Paper / Folia server"), ("client", "Client")]:
         schema = data[key]
         output += ["## " + title, "", "| YAML path | Type | Default | Range / units | Timing | Applicability |", "| --- | --- | --- | --- | --- | --- |"]
