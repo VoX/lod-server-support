@@ -1,7 +1,10 @@
 # Far players on Xaero's maps plan (issue #538)
 
-Status: PLANNED and reviewed (2026-12-22; 1 Opus correctness + 1 Fable decisions critic, folded in
-§11). Owner: maintainer runs. Target: 0.26.0 (the train after 0.25.0).
+Status: IMPLEMENTED on `release/v0.26.0-mc26.3` (26.3, the reference line), 2026-12-24; unit,
+binding-surface and server gametests green, the §7 mutation checks done (§12). Not yet done: the
+§7 live checks and the §8 visual pass, and the ports to the other lines. Planned and reviewed
+2026-12-22 (1 Opus correctness + 1 Fable decisions critic, folded in §11). Owner: maintainer runs.
+Target: 0.26.0 (the train after 0.25.0).
 
 ## 1. Problem and evidence
 
@@ -311,4 +314,112 @@ Fold re-review (1 Opus, over the rewritten sections): no blockers.
 
 ## 12. As built
 
-(filled at implementation)
+Built on `release/v0.26.0-mc26.3` (26.3) in four code commits and this record.
+
+**Server and wire.**
+- `common/.../SessionFlags.java` is the one helper: `of(capabilities, deny, mapMarkers)` gives the
+  whole flags int (absent without `CAPABILITY_MAP_POLICY`); `answer(flags, enabled, offReason)` adds
+  the reason. New bits in `LSSConstants`: `SESSION_FLAG_FAR_PLAYER_WORLD_MAP` (0x10),
+  `_MINIMAP` (0x20).
+- `SessionConfigS2CPayload.forSession` takes the flags int; `withOffReason` goes through `answer`.
+  Paper: `PaperPayloadHandler.encodeSessionConfigFlags` / `sendSessionConfig(..., sessionFlags)`
+  and `PaperRequestProcessingService.SessionConfigSender.send(..., capabilities, sessionFlags)`.
+  All twelve production send sites (xplat 6, Paper 6) assign `int sessionFlags` from
+  `SessionFlags.of(..., config.mapMarkers())`; `MapPolicyWiringContractTest` pins that and that
+  every `forSession` / Paper send passes it last.
+- Reload: `adoptedMapMarkers` on both services; a reload that changes the markers (and not the
+  distance or generation) runs `repushSessionConfig(true, rereadMapPolicy)`, which keeps each
+  session's stored deny bit unless the map policy changed in the same reload.
+  `ServiceGateState.lastMapFlagsSent` is now the flags int without reason bits; the sweep tests
+  its deny bit.
+- `FarPlayerBroadcastService.diagLine(mapMarkers)`: `map_markers=` after `bytes=` on both cores.
+- Settings: `far_players.map_markers` (`SettingsSchemaSpecs`, the value check beside
+  `far_players.mode`, `COMMENTED_SERVER_KEYS` / `_LEGACY_NAMES`, the hard-coded description, the
+  commented line in `server.yaml` and `paper.yaml` above `update_interval_ticks`);
+  `far_players.show_on_maps` (client, `SIDECAR_PATHS`, default true, hard-coded description,
+  a comment line in `client.yaml`). `ServerConfigBase.mapMarkers()`.
+
+**Client.**
+- `ClientSessionGate`: `serverFarPlayerMapBits`, written on the accept path from any frame that
+  carries flags, reset at JOIN and disconnect; any non-reason flag change takes the fast path.
+  `ClientNetGlue.serverFarPlayerMapBits()`.
+- `FarPlayerClientSupport.prefsEnabled(...)` (§3.5), used by the prefs frame; markers are cleared
+  at JOIN and session end; `onMapMarkersRegistered()` re-sends prefs.
+- `xplat/.../compat/XaeroMarkerBindings.java` (the bindings, recorded for the golden test) and
+  `XaeroPlayerMarkers.java` (registration, proxies, `collect`, the production view); wired from
+  `ModCompat` (`xaeroworldmap`; `xaerominimap` or `xaerominimapfair`).
+- `xplat/.../networking/client/FarPlayerNameTagRule.java`: the team ladder, used by the markers
+  and by the Fabric `FarPlayerRenderer`.
+- `FarPlayerClientTracker.onRoster(uuid)` and `trackedView()` (marker identity across a full
+  roster; no copy per map update).
+- `common/.../diagnostics/MapMarkersStatus.java`, the snapshot's `mapMarkers` (schema 8), the
+  "Map markers:" status line.
+- Option "Show on Maps" (`lss:far_players_show_on_maps`, every loader) with
+  `Tooltip.mapMarkerAnswer` and `MenuContext.MapMarkerAnswer`; strings in en_us, zh_cn, zh_tw.
+
+**Goldens.** Minimap goldens in `gradle.properties` / `fabric/build.gradle` like the World Map
+ones: `nlWMQvIZ` (fabric 26.6.3), `i4pchAk0` (neoforge 26.6.3), floor `bxZ2OjkZ` (fabric 26.5.1,
+the oldest 26.3 build). Downloaded through Gradle's Modrinth Maven; each jar's full sha512 was
+compared with Modrinth's and matched (prefixes recorded beside the pins).
+`XaeroMarkerBindingSurfaceTest` checks every member each half records against the World Map
+goldens (WM half) and the Minimap goldens (Minimap half), that the proxied interfaces have no
+abstract method the proxies do not answer, and that exactly one `HudMod` accessor returns exactly
+the manager. All six jars pass, the floors included.
+
+**Deviations, each the smallest faithful change.**
+1. Dimension key (§3.6): the markers hand Xaero the client level's own `level.dimension()` object,
+   not `ResourceKey.create` through a seam. The guard already requires the far players' dimension
+   to be the level's, so this is the very object Xaero compares by reference, and no per-line
+   seam is needed.
+2. Zeroing (§3.2): one rule in `SessionFlags.answer` instead of a list of sites: on
+   `enabled=false` the marker bits survive only with reason `OFF_WORLD`. That covers `OFF_SERVER`,
+   every revocation, and also a revocation the operator keeps private (reason 0), which a
+   reason-based list would have missed.
+3. Paper: the sender seam keeps `capabilities` (tests record it) and takes the flags int; the
+   deny-only encoders stay as package-private test conveniences.
+4. Template text (§5): "minus sneaking players" became "minus sneaking players and players whose
+   team hides their name tag", since the adapter also applies the team rule and the plan's
+   sentence would be false for those players.
+5. Show on Maps tooltip (§5): "See /lss status for why markers are missing." became "If markers
+   are missing, the mod's status command says why." Lang values may not name a command root
+   (`ClientOptionCatalogTest.noLangValueSpellsACommandRoot`; option tooltips are rendered without
+   the brand argument, so `/%s` would show literally).
+6. Share My Position tooltip: the plan's sentence replaces the first sentence; the existing "Apply
+   saves and activates this preference. Normal Minecraft tracking is independent." stay.
+7. `/lss status` (§3.7): two states beyond the plan's list so that every state has a true line:
+   "not connected", and "shown on the Minimap" (World Map unsupported here, Minimap allowed).
+8. `settings-schema.json` has no enum field for any key; the three values are in the
+   description, as for `far_players.mode`.
+9. The xplat reload path is tested by a server gametest that calls
+   `repushSessionConfig(true, false)` directly
+   (`mapMarkersRideTheReplyAndAMarkersOnlyPushTellsACapableSessionOnce`); the full reconcile is
+   tested on Paper (`PaperMapPolicyTest`).
+
+**Tests** (final run on the branch head, Java 25 platform build, Java 21 for `:common:test`):
+`:common:test` 1610, `:fabric:test` 2556 (6 skipped tool tests, as before), `:paper:test` 683,
+`:neoforge:test` 25, `:sponge:test` 29, all passed; `:fabric:runGameTest` "All 105 required tests
+passed". New: `SessionFlagsTest`, `MapMarkersSettingsTest`, `MapMarkersStatusTest`,
+`XaeroPlayerMarkersTest`, `XaeroMarkerBindingSurfaceTest`, `ClientSessionGateMapMarkersTest`,
+three `PaperMapPolicyTest` cases, wire pins in `SessionConfigFlagsWireTest` and `WireParityTest`,
+the disjointness pin in `SessionOffReasonTest`, `ServiceGateStateTest` memo cases, the Show on Maps
+tooltip test and the gametest above.
+
+**Mutation checks (§7)**, each applied, run, seen red, restored (the file compared clean with git):
+- drop the server-bit check: `XaeroPlayerMarkersTest.theIteratorIsEmptyUnlessEveryGateHolds`;
+- a fresh object per update: `XaeroPlayerMarkersTest.eachPlayerKeepsOneObjectAcrossUpdatesAndAFullRoster`
+  (and `xaeroReadsTheMarkersThroughTheRegisteredProxies`);
+- drop the sneak skip: `XaeroPlayerMarkersTest.bothHalvesSkipTheLocalPlayerSneakingPlayersAndTeamHiddenPlayers`;
+- the entity-present skip on the World Map half too:
+  `XaeroPlayerMarkersTest.anEntityPresentPlayerIsSkippedOnTheMinimapOnlyAndKeptOnTheWorldMap`;
+- a send site with no marker bits: xplat dimension push passing `"off"` →
+  `MapPolicyWiringContractTest.everyFlagsVariableIsAssignedFromTheOneHelper`; the Paper dimension
+  push passing `"off"` → `PaperMapPolicyTest.theDimensionChangePushCarriesTheMarkerBits`; the xplat
+  repush passing `0` to `forSession` →
+  `MapPolicyWiringContractTest.everyProductionForSessionCallPassesTheSessionFlags`;
+- the memo back to the deny boolean:
+  `PaperMapPolicyTest.aMarkersOnlyReloadPushesTheFlagsOnceToCapableSessions` and
+  `ServiceGateStateTest.theMemoKeepsTheMarkerBitsAndDropsTheReasonBits`.
+
+**Not done here:** the §7 live checks and the §8 visual pass (maintainer, real clients);
+client gametests and `:sponge:bootSmoke` (they start a game client or a server); the ports to
+1.21.1 (its Minimap accessor `getPlayerTracker()`, erased descriptors), 26.2, 1.21.11 and 26.4.
