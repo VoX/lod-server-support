@@ -71,11 +71,11 @@ final class XaeroMarkerBindings {
             MethodHandle getter = lookup.findStaticGetter(hud, "INSTANCE", hud);
             record(group, getter, lookup);
             this.instance = getter.asType(MethodType.methodType(Object.class));
-            // The accessor by EXACT return type (plan §1): Minimap 26.4.2 (1.21.1) names it
-            // getPlayerTracker() and also keeps a deprecated getPlayerTrackerSystemManager()
-            // whose return type is a SUBCLASS of the manager; 26.6.x names it
-            // getRenderedPlayerTrackerManager(). Exactly one public no-arg instance method may
-            // return exactly the manager type.
+            // The accessor by EXACT return type (plan §1): the Minimap's 1.21.1 builds (25.1.0
+            // and 26.6.0 checked) name it getPlayerTracker() and also keep a deprecated
+            // getPlayerTrackerSystemManager() whose return type is a SUBCLASS of the manager;
+            // its 26.x builds (26.5.1, 26.6.3) name it getRenderedPlayerTrackerManager().
+            // Exactly one public no-arg instance method may return exactly the manager type.
             Method accessor = null;
             for (Method m : hud.getMethods()) {
                 if (m.getParameterCount() == 0 && m.getReturnType() == manager
