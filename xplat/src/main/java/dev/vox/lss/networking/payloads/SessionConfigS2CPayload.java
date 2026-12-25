@@ -66,49 +66,42 @@ public record SessionConfigS2CPayload(
 
     /**
      * The production construction for every non-v16 send site (handshake reply, reload
-     * re-push, revocation push, dimension-change push — map-policy plan A2's site table):
-     * each passes the SESSION's capabilities and reads the map policy at send time. The
-     * flags field exists only for a session that declared
-     * {@link LSSConstants#CAPABILITY_MAP_POLICY}; the encoder additionally requires a
-     * version-20 frame, so the 19/18 echoes never carry it.
+     * re-push, revocation push, dimension-change push — map-policy plan A2's site table).
+     * {@code sessionFlags} is the session's whole flags int from {@link
+     * dev.vox.lss.common.SessionFlags#of} (the deny bit and the far-player map-marker bits, read
+     * at send time; absent unless the session declared {@link LSSConstants#CAPABILITY_MAP_POLICY}
+     * — far players on maps plan §3.2: one value, so no site can drop a bit). The encoder
+     * additionally requires a version-20 frame, so the 19/18 echoes never carry it.
      */
     public static SessionConfigS2CPayload forSession(int protocolVersion, boolean enabled,
                                                      int lodDistanceChunks,
                                                      boolean generationEnabled,
                                                      int serverDataVersion,
-                                                     int sessionCapabilities,
-                                                     boolean denyMapIngestion) {
+                                                     int sessionFlags) {
         // The field exists only on a version-20 frame (the 19/18 echoes have no slot for
         // it), so the payload object mirrors exactly what the encoder sends.
         return new SessionConfigS2CPayload(protocolVersion, enabled, lodDistanceChunks,
                 generationEnabled, 0, 0, false, serverDataVersion,
-                protocolVersion == LSSConstants.PROTOCOL_VERSION
-                        ? sessionFlagsFor(sessionCapabilities, denyMapIngestion)
-                        : LSSConstants.SESSION_FLAGS_ABSENT);
+                protocolVersion == LSSConstants.PROTOCOL_VERSION && sessionFlags >= 0
+                        ? sessionFlags : LSSConstants.SESSION_FLAGS_ABSENT);
     }
 
     /**
      * This answer with the reason it says "not here" (0.23.0 plan §3): one
      * {@code SESSION_FLAG_OFF_*} bit from {@code SessionOffReason.of}, or 0 for "not said".
-     * Unchanged when the answer is enabled, when the frame has no flags field (a session that
-     * did not declare {@code CAPABILITY_MAP_POLICY}, or an echo of an older version), or when
-     * there is no reason: the bit only ever rides a frame that already carries flags, so a
-     * client that would be kicked by a trailing byte never gets one.
+     * Unchanged when the answer is enabled or the frame has no flags field (a session that did
+     * not declare {@code CAPABILITY_MAP_POLICY}, or an echo of an older version): the bit only
+     * ever rides a frame that already carries flags, so a client that would be kicked by a
+     * trailing byte never gets one. A disabled answer whose reason is not "this world is off"
+     * ends the session's far players, so it also drops the map-marker bits
+     * ({@link dev.vox.lss.common.SessionFlags#answer}).
      */
     public SessionConfigS2CPayload withOffReason(int offReason) {
-        int reason = offReason & LSSConstants.SESSION_FLAG_OFF_REASONS;
-        if (this.enabled || this.sessionFlags < 0 || reason == 0) return this;
+        int flags = dev.vox.lss.common.SessionFlags.answer(this.sessionFlags, this.enabled, offReason);
+        if (flags == this.sessionFlags) return this;
         return new SessionConfigS2CPayload(this.protocolVersion, this.enabled, this.lodDistanceChunks,
                 this.generationEnabled, this.legacySyncCap, this.legacyGenCap, this.v16Wire,
-                this.serverDataVersion, this.sessionFlags | reason);
-    }
-
-    /** The flags value for a session: absent unless it declared the capability. */
-    public static int sessionFlagsFor(int sessionCapabilities, boolean denyMapIngestion) {
-        if ((sessionCapabilities & LSSConstants.CAPABILITY_MAP_POLICY) == 0) {
-            return LSSConstants.SESSION_FLAGS_ABSENT;
-        }
-        return denyMapIngestion ? LSSConstants.SESSION_FLAG_DENY_MAP_INGESTION : 0;
+                this.serverDataVersion, flags);
     }
 
     /** Whether the encoder appends the flags field (shared with Paper's hand encoder's

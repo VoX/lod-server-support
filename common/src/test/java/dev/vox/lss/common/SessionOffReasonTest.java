@@ -34,6 +34,22 @@ class SessionOffReasonTest {
         assertEquals(0xE, SESSION_FLAG_OFF_REASONS);
     }
 
+    /** Far players on maps (plan §6): the two marker bits are new, disjoint from the deny bit and
+     *  the reasons, so a 0.23 to 0.25 client (reasons on enabled=false only) and a 0.19 to 0.22
+     *  client (bit 0 only) never read them as anything they know. */
+    @Test void theMarkerBitsAreDisjointFromTheDenyBitAndTheReasons() {
+        assertEquals(0x10, SESSION_FLAG_FAR_PLAYER_WORLD_MAP);
+        assertEquals(0x20, SESSION_FLAG_FAR_PLAYER_MINIMAP);
+        assertEquals(0x30, SESSION_FLAG_FAR_PLAYER_MAP_MARKERS);
+        assertEquals(0, SESSION_FLAG_FAR_PLAYER_MAP_MARKERS & SESSION_FLAG_OFF_REASONS);
+        assertEquals(0, SESSION_FLAG_FAR_PLAYER_MAP_MARKERS & SESSION_FLAG_DENY_MAP_INGESTION);
+        for (int reason : new int[]{SESSION_FLAG_OFF_SERVER, SESSION_FLAG_OFF_WORLD, SESSION_FLAG_OFF_PERMISSION}) {
+            assertEquals(reason, SessionOffReason.read(false, reason | SESSION_FLAG_FAR_PLAYER_MAP_MARKERS),
+                    "the marker bits never change the reason a client reads");
+        }
+        assertEquals(0, SessionOffReason.read(false, SESSION_FLAG_FAR_PLAYER_MAP_MARKERS), "markers alone say no reason");
+    }
+
     @Test void theClientIgnoresReasonsOnAnEnabledAnswerAndOnAFrameWithoutFlags() {
         assertEquals(0, SessionOffReason.read(true, SESSION_FLAG_OFF_SERVER | SESSION_FLAG_OFF_WORLD));
         assertEquals(0, SessionOffReason.read(false, SESSION_FLAGS_ABSENT));

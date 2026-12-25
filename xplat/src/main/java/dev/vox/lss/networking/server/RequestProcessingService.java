@@ -338,6 +338,8 @@ public class RequestProcessingService {
         this.advertisedLod = config.snapshot().lod();
         this.adoptedServicePolicy = config.snapshot().service();
         this.adoptedMapPolicy = config.snapshot().privacy().requestNoMapIngestion();
+        this.adoptedMapMarkers = dev.vox.lss.common.SessionFlags.effectiveMapMarkers(
+                config.snapshot().farPlayers().mode(), config.snapshot().farPlayers().mapMarkers());
         this.adoptedFarPlayerPolicy = config.snapshot().farPlayers();
         // The vanish source (WI-7b; the loader seam since sponge-support-plan.md §1.5 —
         // the Melius Vanish bridge by default, Sponge's native vanish state on Sponge), per
@@ -810,6 +812,9 @@ public class RequestProcessingService {
      *  service-policy compare never sees a {@code privacy.*} key, so the arm/disarm
      *  trigger needs its own adoption mark. */
     private boolean adoptedMapPolicy;
+    /** The effective {@code far_players.map_markers} (off while the mode is off) the sessions were last told (far players on maps
+     *  plan §3.3): a markers-only reload runs the flags-only push. */
+    private String adoptedMapMarkers;
     private dev.vox.lss.common.config.ServerSettings.FarPlayers adoptedFarPlayerPolicy;
     private boolean refreshedGeneration;
     private volatile boolean advertisedGeneration;
@@ -998,6 +1003,11 @@ public class RequestProcessingService {
             advertisedGeneration = sessionGeneration(settingsGenerationAdopted);
             boolean mapPolicy = next.privacy().requestNoMapIngestion();
             boolean mapPolicyChanged = adoptedMapPolicy != mapPolicy;
+            // The EFFECTIVE markers (off while far_players.mode is off): a reload that only
+            // switches the mode to or from "off" changes what the sessions are told too.
+            String mapMarkers = dev.vox.lss.common.SessionFlags.effectiveMapMarkers(
+                    next.farPlayers().mode(), next.farPlayers().mapMarkers());
+            boolean mapMarkersChanged = !java.util.Objects.equals(adoptedMapMarkers, mapMarkers);
             // Map-policy plan A3.4: REVOKE FIRST — a session about to lose service must
             // not first get an enabled=true manager rebuild from the re-push below. -1 on
             // an unchanged policy: a later reload must not repeat this revision's count.
@@ -1010,8 +1020,11 @@ public class RequestProcessingService {
             settingsMapPolicyArmed = mapPolicy;
             if (fullRepush)
                 settingsLegacyReconnects = repushSessionConfig()[1];
-            else if (mapPolicyChanged)
-                repushSessionConfig(true); // the flags change alone; legacy sessions are not told
+            else if (mapPolicyChanged || mapMarkersChanged)
+                // The flags change alone; legacy sessions are not told. A markers-only change
+                // keeps each session's last-sent deny bit (far players on maps plan §3.3).
+                repushSessionConfig(true, mapPolicyChanged);
+            adoptedMapMarkers = mapMarkers;
             refreshedGeneration = advertisedGeneration;
             advertisedLod = next.lod();
             generationRefreshPending = false;
@@ -1377,6 +1390,15 @@ public class RequestProcessingService {
      *                   exempt session, or one the arm sweep already told, is not
      *                   pushed twice) */
     public int[] repushSessionConfig(boolean flagsOnly) {
+        return repushSessionConfig(flagsOnly, true);
+    }
+
+    /** @param rereadMapPolicy false for a flags-only push that only the map markers changed
+     *                         (far players on maps plan §3.3): each session keeps the deny bit
+     *                         it was last sent and only the marker bits are replaced, so a
+     *                         permission-backend failure during the push cannot flip an exempt
+     *                         player to deny (the sweep owns that decision) */
+    public int[] repushSessionConfig(boolean flagsOnly, boolean rereadMapPolicy) {
         var config = serviceConfig;
         var gateState = this.serviceGateState;
         int pushed = 0;
@@ -1388,13 +1410,24 @@ public class RequestProcessingService {
                 continue;
             }
             var player = state.getPlayer();
-            boolean denyMapIngestion = denyMapIngestionFor(player, config);
-            if (flagsOnly && ((state.getCapabilities() & LSSConstants.CAPABILITY_MAP_POLICY) == 0
-                    || Boolean.valueOf(denyMapIngestion)
-                            .equals(gateState.lastMapFlagsSent(state.getPlayerUUID())))) {
+            if (flagsOnly && (state.getCapabilities() & LSSConstants.CAPABILITY_MAP_POLICY) == 0) {
+                continue; // no flags field: nothing to tell this session
+            }
+            Integer lastSent = gateState.lastMapFlagsSent(state.getPlayerUUID());
+            boolean denyMapIngestion = flagsOnly && !rereadMapPolicy && lastSent != null
+                    ? dev.vox.lss.common.SessionFlags.denies(lastSent)
+                    : denyMapIngestionFor(player, config);
+            int sessionFlags = dev.vox.lss.common.SessionFlags.of(state.getCapabilities(),
+                    denyMapIngestion, config.effectiveMapMarkers());
+            int dist = lodDistanceFor(player);
+            // Compare what the frame would CARRY (the answer's flags, reasons removed) with the
+            // memo, which holds what was carried: a disabled answer drops the marker bits, and
+            // comparing the pre-answer flags would re-send it on every flags-only reload.
+            if (flagsOnly && lastSent != null && lastSent == dev.vox.lss.common.SessionFlags.withoutReasons(
+                    dev.vox.lss.common.SessionFlags.answer(sessionFlags, config.enabled() && dist > 0,
+                            registeredOffReason(config, dist)))) {
                 continue; // nothing new to tell this session
             }
-            int dist = lodDistanceFor(player);
             if (dist <= 0 && !flagsOnly) {
                 // The reload turned this player's world off: abandon its in-flight work the
                 // way a dimension change does (remove + fresh register — retires admitted
@@ -1419,13 +1452,14 @@ public class RequestProcessingService {
                     net.minecraft.SharedConstants.getCurrentVersion()
                             .getDataVersion().getVersion(),
                     // Map-policy plan A2: decided at send time, per player — the
-                    // arm/disarm re-push is how a capable session learns the new flags.
-                    state.getCapabilities(), denyMapIngestion)
+                    // arm/disarm and map-marker re-pushes are how a capable session learns
+                    // the new flags.
+                    sessionFlags)
                     .withOffReason(registeredOffReason(config, dist));
             try {
                 this.sessionConfigPusher.push(player, payload);
                 gateState.noteMapFlagsSent(state.getPlayerUUID(), payload.protocolVersion(),
-                        state.getCapabilities(), denyMapIngestion);
+                        payload.sessionFlags());
                 pushed++;
             } catch (Exception e) {
                 LSSLogger.error("Session-config re-push failed for " + state.getPlayerName(), e);
@@ -1501,22 +1535,25 @@ public class RequestProcessingService {
                 // path heals the shape either way).
                 try {
                     boolean denyMapIngestion = denyMapIngestionFor(player, config);
-                    dev.vox.lss.platform.LoaderServices.get().sendToPlayer(player,
-                            SessionConfigS2CPayload.forSession(
+                    int sessionFlags = dev.vox.lss.common.SessionFlags.of(state.getCapabilities(),
+                            denyMapIngestion, config.effectiveMapMarkers());
+                    var revocation = SessionConfigS2CPayload.forSession(
                                     LSSConstants.PROTOCOL_VERSION, false,
                                     // Inert under enabled=false, but resolved per-world for
                                     // consistency (no raw per-player lodDistanceChunks reads left).
                                     lodDistanceFor(player), generationEnabledForSession(),
                                     net.minecraft.SharedConstants.getCurrentVersion()
                                             .getDataVersion().getVersion(),
-                                    state.getCapabilities(), denyMapIngestion)
+                                    sessionFlags)
                                     // The permission gate took the service away: say so when
                                     // the operator allows it, and nothing otherwise (never the
                                     // world: this player gets no later pushes to correct it).
+                                    // The answer ends its far players: no marker bits.
                                     .withOffReason(dev.vox.lss.common.SessionOffReason.of(
-                                            config.enabled(), true, config.showPermissionRefusal(), false)));
+                                            config.enabled(), true, config.showPermissionRefusal(), false));
+                    dev.vox.lss.platform.LoaderServices.get().sendToPlayer(player, revocation);
                     gateState.noteMapFlagsSent(uuid, LSSConstants.PROTOCOL_VERSION,
-                            state.getCapabilities(), denyMapIngestion);
+                            revocation.sessionFlags());
                 } catch (Exception e) {
                     LSSLogger.error("Service-gate disable push failed for "
                             + state.getPlayerName(), e);
@@ -1722,14 +1759,15 @@ public class RequestProcessingService {
             }
             String name = state.getPlayerName();
             try {
+                // A session without the map-policy bit: its flags are absent (the helper's
+                // answer), so the frame has no flags field and nowhere to put a reason.
+                int sessionFlags = dev.vox.lss.common.SessionFlags.of(capabilities, true, config.effectiveMapMarkers());
                 this.sessionConfigPusher.push(player, SessionConfigS2CPayload.forSession(
                         LSSConstants.PROTOCOL_VERSION, false,
                         lodDistanceFor(player), generationEnabledForSession(),
                         net.minecraft.SharedConstants.getCurrentVersion()
                                 .getDataVersion().getVersion(),
-                        capabilities, true)
-                        // A session without the map-policy bit: its frame has no flags field,
-                        // so there is nowhere to put a reason.
+                        sessionFlags)
                         .withOffReason(0));
             } catch (Exception e) {
                 LSSLogger.error("Map-policy disable push failed for " + name, e);
@@ -1748,19 +1786,19 @@ public class RequestProcessingService {
         for (var state : capable) {
             var player = state.getPlayer();
             UUID uuid = state.getPlayerUUID();
-            Boolean lastSent = gateState.lastMapFlagsSent(uuid);
+            Integer lastSent = gateState.lastMapFlagsSent(uuid);
             var exemption = mapIngestionExemption(player);
             if (exemption == dev.vox.lss.common.MapPolicy.Exemption.FAILED && lastSent != null) {
                 // Keep what the session was last told: a transient backend error must not
                 // flip a granted player's map (nor push anything); the next sweep re-reads.
                 // A session never told any flags has nothing to keep: fail-closed below.
-                if (Boolean.FALSE.equals(lastSent)) exempt++;
+                if (!dev.vox.lss.common.SessionFlags.denies(lastSent)) exempt++;
                 continue;
             }
             boolean denyMapIngestion = denyMapIngestionFor(config, exemption);
             if (!denyMapIngestion) exempt++;
             if (!pushCapable) continue; // the caller's full re-push tells it
-            if (Boolean.valueOf(denyMapIngestion).equals(lastSent)) {
+            if (lastSent != null && dev.vox.lss.common.SessionFlags.denies(lastSent) == denyMapIngestion) {
                 continue; // nothing changed: no push (the client keeps its flag)
             }
             int dist = lodDistanceFor(player);
@@ -1769,15 +1807,17 @@ public class RequestProcessingService {
                 // The flags-only shape: version, enabled, distance and generation as the
                 // session already has them, so the client takes its fast path (no manager
                 // rebuild); a map-only client parks or un-parks on the flag.
-                this.sessionConfigPusher.push(player, SessionConfigS2CPayload.forSession(
+                int sessionFlags = dev.vox.lss.common.SessionFlags.of(capabilities, denyMapIngestion,
+                        config.effectiveMapMarkers());
+                var flagsPush = SessionConfigS2CPayload.forSession(
                         LSSConstants.PROTOCOL_VERSION, config.enabled() && dist > 0, dist,
                         generationEnabledForSession(),
                         net.minecraft.SharedConstants.getCurrentVersion()
                                 .getDataVersion().getVersion(),
-                        capabilities, denyMapIngestion)
-                        .withOffReason(registeredOffReason(config, dist)));
-                gateState.noteMapFlagsSent(uuid, LSSConstants.PROTOCOL_VERSION, capabilities,
-                        denyMapIngestion);
+                        sessionFlags)
+                        .withOffReason(registeredOffReason(config, dist));
+                this.sessionConfigPusher.push(player, flagsPush);
+                gateState.noteMapFlagsSent(uuid, LSSConstants.PROTOCOL_VERSION, flagsPush.sessionFlags());
             } catch (Exception e) {
                 LSSLogger.error("Map-policy flags push failed for " + state.getPlayerName(), e);
             }
@@ -1911,8 +1951,11 @@ public class RequestProcessingService {
                 if (newDist != prevDist && this.dialects.isCurrent(player.getUUID())) {
                     try {
                         boolean denyMapIngestion = denyMapIngestionFor(player, config);
-                        this.sessionConfigPusher.push(player,
-                                SessionConfigS2CPayload.forSession(
+                        // Map-policy plan A2: every Nether trip at stock settings pushes —
+                        // the flags (deny and map markers) must ride it.
+                        int sessionFlags = dev.vox.lss.common.SessionFlags.of(capabilities,
+                                denyMapIngestion, config.effectiveMapMarkers());
+                        var dimensionPush = SessionConfigS2CPayload.forSession(
                                         LSSConstants.PROTOCOL_VERSION,
                                         // 0 = no LOD service in this world: the client parks
                                         // its session until a served world re-enables it.
@@ -1921,14 +1964,13 @@ public class RequestProcessingService {
                                         generationEnabledForSession(),
                                         net.minecraft.SharedConstants.getCurrentVersion()
                                                 .getDataVersion().getVersion(),
-                                        // Map-policy plan A2: every Nether trip at stock
-                                        // settings pushes — the flags must ride it.
-                                        capabilities, denyMapIngestion)
-                                        .withOffReason(registeredOffReason(config, newDist)));
+                                        sessionFlags)
+                                        .withOffReason(registeredOffReason(config, newDist));
+                        this.sessionConfigPusher.push(player, dimensionPush);
                         // The last-sent flags live on the gate state, not on this
                         // per-dimension request state (map-ingestion permission plan §3.3).
                         this.serviceGateState.noteMapFlagsSent(player.getUUID(),
-                                LSSConstants.PROTOCOL_VERSION, capabilities, denyMapIngestion);
+                                LSSConstants.PROTOCOL_VERSION, dimensionPush.sessionFlags());
                     } catch (Exception e) {
                         LSSLogger.error("Session-config dimension-change push failed for "
                                 + player.getName().getString(), e);
