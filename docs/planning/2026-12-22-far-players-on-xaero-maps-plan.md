@@ -1,8 +1,9 @@
 # Far players on Xaero's maps plan (issue #538)
 
 Status: IMPLEMENTED on `release/v0.26.0-mc26.3` (26.3, the reference line), 2026-12-24; unit,
-binding-surface and server gametests green, the §7 mutation checks done (§12). Not yet done: the
-§7 live checks and the §8 visual pass, and the ports to the other lines. Planned and reviewed
+binding-surface and server gametests green, the §7 mutation checks done (§12). Live check on a
+real 26.3 server passed; implementation review (3 reviewers) folded the same day (§11, §12). Not
+yet done: the §8 visual pass and the ports to the other lines. Planned and reviewed
 2026-12-22 (1 Opus correctness + 1 Fable decisions critic, folded in §11). Owner: maintainer runs.
 Target: 0.26.0 (the train after 0.25.0).
 
@@ -322,6 +323,30 @@ Fold re-review (1 Opus, over the rewritten sections): no blockers.
 | R11 | Late registration must re-send prefs | Fixed: §3.6 |
 | R12 | A 0.25 save drops the sidecar key (reverts to default) | Noted under downgrade |
 
+Implementation review fold (2026-12-24; 3 reviewers over the built branch, after a live check on a
+real 26.3 server passed: `world_map`, `all`, sneak and `off` correct on both maps, no manager
+rebuild on markers-only reloads). Every finding verified against the code before folding.
+
+| # | Finding | Disposition |
+| --- | --- | --- |
+| I1 | With `far_players.mode: off` no far player is sent, yet the bits went out: clients subscribed and `/lss status` said shown | Fixed: `SessionFlags.effectiveMapMarkers` (off while the mode is off) at every send site (census) and as what both reloads adopt, so a mode-only reload to or from off pushes once |
+| I2 | The flags-only skip compared pre-answer flags with the post-answer memo: a disabled answer re-sent on every map-policy or markers reload | Fixed: compares `withoutReasons(answer(...))` on both cores |
+| I3 | Nothing tested the Fabric/NeoForge/Sponge reload trigger | Fixed: a reconcile-driven server gametest |
+| I4 | Clients 0.19 to 0.25 declare `CAPABILITY_MAP_POLICY` and rebuild their request manager on a markers-only push | Kept (operator-initiated, the cost of a distance re-push); documented in settings.md and §6; "never rebuilds" now says "for 0.26 clients" (§3.4, §7) |
+| I5 | A registered half failing at runtime left the subscription standing | Fixed: the failure re-sends the prefs |
+| I6 | `/lss status`: a PENDING half counted as shown; a refused session read "not turned on"; "shown" overclaims | Fixed: only READY counts ("waiting for Xaero's map to start"), "not available on this connection", "on for ..." |
+| I7 | Option label and place; tooltip pointed at a status command even with no Xaero map | Fixed: "Show Far Players on Maps" after Show Far Players; "Sneaking players are not shown."; "Needs Xaero's World Map or Minimap." with no Xaero map |
+| I8 | Share My Position did not say a server shows you on maps | Fixed: " This server also shows you on players' Xaero maps." while a marker bit is set |
+| I9 | `map_markers=` hidden on an empty server | Fixed: the `FarPlayers:` line prints whenever the setting is not off, both cores |
+| I10a | README and settings.md said `show_on_maps: false` makes 0.25 ignore the whole sidecar | Fixed: false since 0.17 (`knownSidecar` drops an unknown key with one WARN, keeps the rest); §5 corrected too |
+| I10b | settings.md silent on tab-list entries, players without the mod, `min_blocks` | Fixed |
+| I10c | Decision 0012: "map without a radar" wording; what "all" covers | Fixed: the World Map shows nearby players live; "all" is exactly Xaero's two maps, a future backend gets its own value |
+| I10d | Release note | Fixed (§9) |
+| I11a | A proxy server switch (play→config) does not clear the tracker, so markers can linger until the next JOIN clears them | Kept: the existing renderer residual, same cause |
+| I11b | A full roster may make Xaero rebuild an element momentarily | Kept: unconfirmed; marker identity is kept by UUID across it |
+| I11c | The name `"all"` | Kept: its meaning is frozen in decision 0012 |
+| I11d | Default off | Kept: the owner's call to revisit |
+
 ## 12. As built
 
 Built on `release/v0.26.0-mc26.3` (26.3) in four code commits and this record.
@@ -430,6 +455,51 @@ tooltip test and the gametest above.
   `PaperMapPolicyTest.aMarkersOnlyReloadPushesTheFlagsOnceToCapableSessions` and
   `ServiceGateStateTest.theMemoKeepsTheMarkerBitsAndDropsTheReasonBits`.
 
-**Not done here:** the §7 live checks and the §8 visual pass (maintainer, real clients);
+**Implementation review fold (§11 table I1-I11), as built.**
+- `SessionFlags.effectiveMapMarkers` / `ServerConfigBase.effectiveMapMarkers()`; every send site
+  reads the latter (the census now requires `.effectiveMapMarkers()`); `adoptedMapMarkers` holds
+  the effective value on both cores.
+- The flags-only skip on both cores compares `withoutReasons(answer(flags, enabled, reason))`;
+  Paper gained `registeredOffReason(player)`, shared with its send wrapper.
+- `XaeroPlayerMarkers`: the callback is `onChanged`, run on registration and when a READY half
+  fails.
+- `MapMarkersStatus`: `WAITING`, `NOT_AVAILABLE` (`refused(answered, enabled, reason)`),
+  `ON_WORLD_MAP` / `ON_MINIMAP` / `ON_BOTH` replace `SHOWN_*`.
+- `Tooltip.Condition.XAERO_MAP_INSTALLED`, `Tooltip.whenMapMarkersOn`, a `markersBothKey`;
+  `MenuContext.xaeroMapInstalled`. The option moved to second place on the far-player page.
+- `PaperCommands.farPlayersDiagLineOrNull` / `LSSServerCommands`: the line prints when the
+  setting is not off; `map_markers=<value> (inactive: far_players.mode is off)` when the mode
+  turns it off.
+- New tests: `aMarkersOnlyReloadPushesOnceAndAModeOffReloadDropsTheBits` (server gametest,
+  replaces the earlier direct-repush gametest), `PaperMapPolicyTest`
+  `aModeOffReloadDropsTheMarkerBitsAndAModeOnReloadRestoresThem`,
+  `aFlagsOnlyPushToADisabledAnswerIsNotRepeated`, `theDiagShowsTheMarkersOnAnEmptyServerWheneverTheyAreOn`,
+  `SessionFlagsTest.theEffectiveMarkersAreOffWhileFarPlayersAreOff`,
+  `MapMarkersStatusTest.aPendingHalfIsNotOnAndOnlyPendingHalvesAreWaiting` and
+  `aRefusedSessionIsNotAvailableAndAWorldOffAnswerIsNot`; extended
+  `XaeroPlayerMarkersTest.aFailureInsideAnUpdate...` and `ClientOptionCatalogTest.showOnMapsStatesTheServersAnswer`.
+- Deviation: item 6a says "if every installed half is PENDING"; a FAILED half beside a PENDING
+  one also reads "waiting" (the pending one may still start), and "unsupported" only when no half
+  is pending or ready.
+- Tests after the fold: `:common:test` 1613, `:fabric:test` 2556 (6 skipped tools),
+  `:paper:test` 686, `:neoforge:test` 25, `:sponge:test` 29, all passed; `:fabric:runGameTest`
+  "All 105 required tests passed".
+- Mutation checks, each seen red and restored clean:
+  mode ignored in `effectiveMapMarkers` → `SessionFlagsTest.theEffectiveMarkersAreOffWhileFarPlayersAreOff`,
+  `PaperMapPolicyTest.aModeOffReloadDropsTheMarkerBitsAndAModeOnReloadRestoresThem` (and the diag test);
+  Paper reload adopting the configured value → `aModeOffReloadDropsTheMarkerBitsAndAModeOnReloadRestoresThem`;
+  xplat reload adopting the configured value, no `|| mapMarkersChanged`, no `adoptedMapMarkers`
+  update, and the xplat pre-answer skip → each fails the gametest
+  `aMarkersOnlyReloadPushesOnceAndAModeOffReloadDropsTheBits`;
+  Paper pre-answer skip → `aFlagsOnlyPushToADisabledAnswerIsNotRepeated`;
+  diag only with subscribers → `theDiagShowsTheMarkersOnAnEmptyServerWheneverTheyAreOn`;
+  no prefs re-send on failure → `XaeroPlayerMarkersTest.aFailureInsideAnUpdateDarkensThatHalfAndHandsXaeroAnEmptyIterator`;
+  PENDING counted → `MapMarkersStatusTest.aPendingHalfIsNotOnAndOnlyPendingHalvesAreWaiting`;
+  refusal ignored → `MapMarkersStatusTest.aRefusedSessionIsNotAvailableAndAWorldOffAnswerIsNot`;
+  option placed last → `ClientOptionCatalogTest.theShippedShapeIsPinned`;
+  no Xaero condition, and Share My Position without the maps sentence →
+  `ClientOptionCatalogTest.showOnMapsStatesTheServersAnswer`.
+
+**Not done here:** the §8 visual pass (maintainer, real clients; the §7 live check passed);
 client gametests and `:sponge:bootSmoke` (they start a game client or a server); the ports to
 1.21.1 (its Minimap accessor `getPlayerTracker()`, erased descriptors), 26.2, 1.21.11 and 26.4.
