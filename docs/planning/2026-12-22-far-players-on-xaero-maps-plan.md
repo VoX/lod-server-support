@@ -89,7 +89,8 @@ C. Speak Xaero's tracked-player packets from the LSS server. Rejected: impersona
    `serverAllowsWrites` and `request_no_map_ingestion` do not touch them, nor they those.
 4. **Client gate.** `ClientSessionGate` keeps `serverFarPlayerMapBits` from the accept path,
    reset at JOIN and at disconnect (as the deny flag). The flags-only fast path fires when any
-   non-reason flag bit changed, so a markers toggle never rebuilds the request manager.
+   non-reason flag bit changed, so a markers toggle never rebuilds the request manager of a 0.26
+   client. (Clients 0.19 to 0.25 test the deny bit only and rebuild once; see §6.)
 5. **Subscription.** `prefs.enabled = (renderer toggle && RENDER_AVAILABLE) || (show_on_maps &&
    server bit for a registered Xaero half)`. The first term also stops NeoForge 26.3 clients from
    subscribing to frames they cannot draw. Prefs are re-sent when the value changes. Extra server
@@ -186,9 +187,11 @@ operator allowed it). A default-on server value would be a visibility default ch
 this plan does not propose it.
 
 Downgrade: a 0.26 server file loads on 0.25 unless the operator uncommented `map_markers` (then
-delete that line). A client sidecar holding `show_on_maps: false` makes 0.25 ignore the whole
-sidecar (its other values fall back to their defaults), as with `extend_far_plane`. A 0.25 save rewrites the sidecar without the key, so `false` reverts to the default after a
-round trip through 0.25. All go in settings.md and the README's downgrade paragraph. `docs/reference/settings-schema.json` is
+delete that line). A client sidecar holding `show_on_maps: false` is read by 0.25 without that
+key: since 0.17 an unknown experimental key is dropped with one WARN and the other values are kept
+(`YamlSettingsCodec.knownSidecar`, `DhDefaultDowngradeTest`; corrected by the implementation
+review, the first wording said the whole sidecar was ignored). A 0.25 save rewrites the sidecar
+without the key, so `false` reverts to the default after a round trip through 0.25. All go in settings.md and the README's downgrade paragraph. `docs/reference/settings-schema.json` is
 regenerated.
 
 ## 6. Wire and protocol impact
@@ -199,13 +202,20 @@ only when `enabled=false` (`SessionOffReason.read`); `withOffReason` masks to re
 protocol version change, no new channel, no change to far-player frames. `SessionOffReasonTest`
 gets the disjointness pin.
 
+A markers-only push reaches every session that declared `CAPABILITY_MAP_POLICY`, which clients
+0.19 to 0.25 do too. Their fast path compares the deny bit only, so they rebuild their request
+manager once on such a push: a reload that changes `map_markers` (or switches `far_players.mode`
+to or from "off") makes players on 0.25 and older restart their terrain requests once. Kept
+(implementation review): it is operator-initiated and costs what a distance re-push costs; the
+settings reference says so.
+
 ## 7. Tests
 
 - Unit: the flags helper (each setting value × capability × deny); every send site carries it
   (census, both platforms); reload with only `map_markers` changed pushes once to capable sessions
   and not again on a second reload; the memo int excludes reason bits.
 - Unit: client gate: bits follow the accept path, absent keeps them, JOIN and disconnect clear
-  them, a markers-only change takes the fast path (no manager rebuild).
+  them, a markers-only change takes the fast path (no manager rebuild for a 0.26 client).
 - Unit: prefs `enabled` truth table (toggle, RENDER_AVAILABLE, show_on_maps, bits, registered
   halves).
 - Unit: adapter: stable identity across updates and a full roster; removal when dropped; empty
@@ -221,7 +231,7 @@ gets the disjointness pin.
   the memo back to the deny boolean.
 - Live: Fabric 26.3 and Paper 26.3 servers, two clients with Xaero's Minimap and World Map, the
   second 1000 blocks away. `"world_map"`: on the World Map, not on the Minimap. `"all"`: both, and
-  the in-world head. Back to `"off"` with `/lsslod reload`: gone, no manager rebuild in the client
+  the in-world head. Back to `"off"` with `/lsslod reload`: gone, no manager rebuild in a 0.26 client's
   log. The second client sneaks: the marker goes.
 
 ## 8. Visual pass
@@ -242,7 +252,7 @@ Preconditions: Xaero's "Display Tracked Players" (World Map) and "Tracked Player
 ## 9. Release notes and reply
 
 Release notes (`### New Features`):
-`- **Far players on Xaero's maps** — where the server owner turns it on (off by default), far players show as player markers on Xaero's World Map, and optionally the Minimap.`
+`- **Far players on Xaero's maps** — server owners can show far players as markers on Xaero's World Map, or the Minimap too (`far_players.map_markers`, off by default); sneaking hides you.`
 
 Reply on decision:
 

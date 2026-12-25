@@ -25,15 +25,22 @@ when the operator picks `"all"`; the template says so.
   direction, underground, without looking. Turning that on for every server with an update would
   change what players are exposed to without anyone deciding it.
 - Xaero's own equivalent (`everyoneTracksEveryone`) is off by default.
-- Splitting `"world_map"` from `"all"` lets an operator give players a map without a radar and
-  in-world heads, which matter most for PvP.
+- Splitting `"world_map"` from `"all"` lets an operator give players markers on the World Map
+  without the Minimap's radar and see-through in-world heads, which matter most for PvP. It is
+  not a "map without live positions": the World Map half also shows nearby players live,
+  underground included, unless `far_players.distance.min_blocks` keeps them off (implementation
+  review, 2026-12-24).
+- `"all"` means exactly Xaero's World Map and Xaero's Minimap. A future map backend (JourneyMap,
+  for one) gets its own value; it never joins `"all"` silently, so an operator's choice keeps
+  meaning what it meant when they made it.
 
 ## Consequences
 
 - Few servers will turn it on at first. The client tells players why markers are missing
   (`/lss status`), and the reply and README show the one-line enable.
 - Turning the default on later is a visibility default change and needs VoX.
-- A later JourneyMap backend fits the same setting (its wording is not Xaero-specific).
+- A later JourneyMap backend fits the same setting (its wording is not Xaero-specific), as a new
+  value of its own, never inside `"all"`.
 
 ## Revisit when
 
