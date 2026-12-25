@@ -351,6 +351,19 @@ rebuild on markers-only reloads). Every finding verified against the code before
 | F-R3 | Fold read: the "identical reload pushes nothing" checks never reached the push path; the Fabric/NeoForge/Sponge diag line had no test | Fixed: a direct `repushSessionConfig(true, false)` memo-skip pin for an enabled session on both cores; `FarPlayersDiagLineTest` |
 | F-R4 | Fold read: "waiting" outranked "turned off in your settings" and "not connected" | Fixed: reordered |
 | F-R5 | Fold read: the client log line named only `map_markers` though a mode-off reload triggers it too; README named only the setting as the 0.19-0.25 restart trigger | Fixed: neutral log line; README names the mode switch |
+| P-R1 | Port review: the `XaeroMarkerBindings` comment tied the accessor name to the Minimap version | Fixed: it follows the Minecraft line (javap on the 1.21.1 and 26.x goldens) |
+| P-R2 | Port review: 1.21.1's NeoForge far-player renderer kept its own copy of the team ladder | Fixed on 1.21.1: it calls `FarPlayerNameTagRule.nameVisible` |
+| P-R3 | Port review: 1.21.1 adapts the whole `XaeroPlayerMarkers` for one `location()` call | Kept: ten other 1.21.1 xplat files adapt the same call; CI replays main's changes onto adapted files |
+| RR1 | Release review (2 Opus): turning Receive Server LODs off mid-session keeps the session and the far-player feed, but `/lss status` said "needs an LOD connection" | Fixed: `MapMarkersStatus.lodSession` = answered, or receiving with a consumer (pinned, mutation-checked) |
+| RR2 | Release review: Xaero's Better PvP (a Minimap twin, CurseForge only) is not detected | Kept for the next train: no golden of it is pinned, so no binding claim can be made yet |
+| RR3 | Release review: World Map installed but unsupported, Minimap ready, server `world_map`: status says "this server allows the World Map only" | Kept: true as stated; every pinned World Map floor has the tracker API |
+| RR4 | Release review (decisions critic): after a disabled prefs send the server stops without clearing the roster; a re-enable showed the frozen positions (also of a player who hid meanwhile) until the answering full roster. Supersedes the residual in I11a for this path | Fixed: the tracker is cleared on a disabled send and frames in flight are dropped until an enabled one (`FarPlayerFrameGateTest`, mutation-checked) |
+| RR5 | Decisions critic: shown players are never told (mode `required` has a chat notice) | Template and README tell operators to tell their players and that sneaking hides them. No chat line: markers show the players far players already show, whose positions far-player clients receive either way |
+| RR6 | Decisions critic: `/lss status` says "on" while every marker is filtered (sneaking, team, tab list, Xaero options) | Fixed in words: client.yaml and README say status reports what the server and your settings allow; decision 0012 records it |
+| RR7 | Decisions critic: templates did not say the World Map also shows nearby players with `min_blocks: 0`; notes wording | Fixed: server.yaml and paper.yaml; the notes say "on your own screen" and that players can appear whatever version they run |
+| RR8 | Decisions critic: the client-side hide rules are frozen into 0.26.0 clients | Recorded in decision 0012: a stricter rule gets new flag bits; the old bits never change meaning |
+| RR9 | Decisions critic: `Tooltip` marker fields named for one use carry another | Kept: rename when next touched |
+| RR10 | Decisions critic: nothing watches Xaero's releases against the pins | Done outside the repo: the maintainer's weekly run checks the newest World Map and Minimap per line against the pins |
 
 ## 12. As built
 
