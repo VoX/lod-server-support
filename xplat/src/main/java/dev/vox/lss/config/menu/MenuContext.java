@@ -30,10 +30,55 @@ import dev.vox.lss.platform.LoaderServices;
  * @param mapIngestionServerBlocked the connected server asks clients not to write LOD
  *                                 terrain into map mods (map-policy plan A4) — the map
  *                                 ingestion tooltip says "Turned off by this server"
+ * @param mapMarkerAnswer          the connected server's far-player map-marker answer (far
+ *                                 players on maps plan §5) — the Show Far Players on Maps and
+ *                                 Share My Position tooltips state it
+ * @param xaeroMapInstalled        Xaero's World Map or Minimap is installed (the Show Far Players
+ *                                 on Maps tooltip says it needs one otherwise)
  */
 public record MenuContext(boolean governorOn, boolean mapModSupported,
                           boolean farPlayerRenderAvailable, boolean nativeTerrain,
-                          boolean mapIngestionServerBlocked) {
+                          boolean mapIngestionServerBlocked, MapMarkerAnswer mapMarkerAnswer,
+                          boolean xaeroMapInstalled) {
+
+    /** What the connected server answered about far players on maps. */
+    public enum MapMarkerAnswer {
+        /** No session answer to read (not connected, or no answer yet). */
+        NONE,
+        /** The server refused or revoked this session (a disabled answer for any reason but
+         *  "this world is off"): no far players here, so no markers, whatever the setting says
+         *  (the same rule as {@code MapMarkersStatus.refused}). */
+        REFUSED,
+        /** The server allows no marker (or predates 0.26). */
+        NOT_ON_SERVER,
+        WORLD_MAP_ONLY,
+        WORLD_MAP_AND_MINIMAP;
+
+        /** From a session answer's {@code SESSION_FLAG_FAR_PLAYER_*} bits. */
+        public static MapMarkerAnswer of(boolean answered, boolean refused, int serverBits) {
+            if (!answered) return NONE;
+            if (refused) return REFUSED;
+            if ((serverBits & dev.vox.lss.common.LSSConstants.SESSION_FLAG_FAR_PLAYER_MINIMAP) != 0) return WORLD_MAP_AND_MINIMAP;
+            if ((serverBits & dev.vox.lss.common.LSSConstants.SESSION_FLAG_FAR_PLAYER_WORLD_MAP) != 0) return WORLD_MAP_ONLY;
+            return NOT_ON_SERVER;
+        }
+    }
+
+    public MenuContext {
+        if (mapMarkerAnswer == null) mapMarkerAnswer = MapMarkerAnswer.NONE;
+    }
+
+    public MenuContext(boolean governorOn, boolean mapModSupported, boolean farPlayerRenderAvailable,
+                       boolean nativeTerrain, boolean mapIngestionServerBlocked) {
+        this(governorOn, mapModSupported, farPlayerRenderAvailable, nativeTerrain, mapIngestionServerBlocked,
+                MapMarkerAnswer.NONE, true);
+    }
+
+    public MenuContext(boolean governorOn, boolean mapModSupported, boolean farPlayerRenderAvailable,
+                       boolean nativeTerrain, boolean mapIngestionServerBlocked, MapMarkerAnswer mapMarkerAnswer) {
+        this(governorOn, mapModSupported, farPlayerRenderAvailable, nativeTerrain, mapIngestionServerBlocked,
+                mapMarkerAnswer, true);
+    }
 
     public MenuContext(boolean governorOn, boolean mapModSupported, boolean farPlayerRenderAvailable) {
         this(governorOn, mapModSupported, farPlayerRenderAvailable, true, false);
@@ -85,7 +130,29 @@ public record MenuContext(boolean governorOn, boolean mapModSupported,
         } catch (Throwable unavailable) {
             serverBlocked = false;
         }
+        MapMarkerAnswer markers;
+        try {
+            // Only a live session answer says anything (the bits reset at join and disconnect).
+            var mc = net.minecraft.client.Minecraft.getInstance();
+            boolean answered = mc != null && mc.getConnection() != null
+                    && dev.vox.lss.networking.client.ClientNetGlue.hasReceivedSessionConfig();
+            markers = MapMarkerAnswer.of(answered,
+                    dev.vox.lss.common.diagnostics.MapMarkersStatus.refused(answered,
+                            dev.vox.lss.networking.client.ClientNetGlue.isServerEnabled(),
+                            dev.vox.lss.networking.client.ClientNetGlue.serverOffReason()),
+                    dev.vox.lss.networking.client.ClientNetGlue.serverFarPlayerMapBits());
+        } catch (Throwable unavailable) {
+            markers = MapMarkerAnswer.NONE;
+        }
+        boolean xaeroMap;
+        try {
+            var loader = LoaderServices.get();
+            xaeroMap = loader.isModLoaded("xaeroworldmap") || loader.isModLoaded("xaerominimap")
+                    || loader.isModLoaded("xaerominimapfair");
+        } catch (Throwable unavailable) {
+            xaeroMap = false;
+        }
         return new MenuContext(governor, maps, FarPlayerRenderer.RENDER_AVAILABLE, nativeTerrain,
-                serverBlocked);
+                serverBlocked, markers, xaeroMap);
     }
 }

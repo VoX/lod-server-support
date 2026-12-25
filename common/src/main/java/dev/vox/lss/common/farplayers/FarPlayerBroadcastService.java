@@ -433,12 +433,20 @@ public final class FarPlayerBroadcastService {
      *  {@code perm_holders=} and {@code overridden=} are appended only when non-zero, so the
      *  line is unchanged on a server with none of them. */
     public String diagLine() {
+        return diagLine(null);
+    }
+
+    /** The diag line with the operator's {@code far_players.map_markers} after {@code bytes=}
+     *  (far players on maps, plan §3.7): {@code map_markers=off|world_map|all}; null leaves it
+     *  out (callers without the setting). */
+    public String diagLine(String mapMarkers) {
         var line = new StringBuilder("FarPlayers: subs=").append(viewers.size())
                 .append(", rosters=").append(rosterFramesSent.get())
                 .append(", updates=").append(updateFramesSent.get())
                 .append(", entries=").append(entriesSent.get())
                 .append(", suppressed=").append(suppressedUnchanged.get())
                 .append(", bytes=").append(bytesSent.get());
+        if (mapMarkers != null) line.append(", map_markers=").append(mapMarkers);
         // A standing count first, then the last pass's counts (their tests pin the line's end).
         int declined = optedOut;
         if (declined > 0) line.append(", opted_out=").append(declined);

@@ -58,6 +58,8 @@ public final class ClientStatusText {
         lines.add(text("journeymap", enumText("availability", s.journeyMapAvailability())));
         lines.add(text("renderer", text(s.rendererAvailable() ? "available" : "renderer_unavailable")));
         lines.add(text("far_players", s.farPlayersFromServer()));
+        // Far players on maps (plan §3.7): where the markers show, or the first reason they do not.
+        if (s.mapMarkers() != null) lines.add(text("map_markers", enumText("map_markers", s.mapMarkers())));
         List<Message> reasons = s.reasons().stream().map(reason -> enumText("reason", reason)).toList();
         lines.add(text("conditions", reasons.isEmpty() ? text("none") : reasons));
         lines.add(text("progress", s.receivedColumns(), s.receivedBytes(), s.effectiveDistance(), s.serverDistance()));
