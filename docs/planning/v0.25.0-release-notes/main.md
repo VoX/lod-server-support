@@ -1,6 +1,6 @@
 ### New Features
 
-- **Minecraft 26.4** — A first build for 26.4 and 26.4.1: Fabric servers and clients, and Paper servers (experimental). Voxy has no 26.4 build yet, so 26.4 players get map filling but no distant terrain (see the 26.4 release).
+- **Minecraft 26.4** — A first full release for 26.4 and 26.4.1: Fabric servers and clients, and Paper servers (experimental). Voxy has no 26.4 build yet, so 26.4 players get map filling but no distant terrain (see the 0.25.0 notes for 26.4).
 
 ### Bug Fixes
 
