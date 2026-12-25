@@ -11,7 +11,7 @@ public record ClientStatusSnapshot(int schemaVersion, long lifecycle, long captu
         int ingestBacklog, long ingestFailures, int rateCap, long rateGatedTicks,
         int xaeroPendingRebuilds, Discovery discovery, Availability xaeroAvailability, ClientDiagnosticSnapshot details, DiagnosticVersions versions, ClientSettingsStatus settings, DhStatusSnapshot dh,
         Availability journeyMapAvailability, int journeyMapPending, int farPlayersFromServer,
-        boolean mapOnly, int serverOffReason, Renderer renderer) {
+        boolean mapOnly, int serverOffReason, Renderer renderer, MapMarkersStatus mapMarkers) {
     /** What the installed LOD renderer says about itself (0.23.0 plan §6): the verdict reads
      *  it, and the export carries it. {@code UNKNOWN} is "not asked or could not tell" and
      *  never changes an answer. */
@@ -26,6 +26,23 @@ public record ClientStatusSnapshot(int schemaVersion, long lifecycle, long captu
     }
     public ClientStatusSnapshot {
         if (renderer == null) renderer = Renderer.UNKNOWN;
+    }
+    /** Callers that did not ask about the far-player map markers ({@code mapMarkers} null: the
+     *  status has no "Map markers:" line). */
+    public ClientStatusSnapshot(int schemaVersion, long lifecycle, long capturedAtMillis,
+            boolean connected, boolean negotiated, boolean receptionEnabled, boolean serverEnabled,
+            boolean consumerAvailable, boolean rendererAvailable, int protocol, int serverDistance,
+            int effectiveDistance, long receivedColumns, long receivedBytes, int queuedColumns,
+            int ingestBacklog, long ingestFailures, int rateCap, long rateGatedTicks,
+            int xaeroPendingRebuilds, Discovery discovery, Availability xaeroAvailability,
+            ClientDiagnosticSnapshot details, DiagnosticVersions versions, ClientSettingsStatus settings,
+            DhStatusSnapshot dh, Availability journeyMapAvailability, int journeyMapPending,
+            int farPlayersFromServer, boolean mapOnly, int serverOffReason, Renderer renderer) {
+        this(schemaVersion,lifecycle,capturedAtMillis,connected,negotiated,receptionEnabled,serverEnabled,
+                consumerAvailable,rendererAvailable,protocol,serverDistance,effectiveDistance,receivedColumns,
+                receivedBytes,queuedColumns,ingestBacklog,ingestFailures,rateCap,rateGatedTicks,xaeroPendingRebuilds,
+                discovery,xaeroAvailability,details,versions,settings,dh,journeyMapAvailability,journeyMapPending,
+                farPlayersFromServer,mapOnly,serverOffReason,renderer,null);
     }
     /** Callers that did not ask the LOD renderer about itself. */
     public ClientStatusSnapshot(int schemaVersion, long lifecycle, long capturedAtMillis,
@@ -54,8 +71,10 @@ public record ClientStatusSnapshot(int schemaVersion, long lifecycle, long captu
      *  7 (0.23.0): {@code serverOffReason}, {@code renderer} and the settings file's name
      *  and problem lines ({@code settings}). The export writes the whole record, so these
      *  and {@code mapOnly} (since 0.22.0) are in it; the problem lines never carry a value
-     *  from the file ({@code SettingsProblems}). */
-    public static final int SCHEMA_VERSION = 7;
+     *  from the file ({@code SettingsProblems}).
+     *  8 (0.26.0): {@code mapMarkers} — why far players are or are not on this player's Xaero
+     *  maps (far players on maps plan §3.7); null when not asked. */
+    public static final int SCHEMA_VERSION = 8;
     /** Callers with no reason from the server for an answer that says "not here"
      *  ({@code serverOffReason}: one {@code SESSION_FLAG_OFF_*} bit or 0, read by
      *  {@link ClientVerdict} alone; 0.23.0 plan §3). */
@@ -228,6 +247,8 @@ public record ClientStatusSnapshot(int schemaVersion, long lifecycle, long captu
                 "Remote limiting cause: unknown; ask an operator for server-local diagnostics.",
                 "Versions: " + versions.components(),
                 "Snapshot age: " + Math.max(0, System.currentTimeMillis() - capturedAtMillis) + " ms"));
+        if (mapMarkers != null) lines.add(lines.indexOf("Far players sent by this server: " + farPlayersFromServer) + 1,
+                "Map markers: " + mapMarkers);
         if(dh!=null)lines.add("DH fallback: "+dh.reason());
         lines.addAll(1,settingsFileLines());
         return List.copyOf(lines);

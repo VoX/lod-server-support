@@ -145,20 +145,52 @@ class MapPolicyWiringContractTest {
         return out;
     }
 
-    /** The session's capabilities, then the per-player decision — the last two arguments. */
-    private static void assertCapabilitiesThenPolicy(Path file, List<String> args) {
+    /** The session's whole flags int (far players on maps plan §3.2): the last argument, the
+     *  variable every site assigns from the one helper ({@link #everyFlagsVariableIsAssignedFromTheOneHelper}). */
+    private static void assertSessionFlagsLast(Path file, List<String> args) {
+        assertTrue(!args.isEmpty(), file + ": " + args);
+        assertEquals("sessionFlags", args.getLast(),
+                file + ": the last argument must be the session's flags int from SessionFlags.of, got " + args);
+    }
+
+    /** The session's capabilities, then its flags int — the last two arguments (Paper's sender). */
+    private static void assertCapabilitiesThenFlags(Path file, List<String> args) {
         assertTrue(args.size() >= 2, file + ": " + args);
         String caps = args.get(args.size() - 2);
-        String policy = args.get(args.size() - 1);
-        assertTrue(caps.toLowerCase(java.util.Locale.ROOT).contains("capabilities")
-                        || caps.equals("caps"),
+        assertTrue(caps.toLowerCase(java.util.Locale.ROOT).contains("capabilities") || caps.equals("caps"),
                 file + ": the second-to-last argument must be the SESSION's capabilities, got " + args);
-        // Map-ingestion permission plan §3.2: the per-player decision (assigned from the
-        // helper — pinned below), or the literal of the revocation push to a session WITHOUT
-        // the bit (no flags field). Never the raw server-wide read: that ignores the exemption.
-        assertTrue(policy.equals("denyMapIngestion") || policy.equals("true"),
-                file + ": the last argument must be the per-player decision at send time (or the "
-                        + "revocation push's literal), got " + args);
+        assertSessionFlagsLast(file, args);
+    }
+
+    /**
+     * Far players on maps plan §3.2: every production flags int comes from the one helper,
+     * {@code SessionFlags.of(capabilities, decision, config.effectiveMapMarkers())} — the session's
+     * capabilities, the per-player map-ingestion decision (or the revocation literal to a
+     * session without the bit) and the map-marker setting read at send time. A site that
+     * builds its own int, or passes something other than the setting, could drop a bit.
+     */
+    @Test
+    void everyFlagsVariableIsAssignedFromTheOneHelper() throws IOException {
+        int assignments = 0;
+        var assign = Pattern.compile("int\\s+sessionFlags\\s*=([^;]*);");
+        for (var f : productionFiles()) {
+            var m = assign.matcher(withoutComments(Files.readString(f)));
+            while (m.find()) {
+                String rhs = m.group(1).replaceAll("\\s+", " ").trim();
+                var calls = callArgs(rhs, "SessionFlags.of(");
+                assertEquals(1, calls.size(), f + ": sessionFlags must come from SessionFlags.of, got " + rhs);
+                var args = calls.getFirst();
+                assertEquals(3, args.size(), f + ": " + args);
+                assertTrue(args.get(0).toLowerCase(java.util.Locale.ROOT).contains("capabilities"),
+                        f + ": the session's capabilities first, got " + args);
+                assertTrue(args.get(1).equals("denyMapIngestion") || args.get(1).equals("true"),
+                        f + ": the per-player decision (or the revocation literal), got " + args);
+                assertTrue(args.get(2).endsWith(".effectiveMapMarkers()"),
+                        f + ": the markers the server offers (off while far_players.mode is off), read at send time, got " + args);
+                assignments++;
+            }
+        }
+        assertTrue(assignments >= 12, "the census must see every send site (xplat 6, Paper 6), got " + assignments);
     }
 
     /** Every production assignment of the decision variable takes the helper's answer. */
@@ -228,13 +260,13 @@ class MapPolicyWiringContractTest {
     }
 
     @Test
-    void everyProductionForSessionCallPassesTheSessionCapabilitiesAndThePolicy() throws IOException {
+    void everyProductionForSessionCallPassesTheSessionFlags() throws IOException {
         int calls = 0;
         for (var f : productionFiles()) {
             if (f.getFileName().toString().equals(PAYLOAD_FILE)) continue; // the definition
             for (var args : callArgs(withoutComments(Files.readString(f)), "forSession(")) {
-                assertEquals(7, args.size(), f + ": the widest forSession form, got " + args);
-                assertCapabilitiesThenPolicy(f, args);
+                assertEquals(6, args.size(), f + ": the flags-int forSession form, got " + args);
+                assertSessionFlagsLast(f, args);
                 calls++;
             }
         }
@@ -243,25 +275,24 @@ class MapPolicyWiringContractTest {
     }
 
     @Test
-    void everyPaperSendPassesTheSessionCapabilitiesAndThePolicy() throws IOException {
+    void everyPaperSendPassesTheSessionFlags() throws IOException {
         int sends = 0;
         for (var f : productionFiles()) {
             String code = withoutComments(Files.readString(f));
             if (f.getFileName().toString().equals(PAPER_HANDLER_FILE)) {
-                assertFalse(Pattern.compile("public\\s+static\\s+byte\\[\\]\\s+encodeSessionConfig\\(\\s*int\\s+\\w+,"
-                                        + "\\s*boolean\\s+\\w+,\\s*int\\s+\\w+,\\s*boolean\\s+\\w+\\s*\\)")
+                assertFalse(Pattern.compile("public\\s+static\\s+byte\\[\\]\\s+encodeSessionConfig\\(")
                                 .matcher(code).find(),
-                        "Paper's capability-less encoder stays package-private (test frames only)");
+                        "Paper's capability-less and deny-only encoders stay package-private (test frames only): "
+                                + "production encodes the flags int (encodeSessionConfigFlags)");
                 continue;
             }
             assertFalse(code.contains("encodeSessionConfig("),
                     f + " encodes a SessionConfig outside PaperPayloadHandler — use sendSessionConfig");
             for (var args : callArgs(code, "PaperPayloadHandler.sendSessionConfig(")) {
-                // 0.23.0 plan §3: the reason follows `enabled`; capabilities and the decision
-                // stay last.
-                assertEquals(8, args.size(), f + ": " + args);
+                // 0.23.0 plan §3: the reason follows `enabled`; the flags int stays last.
+                assertEquals(7, args.size(), f + ": " + args);
                 assertEquals("offReason", args.get(3), f + ": the reason the answer says \"not here\", got " + args);
-                assertCapabilitiesThenPolicy(f, args);
+                assertSessionFlagsLast(f, args);
                 sends++;
             }
         }
@@ -271,13 +302,13 @@ class MapPolicyWiringContractTest {
         String service = withoutComments(source("paper/src/main/java/dev/vox/lss/paper/PaperRequestProcessingService.java"));
         var senderCalls = callArgs(service, "this.sessionConfigSender.send(");
         assertEquals(1, senderCalls.size(), "only the recording wrapper calls the sender");
-        assertCapabilitiesThenPolicy(Path.of("PaperRequestProcessingService"), senderCalls.getFirst());
+        assertCapabilitiesThenFlags(Path.of("PaperRequestProcessingService"), senderCalls.getFirst());
         var wrapped = callArgs(service.replace("private void sendSessionConfig(", "private void DECL("),
                 " sendSessionConfig(");
         assertTrue(wrapped.size() >= 4, "repush, map revocation, flags push, dimension change");
         for (var args : wrapped) {
             assertEquals(4, args.size(), args.toString());
-            assertCapabilitiesThenPolicy(Path.of("PaperRequestProcessingService"), args);
+            assertCapabilitiesThenFlags(Path.of("PaperRequestProcessingService"), args);
         }
         // 0.23.0 plan §3: the permission gate's revocation has its own wrapper (it is the one
         // send to a session that is about to be unregistered, and the one with the permission
@@ -286,7 +317,7 @@ class MapPolicyWiringContractTest {
                 " sendGateRevocation(");
         assertEquals(1, revocations.size(), "the gate sweep's revocation push");
         assertEquals(3, revocations.getFirst().size(), revocations.toString());
-        assertCapabilitiesThenPolicy(Path.of("PaperRequestProcessingService"), revocations.getFirst());
+        assertCapabilitiesThenFlags(Path.of("PaperRequestProcessingService"), revocations.getFirst());
     }
 
     @Test

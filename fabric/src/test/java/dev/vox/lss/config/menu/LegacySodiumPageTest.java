@@ -121,9 +121,9 @@ class LegacySodiumPageTest {
         List<Object> pages = LegacySodiumPage.buildWith(handles, draft(),
                 new MenuContext(true, false, false), "LSS", h -> { });
         OptionPage far = (OptionPage) pages.get(1);
-        assertEquals(List.of("lss.config.far_players_share_self"),
+        assertEquals(List.of("lss.config.far_players_show_on_maps", "lss.config.far_players_share_self"),
                 far.getOptions().stream().map(o -> o.getName().getString()).toList(),
-                "NeoForge v1 (no renderer): only the prefs carrier stays");
+                "NeoForge v1 (no renderer): the prefs carrier and Show on Maps stay");
     }
 
     @Test
@@ -143,7 +143,7 @@ class LegacySodiumPageTest {
         assertEquals(4, general.getGroups().size());
         assertEquals(List.of(1, 1, 2, 2), general.getGroups().stream().map(g -> g.getOptions().size()).toList());
         assertEquals(1, far.getGroups().size());
-        assertEquals(6, far.getGroups().get(0).getOptions().size(), "six explicit far-player controls");
+        assertEquals(7, far.getGroups().get(0).getOptions().size(), "seven explicit far-player controls");
         // Names in catalog order.
         var expected = ClientOptionCatalog.pages().get(0).options().stream().map(OptionSpec::nameKey).toList();
         assertEquals(expected, general.getOptions().stream().map(o -> o.getName().getString()).toList());
@@ -205,8 +205,9 @@ class LegacySodiumPageTest {
         OptionPage far = (OptionPage) pages.get(1);
         @SuppressWarnings("unchecked") Option<Boolean> receive = (Option<Boolean>) general.getOptions().get(0);
         @SuppressWarnings("unchecked") Option<Integer> rate = (Option<Integer>) general.getOptions().get(2);
-        @SuppressWarnings("unchecked") Option<Boolean> share = (Option<Boolean>) far.getOptions().get(1);
-        @SuppressWarnings("unchecked") Option<Boolean> tags = (Option<Boolean>) far.getOptions().get(2);
+        // Show Far Players on Maps sits right after Show Far Players (index 1).
+        @SuppressWarnings("unchecked") Option<Boolean> share = (Option<Boolean>) far.getOptions().get(2);
+        @SuppressWarnings("unchecked") Option<Boolean> tags = (Option<Boolean>) far.getOptions().get(3);
         receive.setValue(false);
         rate.setValue(1);
         share.setValue(false);
@@ -255,7 +256,7 @@ class LegacySodiumPageTest {
                     catch (Exception failure) { throw new AssertionError(failure); }
                 });
         var pages = LegacySodiumPage.buildWith(handles, cfg, PLAIN, "LSS", hook -> hook.run(cfg));
-        @SuppressWarnings("unchecked") var share = (Option<Boolean>) ((OptionPage) pages.get(1)).getOptions().get(1);
+        @SuppressWarnings("unchecked") var share = (Option<Boolean>) ((OptionPage) pages.get(1)).getOptions().get(2);
         share.setValue(false);
         share.applyChanges();
         assertFalse(share.hasChanged(), "Sodium marks clean before saving");
@@ -265,7 +266,7 @@ class LegacySodiumPageTest {
         assertTrue(cfg.hasRetainedEdits());
         cfg.open(new Object());
         var reopened = LegacySodiumPage.buildWith(handles, cfg, PLAIN, "LSS", hook -> hook.run(cfg));
-        assertEquals(false, ((OptionPage) reopened.get(1)).getOptions().get(1).getValue());
+        assertEquals(false, ((OptionPage) reopened.get(1)).getOptions().get(2).getValue());
         assertEquals(0, reloads.get(), "failed save must not request reload");
         fail.set(false);
         assertTrue(cfg.apply());

@@ -16,10 +16,12 @@ public final class SettingsSchema<T> {
      */
     static final Map<String, Object> COMMENTED_SERVER_KEYS = Map.of(
             "service.show_permission_refusal", true,
-            "generation.outside_world_border", false);
+            "generation.outside_world_border", false,
+            "far_players.map_markers", "off");
     static final Map<String, String> COMMENTED_SERVER_LEGACY_NAMES = Map.of(
             "service.show_permission_refusal", "showPermissionRefusal",
-            "generation.outside_world_border", "generateOutsideWorldBorder");
+            "generation.outside_world_border", "generateOutsideWorldBorder",
+            "far_players.map_markers", "farPlayersMapMarkers");
 
     public enum Timing { H, S, R }
     public enum Platform { ALL, MOD, PAPER }
@@ -65,6 +67,7 @@ public final class SettingsSchema<T> {
                 case "lod.dh.sync_on_load", "lod.dh.real_time_updates", "lod.voxy_border_fill" -> true;
                 case "integrations.map_ingestion.nether_store_mib" -> 256;
                 case "far_players.extend_far_plane" -> true;
+                case "far_players.show_on_maps" -> true;
                 default -> null;
             };
             if (raw==null && spec.path().equals("lod.distance.by_world")) raw=Map.of();
@@ -83,11 +86,14 @@ public final class SettingsSchema<T> {
                 case "lod.dh.real_time_updates" -> "Receive server-pushed DH terrain changes when allowed; no periodic polling.";
                 case "lod.voxy_border_fill" -> "Fill Voxy's missing vanilla border chunks while a native or DH terrain session is active.";
                 case "integrations.map_ingestion.nether_store_mib" -> "Disk cap (MiB) for the terrain kept to fill Xaero cave layers when you switch layer; 0 = no store and no fill on switch.";
+                case "far_players.show_on_maps" -> "Show far players on Xaero's maps where the server allows it.";
                 case "far_players.extend_far_plane" -> "Draw far players past the game's far clipping plane, out to the farthest far player; it only acts while an LOD mod such as Voxy is drawing and not while a shader pack is on, and fog can still hide very distant players (turn off the LOD mod's fog).";
                 default -> "";
             };
             if (!client && spec.path().equals("generation.outside_world_border"))
                 inline="[restart] Also generate terrain that lies wholly outside the world border; false (the default) = distant terrain is generated up to the border only, and beyond it only terrain that already exists is shown.";
+            if (!client && spec.path().equals("far_players.map_markers"))
+                inline="Show far players as markers on players' Xaero maps: \"off\" (the default), \"world_map\" (Xaero's World Map only) or \"all\" (also the Minimap, which by default also shows them in the world, through terrain). A request to unmodified clients: positions reach far-player clients either way.";
             if (!client && spec.path().equals("service.show_permission_refusal"))
                 inline="With require_permission on, a player without the permission is told \"distant terrain here needs a permission you don't have\" (the default); false = they see the general \"switched off here\". Courtesy, not secrecy: a player can compare with a friend.";
             if (inline.isEmpty()) inline=inlineComment(resource("server"),spec.path());
@@ -217,6 +223,7 @@ public final class SettingsSchema<T> {
                 if (p.equals("lod.source") && !Set.of("lss", "distant_horizons").contains(s))
                     throw new SettingsException("lod.source must be lss or distant_horizons");
                 if (p.equals("far_players.mode")&&!Set.of("off","on","opt_in","required").contains(s)) throw type(p,"off, opt_in, on or required");
+                if (p.equals("far_players.map_markers")&&!Set.of("off","world_map","all").contains(s)) throw type(p,"off, world_map or all");
                 if (p.equals("privacy.xray.mode")&&!Set.of("auto","on","off").contains(s)) throw type(p,"auto, on or off");
                 if (p.equals("compatibility.block_fallbacks.default")&&s.isBlank()) throw type(p,"nonblank block identifier");
                 yield s;

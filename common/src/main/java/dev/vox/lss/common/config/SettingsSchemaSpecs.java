@@ -65,6 +65,10 @@ final class SettingsSchemaSpecs {
         // is on. Hot via reload; the legacy JSON name never existed, so a JSON migration reads
         // it absent = false.
         server.add(new Spec("far_players.hide_permission_holders", "farPlayersHidePermissionHolders", Kind.BOOLEAN, Timing.H, Platform.ALL, false));
+        // Far players on maps (issue #538, plan §5): hot via reload (the flags-only push). Commented
+        // out in the templates like show_permission_refusal: 0.25 and older reject unknown keys. The
+        // legacy JSON name never existed, so a JSON migration never writes it.
+        server.add(new Spec("far_players.map_markers", "farPlayersMapMarkers", Kind.STRING, Timing.H, Platform.ALL, false));
         server.add(new Spec("paper.update_events", "updateEvents", Kind.STRING_LIST, Timing.R, Platform.PAPER, false));
         client.add(new Spec("lod.source", "dhTerrainSource", Kind.STRING, Timing.S, Platform.ALL, false));
         client.add(new Spec("lod.dh.sync_on_load", "dhSynchronizeOnLoad", Kind.BOOLEAN, Timing.H, Platform.ALL, false));
@@ -104,6 +108,9 @@ final class SettingsSchemaSpecs {
         // Far-plane extension (far-plane plan #364): experimental sidecar, so the main file
         // stays readable by 0.19.1 and older.
         client.add(new Spec("far_players.extend_far_plane", "farPlayersExtendFarPlane", Kind.BOOLEAN, Timing.H, Platform.ALL, false));
+        // Far players on maps (plan §5): experimental sidecar, so the main file stays readable by
+        // 0.25 and older.
+        client.add(new Spec("far_players.show_on_maps", "farPlayersShowOnMaps", Kind.BOOLEAN, Timing.H, Platform.ALL, false));
         client.add(new Spec("far_players.animation_distance_blocks", "farPlayersMaxAnimationDistanceBlocks", Kind.INTEGER, Timing.H, Platform.ALL, false));
         client.add(new Spec("far_players.sharing.enabled", "farPlayersShareSelf", Kind.BOOLEAN, Timing.H, Platform.ALL, false));
         client.add(new Spec("far_players.sharing.max_distance_blocks", "farPlayersShareDistanceBlocks", Kind.INTEGER, Timing.H, Platform.ALL, false));

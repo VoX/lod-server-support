@@ -61,7 +61,7 @@ class SessionOffReasonWiringContractTest {
     void thePaperServiceSendsTheReasonItWasGiven() throws IOException {
         String service = source("paper/src/main/java/dev/vox/lss/paper/PaperRequestProcessingService.java");
         assertTrue(service.contains("this.sessionConfigSender.send(player, this.config, enabled, offReason,"
-                + " capabilities, denyMapIngestion);"), "the wrapper calls the reason form");
+                + " capabilities, sessionFlags);"), "the wrapper calls the reason form");
         assertTrue(service.contains("PaperPayloadHandler.sendSessionConfig(player.getBukkitEntity(),"
                 + " LSSConstants.PROTOCOL_VERSION, enabled, offReason,"), "the production sender puts it on the wire");
     }
