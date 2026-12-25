@@ -2866,6 +2866,11 @@ public class ServiceLifecycleGameTests {
                             "a markers-only reload: one flags-only push with both bits: " + pushes);
                     helper.assertTrue(Integer.valueOf(LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS)
                             .equals(gateState.lastMapFlagsSent(uuid)), "the memo holds the flags int");
+                    // The push path itself (fold read F-R3): a flags-only push with nothing new
+                    // for an ENABLED session is skipped by the memo.
+                    service.repushSessionConfig(true, false);
+                    helper.assertTrue(pushes.size() == 1,
+                            "a flags-only push with nothing new sends nothing, got " + pushes.size());
                     stage.set(1);
                     current.set(service.reconcileSettings(previous.get(), config.snapshot(), 2));
                     helper.assertTrue(false, "waiting for the identical reload");
