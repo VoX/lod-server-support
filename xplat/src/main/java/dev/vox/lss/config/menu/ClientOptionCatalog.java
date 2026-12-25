@@ -266,7 +266,8 @@ public final class ClientOptionCatalog {
                                 "lss.config.far_players_show_on_maps.tooltip",
                                 "lss.config.far_players_show_on_maps.tooltip.no_xaero")
                         .mapMarkerAnswer("lss.config.far_players_show_on_maps.tooltip.world_map_only",
-                                "lss.config.far_players_show_on_maps.tooltip.not_on_server"))
+                                "lss.config.far_players_show_on_maps.tooltip.not_on_server",
+                                "lss.config.far_players_show_on_maps.tooltip.not_available"))
                 .impact(Impact.LOW)
                 .defaultValue(true)
                 .bind(c -> c.bool("far_players.show_on_maps"), (c, v) -> c.set("far_players.show_on_maps", v))

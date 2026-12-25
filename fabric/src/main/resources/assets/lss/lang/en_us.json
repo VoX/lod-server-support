@@ -34,6 +34,7 @@
   "lss.config.far_players_show_on_maps.tooltip.world_map_only": "Shows far players on Xaero's maps where the server allows it. Sneaking players are not shown. This server allows the World Map only.",
   "lss.config.far_players_show_on_maps.tooltip.not_on_server": "Shows far players on Xaero's maps where the server allows it. Sneaking players are not shown. Not turned on by this server.",
   "lss.config.far_players_show_on_maps.tooltip.no_xaero": "Shows far players on Xaero's maps where the server allows it. Sneaking players are not shown. Needs Xaero's World Map or Minimap.",
+  "lss.config.far_players_show_on_maps.tooltip.not_available": "Shows far players on Xaero's maps where the server allows it. Sneaking players are not shown. Not available on this connection.",
   "lss.config.redownload_terrain": "Re-download Terrain",
   "lss.config.redownload_terrain.tooltip": "Use this if distant terrain looks wrong or has gaps. It clears the download records so the server sends the terrain again. Terrain your LOD mod has already saved is not deleted.",
   "lss.redownload.title": "Re-download distant terrain?",

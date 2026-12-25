@@ -51,6 +51,11 @@ class MapMarkersStatusTest {
                 "one failed, one still starting: wait for it");
         assertEquals(MapMarkersStatus.ON_WORLD_MAP, of(true, READY, PENDING, true, true, BOTH),
                 "the Minimap is not counted until it registers");
+        // Fold read F-R4: the player's own switch and the connection outrank a starting map.
+        assertEquals(MapMarkersStatus.OFF_IN_SETTINGS, of(true, PENDING, PENDING, false, true, BOTH));
+        assertEquals(MapMarkersStatus.NOT_CONNECTED, of(false, PENDING, ABSENT, true, true, 0));
+        assertEquals(MapMarkersStatus.WAITING, of(true, PENDING, ABSENT, true, false, 0),
+                "waiting outranks the LOD-session cause");
     }
 
     /** Implementation review fold (item 6b): a refused or revoked session is "not available on
