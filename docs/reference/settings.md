@@ -72,7 +72,7 @@ far-player clients either way. Markers show the players far players show (none w
 name tag, and Xaero draws a marker only for a player with a tab-list entry. In mode `on`,
 players without the mod are shown too; they hide from the maps by sneaking, or the server
 uses `far_players.excluded_players` or mode `opt_in`. `far_players.distance.min_blocks`
-keeps nearby players off the maps; at 0 (the default) `world_map` also shows nearby players
+keeps nearby players off the maps; at 0 (the default) the World Map also shows nearby players
 live, underground included. A reload that changes the markers (or switches
 `far_players.mode` to or from `off`) makes players on 0.19 to 0.25 restart their terrain
 requests once (their client rebuilds its request manager on new flags); 0.26 clients take
