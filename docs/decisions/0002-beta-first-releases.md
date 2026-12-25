@@ -1,6 +1,6 @@
 # 0002 Releases go out as a beta first
 
-Status: accepted 2026-11-13 (VoX).
+Status: accepted 2026-11-13 (VoX); amended by 0011 (a new follower line is in the beta too).
 
 ## Decision
 
