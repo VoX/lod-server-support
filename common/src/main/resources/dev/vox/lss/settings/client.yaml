@@ -86,7 +86,7 @@ far_players:
   # as Voxy is drawing, and not while a shader pack is on. Fog can still hide very distant players:
   # turn off your LOD mod's fog if they fade out.
   # show_on_maps (experimental file, default true) shows far players on Xaero's maps where
-  # the server allows it; /lss status says why markers are missing.
+  # the server allows it; /lss status says whether the server and your settings allow them.
   animation_distance_blocks: 512 # Animate nearby proxies; 0 = no walk animation.
   # Controls whether others may see your position through the far-player feature.
   # This does not hide you from normal Minecraft tracking or unrelated systems.
