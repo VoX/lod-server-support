@@ -77,7 +77,26 @@ public final class FarPlayerClientSupport {
         };
     }
 
+    /** Whether the last prefs frame sent asked for far players (release review 0.26.0). */
+    private static volatile boolean framesWanted = true;
+
+    /**
+     * A prefs frame is being sent (release review 0.26.0). After a "no" the server stops sending
+     * without clearing this client's roster, so the tracker is cleared here and frames still in
+     * flight are dropped until a "yes"; the server answers every prefs receipt with a full
+     * roster, which repopulates. Without this, turning markers (or the renderer) back on showed
+     * the frozen old positions until that roster arrived.
+     */
+    static void notePrefsSent(boolean enabled) {
+        framesWanted = enabled;
+        if (!enabled) {
+            dev.vox.lss.compat.XaeroPlayerMarkers.clearMarkers();
+            TRACKER.clear();
+        }
+    }
+
     private static FarPlayerPreferenceDelivery.Outcome enqueuePreference(FarPlayerWire.Prefs prefs) {
+        notePrefsSent(prefs.enabled());
         return FarPlayerPreferenceDelivery.Outcome.valueOf(dev.vox.lss.platform.LoaderServices.get().enqueueToServer(
                 new dev.vox.lss.networking.payloads.FarPlayerPrefsC2SPayload(FarPlayerWire.encodePrefs(prefs))).name());
     }
@@ -162,6 +181,7 @@ public final class FarPlayerClientSupport {
 
     /** Roster frame, main client thread (the receiver hops before calling). */
     static void onRosterFrame(byte[] body) {
+        if (!framesWanted) return; // unsubscribed: a frame still in flight (notePrefsSent)
         try {
             TRACKER.onRoster(FarPlayerWire.decodeRoster(body));
         } catch (Exception e) {
@@ -175,6 +195,7 @@ public final class FarPlayerClientSupport {
 
     /** Updates frame, main client thread. */
     static void onUpdatesFrame(byte[] body) {
+        if (!framesWanted) return; // unsubscribed: a frame still in flight (notePrefsSent)
         try {
             TRACKER.onUpdates(FarPlayerWire.decodeUpdates(body), monotonicMillis());
         } catch (Exception e) {
@@ -210,6 +231,7 @@ public final class FarPlayerClientSupport {
         dev.vox.lss.compat.XaeroPlayerMarkers.clearMarkers();
         TRACKER.clear();
         PREFERENCES.clear();
+        framesWanted = true;
         FarPlayerRenderer.clearInstance();
     }
 

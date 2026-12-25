@@ -330,7 +330,9 @@ far_players:
   #   "world_map" = Xaero's World Map only; "all" = also the Minimap, which by default also shows
   #   them in the world, through terrain. Markers show the players far players already show
   #   (needs mode other than "off"), minus sneaking players and players whose team hides their
-  #   name tag. A request to unmodified clients: positions reach far-player clients either way.
+  #   name tag. With distance.min_blocks at 0 the World Map also shows nearby players live,
+  #   underground included. Tell your players when you turn it on: sneaking keeps them off maps.
+  #   A request to unmodified clients: positions reach far-player clients either way.
   #   Delete the # to set it; versions 0.25 and older refuse this line, so take the line out
   #   again before going back to them.
   update_interval_ticks: 10 # 10 ticks = two updates/second at 20 TPS; range 2–100.
@@ -585,7 +587,9 @@ far_players:
   #   "world_map" = Xaero's World Map only; "all" = also the Minimap, which by default also shows
   #   them in the world, through terrain. Markers show the players far players already show
   #   (needs mode other than "off"), minus sneaking players and players whose team hides their
-  #   name tag. A request to unmodified clients: positions reach far-player clients either way.
+  #   name tag. With distance.min_blocks at 0 the World Map also shows nearby players live,
+  #   underground included. Tell your players when you turn it on: sneaking keeps them off maps.
+  #   A request to unmodified clients: positions reach far-player clients either way.
   #   Delete the # to set it; versions 0.25 and older refuse this line, so take the line out
   #   again before going back to them.
   update_interval_ticks: 10 # 10 ticks = two updates/second at 20 TPS; range 2–100.
@@ -761,7 +765,7 @@ far_players:
   # as Voxy is drawing, and not while a shader pack is on. Fog can still hide very distant players:
   # turn off your LOD mod's fog if they fade out.
   # show_on_maps (experimental file, default true) shows far players on Xaero's maps where
-  # the server allows it; /lss status says why markers are missing.
+  # the server allows it; /lss status says whether the server and your settings allow them.
   animation_distance_blocks: 512 # Animate nearby proxies; 0 = no walk animation.
   # Controls whether others may see your position through the far-player feature.
   # This does not hide you from normal Minecraft tracking or unrelated systems.
