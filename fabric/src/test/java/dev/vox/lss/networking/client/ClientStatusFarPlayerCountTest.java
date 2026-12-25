@@ -25,9 +25,10 @@ class ClientStatusFarPlayerCountTest {
         assertTrue(code.contains("journeyMapAvailability, journeyMap.pendingColumns(),"
                         + " FarPlayerClientSupport.tracker().trackedCount(),"
                         + " dev.vox.lss.compat.ModCompat.isMapOnlyIngestion(),"
-                        + " ClientNetGlue.serverOffReason(), renderer);"),
+                        + " ClientNetGlue.serverOffReason(), renderer,"
+                        + " dev.vox.lss.common.diagnostics.MapMarkersStatus.of("),
                 "the native snapshot must carry the tracker's count, the map-only fact, the reason, "
-                        + "then the renderer's answer");
+                        + "the renderer's answer, then the map-marker status (0.26.0)");
         assertEquals(1, code.split("FarPlayerClientSupport\\.tracker\\(\\)\\.trackedCount\\(\\)", -1).length - 1,
                 "exactly one snapshot carries it (the DH branch has no far-player service)");
         // The Distant Horizons branch is where a refused native session ends up (the fallback
@@ -36,8 +37,8 @@ class ClientStatusFarPlayerCountTest {
                         + " ClientNetGlue.serverOffReason(), renderer));"),
                 "the DH snapshot has no far-player observation (0) and carries the server's reason "
                         + "and the renderer's answer");
-        assertEquals(2, code.split("ClientNetGlue\\.serverOffReason\\(\\)", -1).length - 1,
-                "both snapshots carry the reason");
+        assertEquals(3, code.split("ClientNetGlue\\.serverOffReason\\(\\)", -1).length - 1,
+                "both snapshots carry the reason (and the map-marker status reads it once)");
         // The renderer is asked once, in a world only: before the game's renderer exists it
         // has not decided, and would read as "cannot run on this computer".
         assertTrue(code.contains("var renderer = mc.level != null ? dev.vox.lss.compat.ModCompat.voxyDrawState()"

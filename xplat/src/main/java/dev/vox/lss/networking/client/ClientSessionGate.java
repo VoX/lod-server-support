@@ -171,6 +171,12 @@ final class ClientSessionGate {
      *  starts at "allowed" (reset at JOIN — a play→config reconfiguration fires no
      *  disconnect — and at disconnect). Read by the map backends' write gate. */
     private volatile boolean serverDeniesMapIngestion = false;
+    /** The far-player map-marker bits the server allows on this connection (far players on
+     *  maps plan §3.4: {@code SESSION_FLAG_FAR_PLAYER_WORLD_MAP} / {@code _MINIMAP}). Same
+     *  life as the deny flag: written only on the accept path from a frame that carries the
+     *  flags field (whatever {@code enabled} says — far players keep running in a world whose
+     *  distance is 0), absent = unchanged, reset at JOIN and at disconnect. */
+    private volatile int serverFarPlayerMapBits = 0;
     /** The last accepted (clamped) config of this connection — the flags-only fast path's
      *  reference (map-policy plan A4). */
     private SessionConfigS2CPayload acceptedConfig;
@@ -253,6 +259,9 @@ final class ClientSessionGate {
      *  the map backends' write gate. True with no connection and for every server that
      *  never sends the flag. */
     boolean serverAllowsMapIngestion() { return !this.serverDeniesMapIngestion; }
+    /** The far-player map-marker bits this connection's server allows (0 with no connection
+     *  and on every server that never sends them). */
+    int serverFarPlayerMapBits() { return this.serverFarPlayerMapBits; }
     boolean isV16Server() { return this.isV16Server; }
     boolean hasReceivedSessionConfig() { return this.sessionConfigReceived; }
     int getServerLodDistance() { return this.serverLodDistance; }
@@ -319,6 +328,7 @@ final class ClientSessionGate {
         // Map policy (plan A4): a new connection starts at "allowed" — reset HERE, not only
         // at disconnect: a play→config reconfiguration fires no disconnect.
         this.serverDeniesMapIngestion = false;
+        this.serverFarPlayerMapBits = 0;
         this.acceptedConfig = null;
         // Clear ladder + decode state so nothing survives from a prior connection.
         this.discoveryArmed = false;
@@ -576,12 +586,27 @@ final class ClientSessionGate {
         // Map policy (plan A4): the accept path is the ONLY writer of the flag. Absent
         // (-1) = unchanged — the connection keeps its value.
         boolean denyBefore = this.serverDeniesMapIngestion;
+        int markersBefore = this.serverFarPlayerMapBits;
         if (config.sessionFlags() >= 0) {
             this.serverDeniesMapIngestion =
                     (config.sessionFlags() & LSSConstants.SESSION_FLAG_DENY_MAP_INGESTION) != 0;
+            this.serverFarPlayerMapBits =
+                    config.sessionFlags() & LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS;
         }
-        boolean flagChanged = denyBefore != this.serverDeniesMapIngestion;
-        if (flagChanged) {
+        boolean denyChanged = denyBefore != this.serverDeniesMapIngestion;
+        boolean markersChanged = markersBefore != this.serverFarPlayerMapBits;
+        // Far players on maps plan §3.4: any non-reason flag bit that changed takes the
+        // flags-only fast path below, so a markers toggle never rebuilds the request manager.
+        boolean flagChanged = denyChanged || markersChanged;
+        if (markersChanged) {
+            int bits = this.serverFarPlayerMapBits;
+            LSSLogger.info("This server " + ((bits & LSSConstants.SESSION_FLAG_FAR_PLAYER_MINIMAP) != 0
+                    ? "shows far players on Xaero's World Map and Minimap"
+                    : bits != 0 ? "shows far players on Xaero's World Map"
+                    : "does not show far players on maps right now")
+                    + " (far_players.map_markers, far_players.mode)");
+        }
+        if (denyChanged) {
             LSSLogger.info(this.serverDeniesMapIngestion
                     ? "This server asks clients not to add distant terrain to map mods —"
                             + " map ingestion paused for this connection (your setting is unchanged)"
@@ -789,6 +814,7 @@ final class ClientSessionGate {
         this.sessionConfigReceived = false;
         this.serverLodDistance = 0;
         this.serverDeniesMapIngestion = false;
+        this.serverFarPlayerMapBits = 0;
         this.acceptedConfig = null;
         this.columnsReceived.set(0);
         this.bytesReceived.set(0);
