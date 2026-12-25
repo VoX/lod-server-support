@@ -603,7 +603,8 @@ final class ClientSessionGate {
             LSSLogger.info("This server " + ((bits & LSSConstants.SESSION_FLAG_FAR_PLAYER_MINIMAP) != 0
                     ? "shows far players on Xaero's World Map and Minimap"
                     : bits != 0 ? "shows far players on Xaero's World Map"
-                    : "does not show far players on maps") + " (far_players.map_markers)");
+                    : "does not show far players on maps right now")
+                    + " (far_players.map_markers, far_players.mode)");
         }
         if (denyChanged) {
             LSSLogger.info(this.serverDeniesMapIngestion
