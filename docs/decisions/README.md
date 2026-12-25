@@ -17,5 +17,6 @@ plans under `docs/planning/` and in the commits.
 | [0009](0009-settings-stay-strict.md) | A settings file with a mistake does not load, and says so loudly | accepted 2026-11-13 |
 | [0010](0010-no-transport-api.md) | There is no public transport API | accepted 2026-11-18 |
 | [0011](0011-new-line-as-follower.md) | A new Minecraft line starts as a follower and goes through the beta | accepted 2026-12-14 |
+| [0012](0012-far-players-on-maps-by-operator-choice.md) | Far players appear on map mods only where the operator allows it | accepted 2026-12-22 |
 
 Status values: `proposed`, `accepted`, `superseded by NNNN`, `withdrawn`.

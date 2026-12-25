@@ -221,6 +221,8 @@ public final class LSSClientConfig {
     public boolean farPlayersNameTags() { return snapshot().farPlayers().nameTags(); }
     public boolean farPlayersFullBright() { return snapshot().farPlayers().fullBright(); }
     public boolean farPlayersExtendFarPlane() { return snapshot().farPlayers().extendFarPlane(); }
+    /** {@code far_players.show_on_maps} (far players on maps, plan §5; experimental sidecar). */
+    public boolean farPlayersShowOnMaps() { return snapshot().farPlayers().showOnMaps(); }
     public boolean farPlayersShareSelf() { return snapshot().farPlayers().sharing().enabled(); }
     public int farPlayersShareDistanceBlocks() { return snapshot().farPlayers().sharing().maxDistanceBlocks(); }
     public int farPlayersMaxRenderDistanceBlocks() { return snapshot().farPlayers().renderDistanceBlocks(); }

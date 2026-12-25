@@ -79,6 +79,22 @@ configurations {
         canBeResolved = true
         transitive = false
     }
+    // far players on maps plan §7 — see the dependencies' comments.
+    xaeroMinimapGoldenFabric {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+    xaeroMinimapGoldenNeoForge {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+    xaeroMinimapGoldenFloorFabric {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
 }
 
 apply from: rootProject.file('gradle/c2me-dev-runtime.gradle')
@@ -140,6 +156,14 @@ dependencies {
     xaeroGoldenFabric "maven.modrinth:xaeros-world-map:${xaero_golden_fabric}"
     xaeroGoldenNeoForge "maven.modrinth:xaeros-world-map:${xaero_golden_neoforge}"
     xaeroGoldenFloorFabric "maven.modrinth:xaeros-world-map:${xaero_golden_floor_fabric}"
+    // The real Xaero's Minimap jars (All Rights Reserved — downloaded, never redistributed) the
+    // far-player map markers bind by reflection: XaeroMarkerBindingSurfaceTest checks every
+    // member the markers resolve against both loaders' builds and the line's floor build (the
+    // World Map half against the World Map goldens above). PLAIN configurations, never on a
+    // compile or test classpath. Offline = the tests skip; CI=true fails instead.
+    xaeroMinimapGoldenFabric "maven.modrinth:xaeros-minimap:${xaero_minimap_golden_fabric}"
+    xaeroMinimapGoldenNeoForge "maven.modrinth:xaeros-minimap:${xaero_minimap_golden_neoforge}"
+    xaeroMinimapGoldenFloorFabric "maven.modrinth:xaeros-minimap:${xaero_minimap_golden_floor_fabric}"
     // Compat validation arm: -Pbenchmark.moonrise=true puts Moonrise on the dev runtime
     // (the same Modrinth version issue #69 was reported against), so the soak harness can
     // drive the full dirty pipeline — the SerializableChunkData.copyOf hook, broadcast,
@@ -210,6 +234,15 @@ test {
     inputs.files(xaeroFabricGolden).optional()
     inputs.files(xaeroNeoForgeGolden).optional()
     inputs.files(xaeroFloorGolden).optional()
+    def minimapFabricGolden = configurations.xaeroMinimapGoldenFabric.incoming.artifactView { lenient = true }.files
+    def minimapNeoForgeGolden = configurations.xaeroMinimapGoldenNeoForge.incoming.artifactView { lenient = true }.files
+    def minimapFloorGolden = configurations.xaeroMinimapGoldenFloorFabric.incoming.artifactView { lenient = true }.files
+    inputs.property "xaero_minimap_golden_fabric", project.xaero_minimap_golden_fabric
+    inputs.property "xaero_minimap_golden_neoforge", project.xaero_minimap_golden_neoforge
+    inputs.property "xaero_minimap_golden_floor_fabric", project.xaero_minimap_golden_floor_fabric
+    inputs.files(minimapFabricGolden).optional()
+    inputs.files(minimapNeoForgeGolden).optional()
+    inputs.files(minimapFloorGolden).optional()
     doFirst {
         systemProperty 'lss.sodiumLegacyGoldenJar', legacyGolden.find { it.name.endsWith('.jar') }?.absolutePath ?: ''
         systemProperty 'lss.sodiumModernGoldenJar', modernGolden.find { it.name.endsWith('.jar') }?.absolutePath ?: ''
@@ -219,6 +252,9 @@ test {
         systemProperty 'lss.xaeroGoldenFabricJar', xaeroFabricGolden.find { it.name.endsWith('.jar') }?.absolutePath ?: ''
         systemProperty 'lss.xaeroGoldenNeoForgeJar', xaeroNeoForgeGolden.find { it.name.endsWith('.jar') }?.absolutePath ?: ''
         systemProperty 'lss.xaeroGoldenFloorFabricJar', xaeroFloorGolden.find { it.name.endsWith('.jar') }?.absolutePath ?: ''
+        systemProperty 'lss.xaeroMinimapGoldenFabricJar', minimapFabricGolden.find { it.name.endsWith('.jar') }?.absolutePath ?: ''
+        systemProperty 'lss.xaeroMinimapGoldenNeoForgeJar', minimapNeoForgeGolden.find { it.name.endsWith('.jar') }?.absolutePath ?: ''
+        systemProperty 'lss.xaeroMinimapGoldenFloorFabricJar', minimapFloorGolden.find { it.name.endsWith('.jar') }?.absolutePath ?: ''
     }
     // GameTestEntrypointContractTest reads these at runtime (repo-walk); without declaring
     // them as inputs, adding a gametest class or editing the entrypoint list leaves the

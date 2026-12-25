@@ -67,7 +67,7 @@ class PaperMapPolicyTest {
     private PlayerList playerList;
     private PaperConfig config;
     private PaperRequestProcessingService service;
-    /** {uuid, enabled, capabilities, denyMapIngestion-at-send} in send order. */
+    /** {uuid, enabled, capabilities, denyMapIngestion-at-send, sessionFlags} in send order. */
     private final List<Object[]> sent = new ArrayList<>();
     private final List<ServiceGateState.DeniedHandshake> replays = new ArrayList<>();
     private final List<UUID> notices = new ArrayList<>();
@@ -90,8 +90,9 @@ class PaperMapPolicyTest {
                 new PaperRequestProcessingService.Wiring(
                         players, diskReader, genService, processor, tracker, broadcaster));
         service.setLoadedColumnProbe((level, cx, cz) -> null);
-        service.setSessionConfigSender((p, cfg, enabled, caps, deny) ->
-                sent.add(new Object[]{p.getUUID(), enabled, caps, deny}));
+        service.setSessionConfigSender((p, cfg, enabled, caps, flags) ->
+                sent.add(new Object[]{p.getUUID(), enabled, caps,
+                        flags < 0 ? (Object) null : dev.vox.lss.common.SessionFlags.denies(flags), flags}));
         service.setHandshakeReplayer((p, remembered) -> replays.add(remembered));
         service.setMapPolicyNoticeSender((p, text) -> notices.add(p.getUUID()));
     }
@@ -723,7 +724,7 @@ class PaperMapPolicyTest {
         assertEquals(1, toCapable.size(), "exactly one push to the capable session, got " + toCapable.size());
         assertEquals(true, toCapable.getFirst()[1]);
         assertEquals(true, toCapable.getFirst()[3], "the full re-push carries the armed flags");
-        assertEquals(Boolean.TRUE, service.getServiceGateState().lastMapFlagsSent(capable),
+        assertEquals(LSSConstants.SESSION_FLAG_DENY_MAP_INGESTION, service.getServiceGateState().lastMapFlagsSent(capable),
                 "…and records them, so the next sweep stays quiet");
         assertEquals(1, sent.stream().filter(e -> e[0].equals(old)).count(),
                 "the older session's revocation, once");
@@ -756,7 +757,7 @@ class PaperMapPolicyTest {
         service.runMapPolicySweep();
         service.runMapPolicySweep();
         assertEquals(1, sent.size(), "a failed read pushes nothing — the session is not flipped");
-        assertEquals(Boolean.FALSE, service.getServiceGateState().lastMapFlagsSent(uuid));
+        assertEquals(0, service.getServiceGateState().lastMapFlagsSent(uuid));
         assertEquals(1, service.getServiceGateState().mapPolicyExemptCount(),
                 "it is still counted as it was last told");
         assertTrue(service.denyMapIngestionFor(p), "elsewhere a failed read stays fail-closed");
@@ -895,5 +896,154 @@ class PaperMapPolicyTest {
                 "…and the deferred reply agrees (enabled)");
         assertTrue(service.getServiceGateState().isMapPolicyExemptAdmission(uuid));
         assertFalse(service.getServiceGateState().isDenied(uuid));
+    }
+    // ---- far players on maps (plan §3.3, §7) ----
+
+    private void reload(dev.vox.lss.common.config.ServerSettings before, int revision) throws Exception {
+        var result = service.reconcileSettings(before, config.snapshot(), revision);
+        service.tick();
+        result.get(1, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    /** A reload that changes only {@code map_markers} pushes the new flags once to each capable
+     *  session (not to an older one, not to a legacy one), and a second reload with nothing new
+     *  pushes nothing: the memo is the flags int, not the deny boolean. */
+    @Test
+    void aMarkersOnlyReloadPushesTheFlagsOnceToCapableSessions() throws Exception {
+        var capable = UUID.randomUUID();
+        var old = UUID.randomUUID();
+        var legacy = UUID.randomUUID();
+        register(capable, HandshakeGate.WireDialect.CURRENT, VOXEL | BIT);
+        register(old, HandshakeGate.WireDialect.CURRENT, VOXEL);
+        register(legacy, HandshakeGate.WireDialect.V19, VOXEL | BIT);
+        var state = players.get(capable);
+
+        var before = config.snapshot();
+        MutablePaperSettings.set(config, "far_players.map_markers", "world_map");
+        reload(before, 1);
+        assertEquals(1, sent.size(), "one push, to the capable CURRENT session");
+        assertEquals(capable, sent.getFirst()[0]);
+        assertEquals(true, sent.getFirst()[1], "the flags-only shape: still serving");
+        assertEquals(LSSConstants.SESSION_FLAG_FAR_PLAYER_WORLD_MAP, sent.getFirst()[4]);
+        assertSame(state, players.get(capable), "no re-registration");
+        assertEquals(LSSConstants.SESSION_FLAG_FAR_PLAYER_WORLD_MAP,
+                service.getServiceGateState().lastMapFlagsSent(capable), "the memo holds the flags int");
+
+        var same = config.snapshot();
+        reload(same, 2);
+        assertEquals(1, sent.size(), "an unchanged reload pushes nothing");
+        // The push path itself (fold read F-R3): the reload above never reaches it, a direct
+        // flags-only push does, and the memo skips the enabled session.
+        service.repushSessionConfig(true, false);
+        assertEquals(1, sent.size(), "a flags-only push with nothing new sends nothing");
+
+        MutablePaperSettings.set(config, "far_players.map_markers", "all");
+        reload(same, 3);
+        assertEquals(2, sent.size());
+        assertEquals(LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS, sent.get(1)[4]);
+        assertEquals(0, service.settingsFeedback().legacyReconnects(), "not a distance/generation change");
+    }
+
+    /** A markers-only push carries each session's stored deny bit: a permission backend that
+     *  fails during it cannot flip an exempt player to deny (the sweep owns that decision). */
+    @Test
+    void aMarkersOnlyPushKeepsTheStoredDenyBitWhenTheExemptionReadFails() throws Exception {
+        var uuid = UUID.randomUUID();
+        register(uuid, HandshakeGate.WireDialect.CURRENT, VOXEL | BIT);
+        var failing = new java.util.concurrent.atomic.AtomicBoolean(false);
+        service.setMapIngestionExemptProbeForTest(pl -> {
+            if (failing.get()) throw new IllegalStateException("backend down");
+            return true;
+        });
+        var original = config.snapshot();
+        arm(true);
+        reload(original, 1);
+        assertEquals(1, sent.size());
+        assertEquals(false, sent.getFirst()[3], "premise: the exempt session may ingest");
+
+        failing.set(true);
+        var armed = config.snapshot();
+        MutablePaperSettings.set(config, "far_players.map_markers", "all");
+        reload(armed, 2);
+        assertEquals(2, sent.size());
+        assertEquals(false, sent.get(1)[3], "the stored deny bit, not a fail-closed re-read");
+        assertEquals(LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS, sent.get(1)[4]);
+    }
+
+    /** The marker bits ride every flag-carrying push (the dimension change here) and the
+     *  revocation to an older session has no field at all. */
+    @Test
+    void theDimensionChangePushCarriesTheMarkerBits() {
+        MutablePaperSettings.set(config, "far_players.map_markers", "all");
+        MutablePaperSettings.set(config, "lod.distance.default_chunks", 512);
+        MutablePaperSettings.dimension(config, "minecraft:the_nether", 64);
+        var uuid = UUID.randomUUID();
+        var p = register(uuid, HandshakeGate.WireDialect.CURRENT, VOXEL | BIT);
+        var nether = level(Level.NETHER);
+        when(p.level()).thenReturn(nether);
+        service.tick();
+        assertEquals(1, sent.size());
+        assertEquals(LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS, sent.getFirst()[4]);
+    }
+    /** Implementation review fold (item 1): with {@code far_players.mode: off} no far player is
+     *  sent, so the flags carry no marker bits; a reload that only switches the mode to or from
+     *  "off" pushes the flags once each way, and an identical reload pushes nothing. */
+    @Test
+    void aModeOffReloadDropsTheMarkerBitsAndAModeOnReloadRestoresThem() throws Exception {
+        var uuid = UUID.randomUUID();
+        register(uuid, HandshakeGate.WireDialect.CURRENT, VOXEL | BIT);
+        var before = config.snapshot();
+        MutablePaperSettings.set(config, "far_players.map_markers", "all");
+        reload(before, 1);
+        assertEquals(1, sent.size());
+        assertEquals(LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS, sent.getFirst()[4]);
+
+        var on = config.snapshot();
+        MutablePaperSettings.set(config, "far_players.mode", "off");
+        reload(on, 2);
+        assertEquals(2, sent.size(), "a mode-only reload to off pushes once");
+        assertEquals(0, sent.get(1)[4], "no far players, no marker bits");
+        var modeOff = config.snapshot();
+        reload(modeOff, 3);
+        assertEquals(2, sent.size(), "an identical reload pushes nothing");
+
+        MutablePaperSettings.set(config, "far_players.mode", "on");
+        reload(modeOff, 4);
+        assertEquals(3, sent.size(), "back on pushes once");
+        assertEquals(LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS, sent.get(2)[4]);
+    }
+
+    /** Implementation review fold (item 2): the flags-only skip compares what the frame would
+     *  carry. A disabled answer (the service switched off) drops the marker bits, so once told,
+     *  a later markers change has nothing new to send — no redundant enabled=false frame. */
+    @Test
+    void aFlagsOnlyPushToADisabledAnswerIsNotRepeated() throws Exception {
+        var uuid = UUID.randomUUID();
+        register(uuid, HandshakeGate.WireDialect.CURRENT, VOXEL | BIT);
+        MutablePaperSettings.set(config, "service.enabled", false);
+        var before = config.snapshot();
+        MutablePaperSettings.set(config, "far_players.map_markers", "world_map");
+        reload(before, 1);
+        assertEquals(1, sent.size(), "never told: told once");
+        assertEquals(false, sent.getFirst()[1]);
+        assertEquals(0, service.getServiceGateState().lastMapFlagsSent(uuid), "the answer carried no marker bits");
+        var worldMap = config.snapshot();
+        MutablePaperSettings.set(config, "far_players.map_markers", "all");
+        reload(worldMap, 2);
+        assertEquals(1, sent.size(), "nothing new on the wire: no second enabled=false frame");
+    }
+
+    /** Implementation review fold (item 9): the diag shows {@code map_markers=} whenever the
+     *  setting is not "off", also on a server nobody is on. */
+    @Test
+    void theDiagShowsTheMarkersOnAnEmptyServerWheneverTheyAreOn() {
+        assertNull(PaperCommands.farPlayersDiagLineOrNull(service), "the default, an empty server: no line");
+        MutablePaperSettings.set(config, "far_players.map_markers", "world_map");
+        String line = PaperCommands.farPlayersDiagLineOrNull(service);
+        assertNotNull(line, "on: the line shows on an empty server");
+        assertTrue(line.startsWith("FarPlayers: subs=0") && line.contains(", map_markers=world_map"), line);
+        MutablePaperSettings.set(config, "far_players.mode", "off");
+        assertTrue(PaperCommands.farPlayersDiagLineOrNull(service)
+                .contains(", map_markers=world_map (inactive: far_players.mode is off)"));
     }
 }

@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "reference_commit": "32f5f2f708e6b4ead0a1907e127a0d1e701ed1e8",
+  "reference_commit": "fe7c3a06f5dd004c2c6f6bee591f2133b74e12f3",
   "adapted": [
     ".github/line.env",
     ".github/workflows/build.yml",
@@ -56,6 +56,7 @@
     "fabric/src/test/java/dev/vox/lss/compat/XaeroBindingSurfaceTest.java",
     "fabric/src/test/java/dev/vox/lss/compat/XaeroCaveLayersTest.java",
     "fabric/src/test/java/dev/vox/lss/compat/XaeroLoadPixelParityTest.java",
+    "fabric/src/test/java/dev/vox/lss/compat/XaeroMarkerBindingSurfaceTest.java",
     "fabric/src/test/java/dev/vox/lss/compat/XaeroTileExtractorTest.java",
     "fabric/src/test/java/dev/vox/lss/config/menu/RedownloadTerrainConfirmScreenContractTest.java",
     "fabric/src/test/java/dev/vox/lss/config/menu/StatusScreenDrawOrderTest.java",

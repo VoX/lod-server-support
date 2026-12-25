@@ -58,7 +58,6 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.equipment.Equippable;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.scores.Team;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 
@@ -1190,17 +1189,9 @@ public final class FarPlayerRenderer {
      */
     private static boolean vanillaNameVisibleIgnoringDistance(AbstractClientPlayer player,
                                                               LocalPlayer localPlayer) {
-        boolean visible = !player.isInvisibleTo(localPlayer);
-        Team team = player.getTeam();
-        Team own = localPlayer.getTeam();
-        if (team == null) return visible;
-        return switch (team.getNameTagVisibility()) {
-            case ALWAYS -> visible;
-            case NEVER -> false;
-            case HIDE_FOR_OTHER_TEAMS -> own == null ? visible
-                    : team.isAlliedTo(own) && (team.canSeeFriendlyInvisibles() || visible);
-            case HIDE_FOR_OWN_TEAM -> own == null ? visible : !team.isAlliedTo(own) && visible;
-        };
+        // The ladder is shared with the Xaero map markers (FarPlayerNameTagRule).
+        return FarPlayerNameTagRule.nameVisible(player.getTeam(), localPlayer.getTeam(),
+                !player.isInvisibleTo(localPlayer));
     }
 
     /**
