@@ -1,0 +1,329 @@
+{
+ "version": "0.25.0-beta.1",
+ "prepared": "2026-12-21",
+ "lines": {
+  "26.3": {
+   "head": "1cebd156cdb3d7b9c22cc4b9a2b4db7d6c36000e",
+   "steps": {
+    "catalog-validate": "rc=0",
+    "gradle-clean": "rc=0",
+    "gradle": "rc=0",
+    "gametests-ran": "rc=0",
+    "release-check": "rc=0",
+    "release-check-selftest": "rc=0",
+    "check-artifacts": "rc=0",
+    "compat-ci": "rc=0",
+    "settings-inventory": "rc=0",
+    "settings-reference": "rc=0",
+    "unittest-tools_compat": "rc=0",
+    "unittest-tools_lines": "rc=0",
+    "unittest-tools_release": "rc=0",
+    "unittest-tools_verify": "rc=0",
+    "unittest-tools_tests": "rc=0",
+    "unittest-tools_rig": "rc=0",
+    "unittest-tools_packaging": "rc=0",
+    "unittest-test-fixtures_client-preset-tools": "rc=0"
+   },
+   "summary": {
+    "junit": {
+     "common": {
+      "tests": 1594,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "fabric": {
+      "tests": 2529,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 6
+     },
+     "paper": {
+      "tests": 679,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "neoforge": {
+      "tests": 25,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "sponge": {
+      "tests": 29,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     }
+    },
+    "gametests_passed": [
+     8,
+     104
+    ],
+    "jar_count": 9
+   },
+   "jars": {
+    "lod-server-support-fabric-0.25.0-beta.1+26.3.jar": "6322b76b9b54eaebbb01d59ea62a87a5ca6ddf1b3af45abbf6a664a6f4ab3eb0",
+    "lod-server-support-neoforge-0.25.0-beta.1+26.3.jar": "1d41307f7013ced05c35605291cd3839f0916c2b92e8876335945cbff5eb1a02",
+    "lod-server-support-paper-0.25.0-beta.1+26.3.jar": "c049078c104ce1414d6233f8dc8e91cb47d3bb1a6a8d9626bf00765cd1349958",
+    "lod-server-support-sponge-0.25.0-beta.1+26.3.jar": "5b952e1e20789d37a8d867088694d8ecec20757f04296e42e6e65ab57619961e",
+    "paper-0.25.0-beta.1.jar": "90f15b7ade5542c1e3febb8a603302e01d14ca2b7494eef295be5a105dbf2d99",
+    "voxy-server-side-fabric-0.25.0-beta.1+26.3.jar": "6cb110ed5c2a2b2441ba0f6d0e1ae31fb1c9b544996edb4ed8e088163b403e4c",
+    "voxy-server-side-neoforge-0.25.0-beta.1+26.3.jar": "eb1ca9f56f9592281d1ac8d194737e82af1252ea2444596db4d7b9036a8abbc5",
+    "voxy-server-side-paper-0.25.0-beta.1+26.3.jar": "767e5b2e5961b9eaa0d9dfe382d57ee4049384c62fa44a06dab6e0e40a5b912f",
+    "voxy-server-side-sponge-0.25.0-beta.1+26.3.jar": "d313e5a67eb7a508b0e68aeeed8789b234cf08da864ac81e46a6f8b0b487de58"
+   }
+  },
+  "1.21.1": {
+   "head": "06a0ad09e420caa012145dccf1ff7d036c140414",
+   "steps": {
+    "catalog-validate": "rc=0",
+    "gradle-clean": "rc=0",
+    "gradle": "rc=0",
+    "gametests-ran": "rc=0",
+    "release-check": "rc=0",
+    "release-check-selftest": "rc=0",
+    "check-artifacts": "rc=0",
+    "compat-ci": "rc=1",
+    "settings-inventory": "rc=0",
+    "settings-reference": "rc=0",
+    "unittest-tools_compat": "rc=0",
+    "unittest-tools_lines": "rc=0",
+    "unittest-tools_release": "rc=0",
+    "unittest-tools_verify": "rc=0",
+    "unittest-tools_tests": "rc=0",
+    "unittest-tools_rig": "rc=0",
+    "unittest-tools_packaging": "rc=0",
+    "unittest-test-fixtures_client-preset-tools": "rc=0"
+   },
+   "summary": {
+    "junit": {
+     "common": {
+      "tests": 1594,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "fabric": {
+      "tests": 2521,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 6
+     },
+     "paper": {
+      "tests": 668,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "neoforge": {
+      "tests": 25,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "sponge": {
+      "tests": 29,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     }
+    },
+    "gametests_passed": [
+     8,
+     103
+    ],
+    "jar_count": 9
+   },
+   "jars": {
+    "lod-server-support-fabric-0.25.0-beta.1+1.21.1.jar": "263c6b528b42d23f6978e2725446ad7532eae78806665f03465cb57de92d3147",
+    "lod-server-support-neoforge-0.25.0-beta.1+1.21.1.jar": "002bc741650b08ce8c5b534f3bf3a15000d538ae6bc16a3840e3537e36bcab21",
+    "lod-server-support-paper-0.25.0-beta.1+1.21.1.jar": "662b50538e88bd7ecd396ef404d4ee26b29b87fcb54bf13ac9e2cb8337604f6f",
+    "lod-server-support-sponge-0.25.0-beta.1+1.21.1.jar": "0978be48fc760d3ef44c056b7bb187290c41588c53fff1c3030de1d658868f82",
+    "paper-0.25.0-beta.1.jar": "cac2012110f4d43c576564dff9c110331ef27986ea896e826b68d26df1fc047c",
+    "voxy-server-side-fabric-0.25.0-beta.1+1.21.1.jar": "d65c5d3897b34a65ee8e12ddc931a6b64e21d7dd17e5604941785ad7e9b6bd15",
+    "voxy-server-side-neoforge-0.25.0-beta.1+1.21.1.jar": "e2fe524a935a648d350e75b0ebd1e072f9daddc048a37eba295abbd4774b59a5",
+    "voxy-server-side-paper-0.25.0-beta.1+1.21.1.jar": "794603a83ad6cf8d5a5a3c32307f6acda439ab41cdd84a2a31f6a08923f7a1bf",
+    "voxy-server-side-sponge-0.25.0-beta.1+1.21.1.jar": "deb2c16ec3665043a05109b9ba9554037b3f90182d160094054e8b4a5b7c3204"
+   }
+  },
+  "26.4": {
+   "head": "4d81f6121908e1a07eed70c39e73bd29613efee2",
+   "steps": {
+    "catalog-validate": "rc=0",
+    "gradle-clean": "rc=0",
+    "gradle": "rc=0",
+    "gametests-ran": "rc=0",
+    "release-check": "rc=0",
+    "release-check-selftest": "rc=0",
+    "check-artifacts": "rc=0",
+    "compat-ci": "rc=1",
+    "settings-inventory": "rc=0",
+    "settings-reference": "rc=0",
+    "unittest-tools_compat": "rc=0",
+    "unittest-tools_lines": "rc=0",
+    "unittest-tools_release": "rc=0",
+    "unittest-tools_verify": "rc=0",
+    "unittest-tools_tests": "rc=0",
+    "unittest-tools_rig": "rc=0",
+    "unittest-tools_packaging": "rc=0",
+    "unittest-test-fixtures_client-preset-tools": "rc=0"
+   },
+   "summary": {
+    "junit": {
+     "common": {
+      "tests": 1594,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "fabric": {
+      "tests": 2529,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 6
+     },
+     "paper": {
+      "tests": 679,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "neoforge": {
+      "tests": 25,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "sponge": {
+      "tests": 29,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     }
+    },
+    "gametests_passed": [
+     8,
+     104
+    ],
+    "jar_count": 9
+   },
+   "jars": {
+    "lod-server-support-fabric-0.25.0-beta.1+26.4.jar": "bac3342725d90738e250c7865e56d26b53c2cd5932497bec8214f984b3cf239a",
+    "lod-server-support-neoforge-0.25.0-beta.1+26.4.jar": "bc1b8ee76e3152b12d3033aeec5ccd8f6537c462d473849e82993a32a0e59d2a",
+    "lod-server-support-paper-0.25.0-beta.1+26.4.jar": "8d7b2624fbdae8fe0eb55166ff2b882b75c90b77bdca483477e59e2711ccd0c5",
+    "lod-server-support-sponge-0.25.0-beta.1+26.4.jar": "deca03734058208156da0a43976a599e6ed5800cee4b5d7118644508b781df9c",
+    "paper-0.25.0-beta.1.jar": "5c082eb50f5e23208f2489389bb4119afa02686a700ed405de84c6ed4419c076",
+    "voxy-server-side-fabric-0.25.0-beta.1+26.4.jar": "08bea4d65381dc1ffbf2816bf061e53aac0979ee95fbaedac2dcf1382dc1b1c1",
+    "voxy-server-side-neoforge-0.25.0-beta.1+26.4.jar": "e01bd2b6e98bb9d51becc338bbb7d1f9f2fe0cc825d32abe7d0b24c85f66a367",
+    "voxy-server-side-paper-0.25.0-beta.1+26.4.jar": "8ab581d0731de7c20eb6e302c66740c36d5c0ee96bdacddd2c86d5734741d538",
+    "voxy-server-side-sponge-0.25.0-beta.1+26.4.jar": "37a7693b14047e13d0f3f9baf313231673a65939c4bc740159839871e7c7f5f5"
+   }
+  }
+ },
+ "realstack": [
+  {
+   "id": "R01",
+   "run": "20261221T214154Z-fabric-26.3-sodium-voxy-xaero",
+   "passed": true,
+   "columns": 4499
+  },
+  {
+   "id": "R02",
+   "run": "20261221T214402Z-fabric-26.3-sodium-voxy-xaero",
+   "passed": true,
+   "columns": 4828
+  },
+  {
+   "id": "R03",
+   "run": "20261221T214611Z-paper-26.3-fabric-client",
+   "passed": true,
+   "columns": 3828
+  },
+  {
+   "id": "R04",
+   "run": "20261221T214819Z-sponge-26.3-fabric-client",
+   "passed": true,
+   "columns": 4666
+  },
+  {
+   "id": "R05",
+   "run": "20261221T215032Z-fabric-26.3-moonrise-antixray",
+   "passed": true,
+   "columns": 5705
+  },
+  {
+   "id": "R06",
+   "run": "20261221T215240Z-fabric-26.3-journeymap",
+   "passed": true,
+   "columns": 4634
+  },
+  {
+   "id": "R07",
+   "run": "20261221T215449Z-neoforge-1.21.1-c2me-scalablelux",
+   "passed": true,
+   "columns": 5242
+  },
+  {
+   "id": "R08",
+   "run": "20261221T215657Z-neoforge-client-fabric-server-1.21.1",
+   "passed": true,
+   "columns": 4379
+  },
+  {
+   "id": "R09",
+   "run": "20261221T215905Z-fabric-1.21.1-sodium-xaero",
+   "passed": true,
+   "columns": 4247
+  },
+  {
+   "id": "R10",
+   "run": "20261221T220114Z-paper-1.21.1-fabric-client",
+   "passed": true,
+   "columns": 3948
+  },
+  {
+   "id": "R11",
+   "run": "20261221T220327Z-fabric-26.4-sodium-xaero",
+   "passed": true,
+   "columns": 9884
+  },
+  {
+   "id": "R12",
+   "run": "20261221T220723Z-fabric-26.4.1-sodium-xaero",
+   "passed": true,
+   "columns": 4664
+  },
+  {
+   "id": "R13",
+   "run": "20261221T220931Z-paper-26.4-fabric-client",
+   "passed": true,
+   "columns": 3965
+  },
+  {
+   "id": "R14",
+   "run": "20261221T221139Z-paper-26.4.1-fabric-client",
+   "passed": true,
+   "columns": 3906
+  },
+  {
+   "id": "R15",
+   "run": "20261221T221347Z-fabric-26.4.1-sodium-xaero",
+   "passed": true,
+   "columns": 4812
+  },
+  {
+   "id": "R16",
+   "run": "20261221T221640Z-fabric-26.4-sodium-xaero",
+   "passed": true,
+   "columns": 9657
+  },
+  {
+   "id": "R17",
+   "run": "20261221T222240Z-fabric-26.3-sodium-voxy-xaero",
+   "passed": true,
+   "columns": 9969
+  }
+ ]
+}
