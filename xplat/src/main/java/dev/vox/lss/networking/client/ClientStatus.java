@@ -137,7 +137,14 @@ public final class ClientStatus {
                 // nothing here can show the terrain (the verdict says so).
                 dev.vox.lss.compat.ModCompat.isMapOnlyIngestion(),
                 // Which "switched off" the server's answer was, when the server said.
-                ClientNetGlue.serverOffReason(), renderer);
+                ClientNetGlue.serverOffReason(), renderer,
+                // Far players on maps (plan §3.7): where the markers show, or why they do not.
+                dev.vox.lss.common.diagnostics.MapMarkersStatus.of(mc.getConnection() != null,
+                        dev.vox.lss.compat.XaeroPlayerMarkers.status(dev.vox.lss.compat.XaeroPlayerMarkers.Half.WORLD_MAP),
+                        dev.vox.lss.compat.XaeroPlayerMarkers.status(dev.vox.lss.compat.XaeroPlayerMarkers.Half.MINIMAP),
+                        cfg.farPlayersShowOnMaps(),
+                        cfg.receiveServerLods() && LSSApi.hasVoxelConsumers(),
+                        ClientNetGlue.serverFarPlayerMapBits()));
         lastRateGated = rateGated;
         CACHE.publish(lifecycle, snapshot);
     }

@@ -44,7 +44,14 @@ public final class FarPlayerClientSupport {
      * for the session answer. Not in the player's own world.
      */
     static void onJoin(boolean ownWorld) {
+        dev.vox.lss.compat.XaeroPlayerMarkers.clearMarkers();
         PREFERENCES.joined(connectionIdentity(), !ownWorld);
+        maybeSendPrefs();
+    }
+
+    /** A Xaero map half finished registering (far players on maps plan §3.6): it may land after
+     *  the session's prefs send, and it can change what {@code enabled} asks for. */
+    public static void onMapMarkersRegistered() {
         maybeSendPrefs();
     }
 
@@ -127,9 +134,29 @@ public final class FarPlayerClientSupport {
      *  reads as "do not share" (the inactive settings), which is the safe side. */
     private static FarPlayerWire.Prefs currentPrefs() {
         var config = LSSClientConfig.CONFIG.snapshot().farPlayers();
-        return new FarPlayerWire.Prefs(config.enabled(),
+        boolean enabled = prefsEnabled(config.enabled(), FarPlayerRenderer.RENDER_AVAILABLE,
+                config.showOnMaps(), ClientNetGlue.serverFarPlayerMapBits(),
+                dev.vox.lss.compat.XaeroPlayerMarkers.isRegistered(dev.vox.lss.compat.XaeroPlayerMarkers.Half.WORLD_MAP),
+                dev.vox.lss.compat.XaeroPlayerMarkers.isRegistered(dev.vox.lss.compat.XaeroPlayerMarkers.Half.MINIMAP));
+        return new FarPlayerWire.Prefs(enabled,
                 config.distance().maxBlocks(), config.distance().minBlocks(),
                 config.sharing().enabled(), config.sharing().maxDistanceBlocks());
+    }
+
+    /**
+     * Whether this client asks the server for far-player frames (far players on maps plan §3.5):
+     * something here shows them — the renderer, where this loader has one and its toggle is on,
+     * or a registered Xaero map the server allows markers on, while Show on Maps is on. The first
+     * term also keeps a client without a renderer (NeoForge 26.3) from subscribing to frames it
+     * cannot draw. Sharing is separate: the prefs frame carries it whatever this says.
+     */
+    static boolean prefsEnabled(boolean rendererToggle, boolean renderAvailable, boolean showOnMaps,
+                                int serverMapBits, boolean worldMapRegistered, boolean minimapRegistered) {
+        boolean worldMap = worldMapRegistered
+                && (serverMapBits & dev.vox.lss.common.LSSConstants.SESSION_FLAG_FAR_PLAYER_WORLD_MAP) != 0;
+        boolean minimap = minimapRegistered
+                && (serverMapBits & dev.vox.lss.common.LSSConstants.SESSION_FLAG_FAR_PLAYER_MINIMAP) != 0;
+        return (rendererToggle && renderAvailable) || (showOnMaps && (worldMap || minimap));
     }
 
     /** Roster frame, main client thread (the receiver hops before calling). */
@@ -179,6 +206,7 @@ public final class FarPlayerClientSupport {
      *  {@code clearInstance()} (the N-3 NeoForge renderer — or its render-path-cut
      *  no-op variant — satisfies this). */
     static void onSessionEnd() {
+        dev.vox.lss.compat.XaeroPlayerMarkers.clearMarkers();
         TRACKER.clear();
         PREFERENCES.clear();
         FarPlayerRenderer.clearInstance();
@@ -198,6 +226,11 @@ public final class FarPlayerClientSupport {
     }
 
     static FarPlayerClientTracker tracker() {
+        return TRACKER;
+    }
+
+    /** The tracker, for the Xaero map markers (main client thread, read-only use). */
+    public static FarPlayerClientTracker trackerForMaps() {
         return TRACKER;
     }
 

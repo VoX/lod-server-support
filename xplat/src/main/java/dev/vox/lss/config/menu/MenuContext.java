@@ -30,10 +30,40 @@ import dev.vox.lss.platform.LoaderServices;
  * @param mapIngestionServerBlocked the connected server asks clients not to write LOD
  *                                 terrain into map mods (map-policy plan A4) — the map
  *                                 ingestion tooltip says "Turned off by this server"
+ * @param mapMarkerAnswer          the connected server's far-player map-marker answer (far
+ *                                 players on maps plan §5) — the Show on Maps tooltip states it
  */
 public record MenuContext(boolean governorOn, boolean mapModSupported,
                           boolean farPlayerRenderAvailable, boolean nativeTerrain,
-                          boolean mapIngestionServerBlocked) {
+                          boolean mapIngestionServerBlocked, MapMarkerAnswer mapMarkerAnswer) {
+
+    /** What the connected server answered about far players on maps. */
+    public enum MapMarkerAnswer {
+        /** No session answer to read (not connected, or no answer yet). */
+        NONE,
+        /** The server allows no marker (or predates 0.26). */
+        NOT_ON_SERVER,
+        WORLD_MAP_ONLY,
+        WORLD_MAP_AND_MINIMAP;
+
+        /** From a session answer's {@code SESSION_FLAG_FAR_PLAYER_*} bits. */
+        public static MapMarkerAnswer of(boolean answered, int serverBits) {
+            if (!answered) return NONE;
+            if ((serverBits & dev.vox.lss.common.LSSConstants.SESSION_FLAG_FAR_PLAYER_MINIMAP) != 0) return WORLD_MAP_AND_MINIMAP;
+            if ((serverBits & dev.vox.lss.common.LSSConstants.SESSION_FLAG_FAR_PLAYER_WORLD_MAP) != 0) return WORLD_MAP_ONLY;
+            return NOT_ON_SERVER;
+        }
+    }
+
+    public MenuContext {
+        if (mapMarkerAnswer == null) mapMarkerAnswer = MapMarkerAnswer.NONE;
+    }
+
+    public MenuContext(boolean governorOn, boolean mapModSupported, boolean farPlayerRenderAvailable,
+                       boolean nativeTerrain, boolean mapIngestionServerBlocked) {
+        this(governorOn, mapModSupported, farPlayerRenderAvailable, nativeTerrain, mapIngestionServerBlocked,
+                MapMarkerAnswer.NONE);
+    }
 
     public MenuContext(boolean governorOn, boolean mapModSupported, boolean farPlayerRenderAvailable) {
         this(governorOn, mapModSupported, farPlayerRenderAvailable, true, false);
@@ -85,7 +115,17 @@ public record MenuContext(boolean governorOn, boolean mapModSupported,
         } catch (Throwable unavailable) {
             serverBlocked = false;
         }
+        MapMarkerAnswer markers;
+        try {
+            // Only a live session answer says anything (the bits reset at join and disconnect).
+            var mc = net.minecraft.client.Minecraft.getInstance();
+            markers = MapMarkerAnswer.of(mc != null && mc.getConnection() != null
+                            && dev.vox.lss.networking.client.ClientNetGlue.hasReceivedSessionConfig(),
+                    dev.vox.lss.networking.client.ClientNetGlue.serverFarPlayerMapBits());
+        } catch (Throwable unavailable) {
+            markers = MapMarkerAnswer.NONE;
+        }
         return new MenuContext(governor, maps, FarPlayerRenderer.RENDER_AVAILABLE, nativeTerrain,
-                serverBlocked);
+                serverBlocked, markers);
     }
 }
