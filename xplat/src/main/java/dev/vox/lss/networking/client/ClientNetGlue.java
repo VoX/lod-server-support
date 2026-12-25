@@ -110,6 +110,13 @@ public final class ClientNetGlue {
         return sessionGate.serverAllowsMapIngestion();
     }
 
+    /** The far-player map-marker bits the connected server allows (far players on maps plan
+     *  §3.4; {@code SESSION_FLAG_FAR_PLAYER_*}): 0 with no connection and on every server that
+     *  never sends them. */
+    public static int serverFarPlayerMapBits() {
+        return sessionGate.serverFarPlayerMapBits();
+    }
+
     /** C6 observability: the established session's protocol version (0 pre-config). */
     public static dev.vox.lss.common.diagnostics.ClientStatusSnapshot.Discovery discoveryStatus() {
         return sessionGate.discoveryStatus();

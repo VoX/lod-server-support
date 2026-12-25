@@ -298,8 +298,8 @@ class XaeroBindingSurfaceTest {
     }
 
     /** The member on the owner or (instance members) a superclass inside the jars. */
-    private static boolean has(XaeroGolden.ClassIndex index, XaeroBindings.BoundMember b,
-                               boolean eraseMinecraft) throws IOException {
+    static boolean has(XaeroGolden.ClassIndex index, XaeroBindings.BoundMember b,
+                       boolean eraseMinecraft) throws IOException {
         for (String cls = b.owner(); cls != null; ) {
             var node = index.read(cls);
             if (node == null) return false; // left the jars (java/lang/Object, Minecraft)

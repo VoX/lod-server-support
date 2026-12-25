@@ -33,7 +33,7 @@ class ClientSettingsStatusTest {
                 ClientStatusSnapshot.Discovery.NEGOTIATED, ClientStatusSnapshot.Availability.DISABLED,
                 null, DiagnosticVersions.unknown(), accepted);
         String json = DiagnosticExport.clientJson(snapshot);
-        assertTrue(json.contains("\"schemaVersion\": 7"), "the reason, the renderer's answer and the settings problems (0.23.0) bumped the snapshot schema to 7");
+        assertTrue(json.contains("\"schemaVersion\": 8"), "the map-marker status (0.26.0) bumped the snapshot schema to 8");
         assertTrue(json.contains("pendingReconnect"));
         assertFalse(json.contains("private.example")); assertFalse(json.contains("secret.example"));
         handle.endSession(connection);

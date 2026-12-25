@@ -48,30 +48,41 @@ public final class PaperPayloadHandler {
                 generationEnabled, 0, false);
     }
 
-    /** The production shape (map-policy plan A2): the session's capabilities decide whether
-     *  the trailing {@code sessionFlags} VarInt exists — the hand-mirror of the Fabric
-     *  codec's {@code forSession} + encoder guard (version 20 and the session declared
-     *  {@code CAPABILITY_MAP_POLICY}); the 19/18 echoes never carry it. */
-    public static byte[] encodeSessionConfig(int protocolVersion, boolean enabled,
-                                             int lodDistanceChunks,
-                                             boolean generationEnabled,
-                                             int sessionCapabilities,
-                                             boolean denyMapIngestion) {
+    /** The deny-only frame (test frames and the wire-parity pins; package-private like the
+     *  capability-less form): the session's capabilities and the map-ingestion decision, no
+     *  map-marker bits. Production sends pass the whole flags int ({@link #encodeSessionConfigFlags}). */
+    static byte[] encodeSessionConfig(int protocolVersion, boolean enabled,
+                                      int lodDistanceChunks,
+                                      boolean generationEnabled,
+                                      int sessionCapabilities,
+                                      boolean denyMapIngestion) {
         return encodeSessionConfig(protocolVersion, enabled, 0, lodDistanceChunks, generationEnabled,
                 sessionCapabilities, denyMapIngestion);
     }
 
-    /** With the reason an answer says "not here" (0.23.0 plan §3): the hand-mirror of the
-     *  Fabric codec's {@code withOffReason}. The reason bit joins the flags only when the
-     *  frame already carries them and the answer is {@code enabled=false}; otherwise the bytes
-     *  are exactly the six-argument form's. */
-    public static byte[] encodeSessionConfig(int protocolVersion, boolean enabled, int offReason,
-                                             int lodDistanceChunks,
-                                             boolean generationEnabled,
-                                             int sessionCapabilities,
-                                             boolean denyMapIngestion) {
-        int base = sessionFlagsFor(sessionCapabilities, denyMapIngestion);
-        int flags = base >= 0 && !enabled ? base | (offReason & LSSConstants.SESSION_FLAG_OFF_REASONS) : base;
+    /** The deny-only frame with the reason it says "not here" (test frames and the parity pins). */
+    static byte[] encodeSessionConfig(int protocolVersion, boolean enabled, int offReason,
+                                      int lodDistanceChunks,
+                                      boolean generationEnabled,
+                                      int sessionCapabilities,
+                                      boolean denyMapIngestion) {
+        return encodeSessionConfigFlags(protocolVersion, enabled, offReason, lodDistanceChunks,
+                generationEnabled, sessionFlagsFor(sessionCapabilities, denyMapIngestion));
+    }
+
+    /** The production shape (map-policy plan A2; far players on maps plan §3.2): the session's
+     *  whole flags int from {@code SessionFlags.of} — absent unless the session declared
+     *  {@code CAPABILITY_MAP_POLICY} — decides whether the trailing {@code sessionFlags} VarInt
+     *  exists; the hand-mirror of the Fabric codec's {@code forSession} + encoder guard (version
+     *  20 only; the 19/18 echoes never carry it). The reason an answer says "not here" (0.23.0
+     *  plan §3) joins through {@code SessionFlags.answer}, the twin of {@code withOffReason}:
+     *  only on a frame that already carries flags and says {@code enabled=false}, and an answer
+     *  that ends the session's far players drops the map-marker bits. */
+    public static byte[] encodeSessionConfigFlags(int protocolVersion, boolean enabled, int offReason,
+                                                  int lodDistanceChunks,
+                                                  boolean generationEnabled,
+                                                  int sessionFlags) {
+        int flags = dev.vox.lss.common.SessionFlags.answer(sessionFlags, enabled, offReason);
         return encodeToBytes(buf -> {
             buf.writeVarInt(protocolVersion);
             buf.writeBoolean(enabled);
@@ -92,14 +103,10 @@ public final class PaperPayloadHandler {
         });
     }
 
-    /** The flags value for a session — the twin of the Fabric codec's
-     *  {@code SessionConfigS2CPayload.sessionFlagsFor} (absent = -1 unless the session
-     *  declared {@code CAPABILITY_MAP_POLICY}). */
+    /** The deny-only flags value for a session (test frames): {@code SessionFlags.of} with no
+     *  map markers. */
     static int sessionFlagsFor(int sessionCapabilities, boolean denyMapIngestion) {
-        if ((sessionCapabilities & LSSConstants.CAPABILITY_MAP_POLICY) == 0) {
-            return LSSConstants.SESSION_FLAGS_ABSENT;
-        }
-        return denyMapIngestion ? LSSConstants.SESSION_FLAG_DENY_MAP_INGESTION : 0;
+        return dev.vox.lss.common.SessionFlags.of(sessionCapabilities, denyMapIngestion, "off");
     }
 
     /** The lss:client_info sidecar's payload: one VarInt data version; trailing bytes
@@ -108,17 +115,16 @@ public final class PaperPayloadHandler {
         return withReadBuffer(data, FriendlyByteBuf::readVarInt);
     }
 
-    /** Every production send passes the SESSION's capabilities and the policy read at
-     *  send time (map-policy plan A2's site census). */
+    /** Every production send passes the session's whole flags int, read at send time
+     *  (map-policy plan A2's site census; far players on maps plan §3.2). */
     public static void sendSessionConfig(Player player,
                                           int protocolVersion, boolean enabled, int offReason,
                                           int lodDistanceChunks,
                                           boolean generationEnabled,
-                                          int sessionCapabilities,
-                                          boolean denyMapIngestion) {
-        sendRawNmsPayload(player, ID_SESSION_CONFIG, encodeSessionConfig(
+                                          int sessionFlags) {
+        sendRawNmsPayload(player, ID_SESSION_CONFIG, encodeSessionConfigFlags(
                 protocolVersion, enabled, offReason, lodDistanceChunks, generationEnabled,
-                sessionCapabilities, denyMapIngestion));
+                sessionFlags));
     }
 
     /** v16 compat reply: the OLD 6-field layout echoing protocol version 16 — the v0.6.2

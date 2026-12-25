@@ -645,6 +645,8 @@ public final class ServerReceiverGlue {
                         player.getUUID(), decision.dialect());
             }
         }
+        int sessionFlags = dev.vox.lss.common.SessionFlags.of(payload.capabilities(), denyMapIngestion,
+                config.effectiveMapMarkers());
         var reply = v16
                 ? SessionConfigS2CPayload.v16Legacy(
                         enabledHere,
@@ -668,10 +670,12 @@ public final class ServerReceiverGlue {
                         net.minecraft.SharedConstants.getCurrentVersion()
                                 .getDataVersion().getVersion(),
                         // Map-policy plan A2: the flags ride only a v20 frame to a session
-                        // that declared the bit (the encoder's guard).
-                        payload.capabilities(), denyMapIngestion)
+                        // that declared the bit (the encoder's guard); far players on maps
+                        // plan §3.2: the one flags int, deny and map-marker bits.
+                        sessionFlags)
                         // 0.23.0 plan §3: which "not here" this is. The world reason only when
-                        // the world alone took the answer away (the gate passed).
+                        // the world alone took the answer away (the gate passed); any other
+                        // disabled answer has no far players and drops the marker bits.
                         .withOffReason(dev.vox.lss.common.SessionOffReason.of(config.enabled(),
                                 deniedByServiceGate, config.showPermissionRefusal(),
                                 decision.effectiveEnabled() && !enabledHere));
@@ -680,7 +684,7 @@ public final class ServerReceiverGlue {
             // Map-ingestion permission plan §3.3: the last flags this session was sent (a
             // no-op unless the frame carries the field) — the sweep pushes only on a change.
             service.getServiceGateState().noteMapFlagsSent(player.getUUID(),
-                    reply.protocolVersion(), payload.capabilities(), denyMapIngestion);
+                    reply.protocolVersion(), reply.sessionFlags());
         }
 
         if (deniedByServiceGate) {

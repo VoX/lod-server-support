@@ -142,7 +142,7 @@ class LSSConfigMenuTest {
         register(builder);
         List<RecordedOption<?>> built = new ArrayList<>();
         builder.mods.get(0).pages.forEach(p -> p.groups.forEach(g -> built.addAll(settings(g))));
-        assertEquals(12, built.size(), "twelve explicit controls (buttons are not settings)");
+        assertEquals(13, built.size(), "thirteen explicit controls (buttons are not settings)");
 
         for (RecordedOption<?> o : built) {
             OptionSpec spec = ClientOptionCatalog.find(o.id.toString()).orElseThrow();
@@ -294,7 +294,7 @@ class LSSConfigMenuTest {
                 settings += settings(group).size();
             }
         }
-        assertEquals(12, settings, why + ": all twelve settings survive");
+        assertEquals(13, settings, why + ": all thirteen settings survive");
     }
 
     /** A language that answers the given keys itself and everything else from {@code base}. */
