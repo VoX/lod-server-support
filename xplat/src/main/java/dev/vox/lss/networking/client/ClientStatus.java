@@ -143,7 +143,9 @@ public final class ClientStatus {
                         dev.vox.lss.compat.XaeroPlayerMarkers.status(dev.vox.lss.compat.XaeroPlayerMarkers.Half.WORLD_MAP),
                         dev.vox.lss.compat.XaeroPlayerMarkers.status(dev.vox.lss.compat.XaeroPlayerMarkers.Half.MINIMAP),
                         cfg.farPlayersShowOnMaps(),
-                        cfg.receiveServerLods() && LSSApi.hasVoxelConsumers(),
+                        dev.vox.lss.common.diagnostics.MapMarkersStatus.lodSession(
+                                ClientNetGlue.hasReceivedSessionConfig(),
+                                cfg.receiveServerLods(), LSSApi.hasVoxelConsumers()),
                         dev.vox.lss.common.diagnostics.MapMarkersStatus.refused(ClientNetGlue.hasReceivedSessionConfig(),
                                 ClientNetGlue.isServerEnabled(), ClientNetGlue.serverOffReason()),
                         ClientNetGlue.serverFarPlayerMapBits()));

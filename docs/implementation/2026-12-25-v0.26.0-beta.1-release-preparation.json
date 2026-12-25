@@ -1,0 +1,244 @@
+{
+ "version": "0.26.0-beta.1",
+ "prepared": "2026-12-25",
+ "lines": {
+  "26.3": {
+   "head": "714db74fd0de89a15c7a3bebbaa202400d9168d5",
+   "gate_set": "final",
+   "steps": {
+    "catalog-validate": "rc=0",
+    "gradle-clean": "rc=0",
+    "gradle": "rc=0",
+    "gametests-ran": "rc=0",
+    "release-check": "rc=0",
+    "release-check-selftest": "rc=0",
+    "check-artifacts": "rc=0",
+    "compat-ci": "rc=0",
+    "settings-inventory": "rc=0",
+    "settings-reference": "rc=0",
+    "unittest-tools_compat": "rc=0",
+    "unittest-tools_lines": "rc=0",
+    "unittest-tools_release": "rc=0",
+    "unittest-tools_verify": "rc=0",
+    "unittest-tools_tests": "rc=0",
+    "unittest-tools_rig": "rc=0",
+    "unittest-tools_packaging": "rc=0",
+    "unittest-test-fixtures_client-preset-tools": "rc=0"
+   },
+   "summary": {
+    "junit": {
+     "common": {
+      "tests": 1614,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "fabric": {
+      "tests": 2559,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 6
+     },
+     "paper": {
+      "tests": 686,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "neoforge": {
+      "tests": 25,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "sponge": {
+      "tests": 29,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     }
+    },
+    "gametests_passed": [
+     8,
+     105
+    ]
+   },
+   "jars": {
+    "lod-server-support-fabric-0.26.0-beta.1+26.3.jar": "395219e6bcf762b7e1ff0816058ec187a0948232eedda12542f7c90e19e2b8c1",
+    "voxy-server-side-fabric-0.26.0-beta.1+26.3.jar": "37f87e40d3651d647ab4f697cef02958b62e083e43e3bd8a2cc4c7543d952135",
+    "lod-server-support-paper-0.26.0-beta.1+26.3.jar": "d9ed2f8784a37f7d526ed46c1f1050b12aa5bc5e090a983af27e00bd3a6f6bf1",
+    "paper-0.26.0-beta.1.jar": "5fdc18f60c621d35e468ba3f9bc45cc30ae94fea54d9a867dc36503a1b1ee5a1",
+    "voxy-server-side-paper-0.26.0-beta.1+26.3.jar": "c8abb1c8c2ff3559fa15f68426384090806cc36a801305238de88e28179d1e0b",
+    "lod-server-support-neoforge-0.26.0-beta.1+26.3.jar": "5140f9f36c72dce3c7e29c270a7dafea999a8387db726d3d71d4443e404b3059",
+    "voxy-server-side-neoforge-0.26.0-beta.1+26.3.jar": "971069749c20d3a86b6cc8821cf8cae76f82b92325903b500b9500ffabae7c44",
+    "lod-server-support-sponge-0.26.0-beta.1+26.3.jar": "945ccf194cfd43026eb0f01ff600a2616c09a9326660fe07bcdbfc88c62890b8",
+    "voxy-server-side-sponge-0.26.0-beta.1+26.3.jar": "5061cc1d7e630128e7ed0ab45cfea7d2c2fb3423fb46f9cedbb3353e2a595c4c"
+   }
+  },
+  "1.21.1": {
+   "head": "847b05b9de45ee5756abd8f371adb338827341f7",
+   "gate_set": "prep2",
+   "steps": {
+    "catalog-validate": "rc=0",
+    "gradle-clean": "rc=0",
+    "gradle": "rc=0",
+    "gametests-ran": "rc=0",
+    "release-check": "rc=0",
+    "release-check-selftest": "rc=0",
+    "check-artifacts": "rc=0",
+    "compat-ci": "rc=1",
+    "settings-inventory": "rc=0",
+    "settings-reference": "rc=0",
+    "unittest-tools_compat": "rc=0",
+    "unittest-tools_lines": "rc=0",
+    "unittest-tools_release": "rc=0",
+    "unittest-tools_verify": "rc=0",
+    "unittest-tools_tests": "rc=0",
+    "unittest-tools_rig": "rc=0",
+    "unittest-tools_packaging": "rc=0",
+    "unittest-test-fixtures_client-preset-tools": "rc=0"
+   },
+   "summary": {
+    "junit": {
+     "common": {
+      "tests": 1614,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "fabric": {
+      "tests": 2551,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 6
+     },
+     "paper": {
+      "tests": 675,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "neoforge": {
+      "tests": 25,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "sponge": {
+      "tests": 29,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     }
+    },
+    "gametests_passed": [
+     8,
+     104
+    ]
+   },
+   "jars": {
+    "lod-server-support-fabric-0.26.0-beta.1+1.21.1.jar": "39de062f1a74838e36864dd497fc80b330413206a08f2ca93dc0672251347809",
+    "voxy-server-side-fabric-0.26.0-beta.1+1.21.1.jar": "98ead88994772e5f36fa691e7adf76c596cbb1dd3872d320e0cae0261a6b5cdc",
+    "lod-server-support-paper-0.26.0-beta.1+1.21.1.jar": "05b89a95487d5a37f9396de0a67d9f328c0dc7aeb6cee6855b892f51bf330b8c",
+    "paper-0.26.0-beta.1.jar": "88fbb4377682695a8d343117d5e111464fa184bdec03f34ea2d7bbfff5dc9c15",
+    "voxy-server-side-paper-0.26.0-beta.1+1.21.1.jar": "503a514d5b067d6292d2045d302e75cc957303cfc42fd22d0b1da63698710cc9",
+    "lod-server-support-neoforge-0.26.0-beta.1+1.21.1.jar": "ac6cdadbf220397035e509f8828a0be43886ab332ee702dcaf6ab61104b77e98",
+    "voxy-server-side-neoforge-0.26.0-beta.1+1.21.1.jar": "081ad402a6d6c64a6d731af732d1ac247fb14f89894c96ddcde3cf044818917e",
+    "lod-server-support-sponge-0.26.0-beta.1+1.21.1.jar": "36906d443eeecb629b55cbce9086633c1c9071339010e7858ac5695ebb1d23c8",
+    "voxy-server-side-sponge-0.26.0-beta.1+1.21.1.jar": "10dd67f633388ee5c0d354f6f8e630ed73fb2e98bc9d769efaa327bf27958f58"
+   }
+  },
+  "26.4": {
+   "head": "36a9cdb1262e58eb1ef64314037111411265d16c",
+   "gate_set": "prep2",
+   "steps": {
+    "catalog-validate": "rc=0",
+    "gradle-clean": "rc=0",
+    "gradle": "rc=0",
+    "gametests-ran": "rc=0",
+    "release-check": "rc=0",
+    "release-check-selftest": "rc=0",
+    "check-artifacts": "rc=0",
+    "compat-ci": "rc=1",
+    "settings-inventory": "rc=0",
+    "settings-reference": "rc=0",
+    "unittest-tools_compat": "rc=0",
+    "unittest-tools_lines": "rc=0",
+    "unittest-tools_release": "rc=0",
+    "unittest-tools_verify": "rc=0",
+    "unittest-tools_tests": "rc=0",
+    "unittest-tools_rig": "rc=0",
+    "unittest-tools_packaging": "rc=0",
+    "unittest-test-fixtures_client-preset-tools": "rc=0"
+   },
+   "summary": {
+    "junit": {
+     "common": {
+      "tests": 1614,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "fabric": {
+      "tests": 2559,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 6
+     },
+     "paper": {
+      "tests": 686,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "neoforge": {
+      "tests": 25,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     },
+     "sponge": {
+      "tests": 29,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+     }
+    },
+    "gametests_passed": [
+     8,
+     105
+    ]
+   },
+   "jars": {
+    "lod-server-support-fabric-0.26.0-beta.1+26.4.jar": "0bc8898a91efdf6cef924c65bd0c2f4e60726e0cbdd378ef171baea62a47cf68",
+    "voxy-server-side-fabric-0.26.0-beta.1+26.4.jar": "a63facd8b086c1ca4889ce70dd82667336542bacdca77b23c32786609906e501",
+    "lod-server-support-paper-0.26.0-beta.1+26.4.jar": "bc3211364defd1f9c2dea62dd02115e8ccddb6c3ba49be547b8807e3bd15f3e8",
+    "paper-0.26.0-beta.1.jar": "2ce143789c43b9c87dde2e27c55009c8b434eabb2e47a9e491c2a1c6d0ff1853",
+    "voxy-server-side-paper-0.26.0-beta.1+26.4.jar": "a947229eee91f495465b4eef234b238ab560b2b4deb94c0f8d77b79e4760bc85",
+    "lod-server-support-neoforge-0.26.0-beta.1+26.4.jar": "84e7f299da3248a296b38c0cdff9a0113b6d516ccf4fe5527fb2cd5d2cc79ab5",
+    "voxy-server-side-neoforge-0.26.0-beta.1+26.4.jar": "664051c6fe032678abe3c13accc90c1031ac495aaddd3b30cf3297b3656d15d0",
+    "lod-server-support-sponge-0.26.0-beta.1+26.4.jar": "5c2df093f0d841048f09d32f00f04fc9afe0f30d960dbf9e4dcce168949a4b15",
+    "voxy-server-side-sponge-0.26.0-beta.1+26.4.jar": "e9a2e2ce2782db90d9cfbbe9fc35d2652931a63827b018677ba485393ca2baf2"
+   }
+  }
+ },
+ "realstack": {
+  "R1": "20261225T181343Z-fabric-26.3-sodium-voxy-xaero",
+  "R2": "20261225T181550Z-fabric-26.3-sodium-voxy-xaero",
+  "R3": "20261225T181756Z-paper-26.3-fabric-client",
+  "R4": "20261225T182003Z-sponge-26.3-fabric-client",
+  "R5": "20261225T182215Z-fabric-26.3-moonrise-antixray",
+  "R6": "20261225T182421Z-fabric-26.3-journeymap",
+  "R7": "20261225T182623Z-neoforge-client-fabric-server-26.3-xaero",
+  "R8": "20261225T182830Z-neoforge-1.21.1-c2me-scalablelux",
+  "R9": "20261225T183036Z-neoforge-client-fabric-server-1.21.1",
+  "R10": "20261225T183243Z-fabric-1.21.1-sodium-xaero",
+  "R11": "20261225T183450Z-paper-1.21.1-fabric-client",
+  "R12": "20261225T183701Z-fabric-26.4-sodium-xaero",
+  "R13": "20261225T183907Z-fabric-26.4-sodium-xaero",
+  "R14": "20261225T184405Z-fabric-26.4.1-sodium-xaero",
+  "R15": "20261225T184119Z-paper-26.4-fabric-client",
+  "R16": "20261225T184611Z-paper-26.4.1-fabric-client"
+ },
+ "notes": "Line gates are prep2 (pre-merge; compat-ci red only for the sync point not yet on origin/main). Final line gates run on the heads synced to the main merge commit."
+}

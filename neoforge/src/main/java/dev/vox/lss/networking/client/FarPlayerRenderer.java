@@ -30,7 +30,6 @@ import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.player.RemotePlayer;
 import dev.vox.lss.mixin.AccessorLivingEntity;
-import net.minecraft.world.scores.Team;
 import net.neoforged.neoforge.common.NeoForgeMod;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -1234,16 +1233,8 @@ public final class FarPlayerRenderer {
      */
     private static boolean vanillaNameVisibleIgnoringDistance(AbstractClientPlayer player,
                                                               LocalPlayer localPlayer, boolean visible) {
-        Team team = player.getTeam();
-        Team own = localPlayer.getTeam();
-        if (team == null) return visible;
-        return switch (team.getNameTagVisibility()) {
-            case ALWAYS -> visible;
-            case NEVER -> false;
-            case HIDE_FOR_OTHER_TEAMS -> own == null ? visible
-                    : team.isAlliedTo(own) && (team.canSeeFriendlyInvisibles() || visible);
-            case HIDE_FOR_OWN_TEAM -> own == null ? visible : !team.isAlliedTo(own) && visible;
-        };
+        // The ladder is shared with the Xaero map markers (FarPlayerNameTagRule).
+        return FarPlayerNameTagRule.nameVisible(player.getTeam(), localPlayer.getTeam(), visible);
     }
 
     /**
