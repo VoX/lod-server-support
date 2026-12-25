@@ -21,6 +21,31 @@ class FarPlayerFrameGateTest {
                 List.of(new FarPlayerWire.RosterEntry(0, UUID.randomUUID(), "Far")), new int[0]));
     }
 
+    private static FarPlayerWire.Prefs prefs(boolean enabled) {
+        return new FarPlayerWire.Prefs(enabled, 2048, 0, true, 2048);
+    }
+
+    /** Fold read: a "no" that did not go leaves the server subscribed; its frames keep applying,
+     *  also after the player switches back before the retry (no send happens then). */
+    @Test
+    void aFailedDisabledSendKeepsFramesApplying() {
+        try {
+            FarPlayerClientSupport.sendPrefs(prefs(true), p -> FarPlayerPreferenceDelivery.Outcome.SENT);
+            FarPlayerClientSupport.onRosterFrame(fullRoster(1));
+            assertEquals(FarPlayerPreferenceDelivery.Outcome.FAILED,
+                    FarPlayerClientSupport.sendPrefs(prefs(false), p -> FarPlayerPreferenceDelivery.Outcome.FAILED));
+            assertEquals(1, FarPlayerClientSupport.tracker().currentEpoch(), "a failed send forgets nothing");
+            FarPlayerClientSupport.onRosterFrame(fullRoster(2));
+            assertEquals(2, FarPlayerClientSupport.tracker().currentEpoch(), "the still-subscribed server's frames apply");
+
+            FarPlayerClientSupport.sendPrefs(prefs(false), p -> FarPlayerPreferenceDelivery.Outcome.SENT);
+            assertEquals(-1, FarPlayerClientSupport.tracker().currentEpoch(), "a sent no clears");
+        } finally {
+            FarPlayerClientSupport.notePrefsSent(false);
+            FarPlayerClientSupport.notePrefsSent(true);
+        }
+    }
+
     @Test
     void aDisabledSendClearsTheTrackerAndDropsFramesUntilEnabledAgain() {
         try {
