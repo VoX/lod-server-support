@@ -55,11 +55,12 @@ public enum MapMarkersStatus {
                                       int serverBits) {
         if (worldMap == Half.ABSENT && minimap == Half.ABSENT) return NO_XAERO;
         boolean worldMapReady = worldMap == Half.READY, minimapReady = minimap == Half.READY;
-        if (!worldMapReady && !minimapReady) {
-            return worldMap == Half.PENDING || minimap == Half.PENDING ? WAITING : UNSUPPORTED;
-        }
+        boolean anyPending = worldMap == Half.PENDING || minimap == Half.PENDING;
+        if (!worldMapReady && !minimapReady && !anyPending) return UNSUPPORTED;
+        // The player's own switch and the connection outrank a map that is still starting.
         if (!showOnMaps) return OFF_IN_SETTINGS;
         if (!connected) return NOT_CONNECTED;
+        if (!worldMapReady && !minimapReady) return WAITING;
         if (!lodSession) return NEEDS_LOD;
         if (refused) return NOT_AVAILABLE;
         boolean worldMapOn = worldMapReady && (serverBits & LSSConstants.SESSION_FLAG_FAR_PLAYER_WORLD_MAP) != 0;

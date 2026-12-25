@@ -252,12 +252,15 @@ class ClientOptionCatalogTest {
         assertEquals(base + ".not_on_server", at.apply(MenuContext.MapMarkerAnswer.NOT_ON_SERVER));
         assertEquals(base + ".world_map_only", at.apply(MenuContext.MapMarkerAnswer.WORLD_MAP_ONLY));
         assertEquals(base, at.apply(MenuContext.MapMarkerAnswer.WORLD_MAP_AND_MINIMAP), "both allowed: nothing to add");
+        assertEquals(base + ".not_available", at.apply(MenuContext.MapMarkerAnswer.REFUSED),
+                "a refused or revoked session: what /lss status says, not \"not turned on\"");
         for (var answer : MenuContext.MapMarkerAnswer.values()) {
             assertEquals(base + ".no_xaero", tooltip.resolve(new MenuContext(true, true, true, true, false, answer, false)),
                     "no Xaero map installed: it says what it needs, whatever the server answered (" + answer + ")");
         }
         assertTrue(tooltip.resolvesAtDisplay(), "the server's answer changes after the page is built");
-        assertEquals(List.of(base, base + ".no_xaero", base + ".world_map_only", base + ".not_on_server"), tooltip.keys());
+        assertEquals(List.of(base, base + ".no_xaero", base + ".world_map_only", base + ".not_on_server",
+                base + ".not_available"), tooltip.keys());
         // Share My Position (implementation review fold, item 8): "also on players' Xaero maps"
         // only while the connected server sets a marker bit.
         var share = ClientOptionCatalog.find(ClientOptionCatalog.ID_FAR_PLAYERS_SHARE_SELF).orElseThrow().tooltip();
@@ -269,12 +272,14 @@ class ClientOptionCatalogTest {
                     share.resolve(new MenuContext(true, true, true, true, false, answer, true)), answer.name());
         }
         assertTrue(share.resolvesAtDisplay());
-        assertEquals(MenuContext.MapMarkerAnswer.NONE, MenuContext.MapMarkerAnswer.of(false,
+        assertEquals(MenuContext.MapMarkerAnswer.NONE, MenuContext.MapMarkerAnswer.of(false, false,
                 dev.vox.lss.common.LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS), "no answer yet");
-        assertEquals(MenuContext.MapMarkerAnswer.NOT_ON_SERVER, MenuContext.MapMarkerAnswer.of(true, 0));
-        assertEquals(MenuContext.MapMarkerAnswer.WORLD_MAP_ONLY, MenuContext.MapMarkerAnswer.of(true,
+        assertEquals(MenuContext.MapMarkerAnswer.NOT_ON_SERVER, MenuContext.MapMarkerAnswer.of(true, false, 0));
+        assertEquals(MenuContext.MapMarkerAnswer.REFUSED, MenuContext.MapMarkerAnswer.of(true, true, 0),
+                "refused: the answer stripped the bits, so their absence says nothing about the setting");
+        assertEquals(MenuContext.MapMarkerAnswer.WORLD_MAP_ONLY, MenuContext.MapMarkerAnswer.of(true, false,
                 dev.vox.lss.common.LSSConstants.SESSION_FLAG_FAR_PLAYER_WORLD_MAP));
-        assertEquals(MenuContext.MapMarkerAnswer.WORLD_MAP_AND_MINIMAP, MenuContext.MapMarkerAnswer.of(true,
+        assertEquals(MenuContext.MapMarkerAnswer.WORLD_MAP_AND_MINIMAP, MenuContext.MapMarkerAnswer.of(true, false,
                 dev.vox.lss.common.LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS));
     }
 
