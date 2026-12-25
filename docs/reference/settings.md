@@ -64,18 +64,26 @@ everyone, and a player can hide with Share My Position) and, new in 0.21.0, `req
 server file that says `mode: "required"` loads there only after changing it.
 
 `far_players.map_markers` (0.26.0) shows far players as markers on players' Xaero maps:
-`off` (the default), `world_map` (Xaero's World Map only) or `all` (also the Minimap, which
-with Xaero's default options also shows them in the world, through terrain). It is applied
-by a reload and is a request to unmodified clients: positions reach far-player clients
-either way. Markers show the players far players show, minus sneaking players and players
-whose team hides their name tag. Each player can turn them off with Show on Maps
-(`far_players.show_on_maps`, client, experimental file, default on). **Server downgrade
-exception:** the templates carry the key as a commented line; LSS 0.25 and older reject
-it, so a server file where it was uncommented loads there only after deleting that line.
-**Client downgrade:** an experimental file holding `show_on_maps: false` makes 0.25 and
-older ignore that whole file (its other values fall back to their defaults), as with
-`extend_far_plane`; a save there rewrites it without the key, so `false` reverts to the
-default after a round trip through 0.25.
+`off` (the default), `world_map` (Xaero's World Map only) or `all` (Xaero's World Map and
+Minimap; the Minimap, with Xaero's default options, also shows them in the world, through
+terrain). It is applied by a reload and is a request to unmodified clients: positions reach
+far-player clients either way. Markers show the players far players show (none while
+`far_players.mode` is `off`), minus sneaking players and players whose team hides their
+name tag, and Xaero draws a marker only for a player with a tab-list entry. In mode `on`,
+players without the mod are shown too; they hide from the maps by sneaking, or the server
+uses `far_players.excluded_players` or mode `opt_in`. `far_players.distance.min_blocks`
+keeps nearby players off the maps; at 0 (the default) `world_map` also shows nearby players
+live, underground included. A reload that changes the markers (or switches
+`far_players.mode` to or from `off`) makes players on 0.19 to 0.25 restart their terrain
+requests once (their client rebuilds its request manager on new flags); 0.26 clients take
+it without a restart. Each player can turn markers off with Show Far Players on Maps
+(`far_players.show_on_maps`, client, experimental file, default on). `/lsslod diag` shows
+`map_markers=` on its `FarPlayers:` line whenever the setting is not `off`. **Server
+downgrade exception:** the templates carry the key as a commented line; LSS 0.25 and older
+reject it, so a server file where it was uncommented loads there only after deleting that
+line. **Client downgrade:** 0.25 and older drop an unknown `show_on_maps` from the
+experimental file with one warning and keep its other values; a save there rewrites the
+file without it, so `false` reverts to the default after a round trip through 0.25.
 
 ## Fabric / NeoForge / Sponge server
 

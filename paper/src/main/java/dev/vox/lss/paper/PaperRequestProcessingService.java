@@ -571,7 +571,8 @@ public class PaperRequestProcessingService {
         this.advertisedLod = config.snapshot().lod();
         this.adoptedServicePolicy = config.snapshot().service();
         this.adoptedMapPolicy = config.snapshot().privacy().requestNoMapIngestion();
-        this.adoptedMapMarkers = config.snapshot().farPlayers().mapMarkers();
+        this.adoptedMapMarkers = dev.vox.lss.common.SessionFlags.effectiveMapMarkers(
+                config.snapshot().farPlayers().mode(), config.snapshot().farPlayers().mapMarkers());
         this.adoptedFarPlayerPolicy = config.snapshot().farPlayers();
         this.players = wiring.players();
         this.diskReader = wiring.diskReader();
@@ -1152,9 +1153,14 @@ public class PaperRequestProcessingService {
      *  {@link #sendGateRevocation}. */
     private void sendSessionConfig(ServerPlayer player, boolean enabled, int capabilities,
                                    int sessionFlags) throws Exception {
-        sendWithReason(player, enabled, dev.vox.lss.common.SessionOffReason.of(this.config.enabled(), false,
-                this.config.showPermissionRefusal(), PaperWorldLod.distance(this.config, player) <= 0),
-                capabilities, sessionFlags);
+        sendWithReason(player, enabled, registeredOffReason(player), capabilities, sessionFlags);
+    }
+
+    /** Why a REGISTERED session is told "not here": the service switch or this world's distance
+     *  (0.23.0 plan §3). */
+    private int registeredOffReason(ServerPlayer player) {
+        return dev.vox.lss.common.SessionOffReason.of(this.config.enabled(), false,
+                this.config.showPermissionRefusal(), PaperWorldLod.distance(this.config, player) <= 0);
     }
 
     /** The permission gate took the service away: the player is told so when the operator
@@ -1216,8 +1222,13 @@ public class PaperRequestProcessingService {
                     ? dev.vox.lss.common.SessionFlags.denies(lastSent)
                     : denyMapIngestionFor(state.getPlayer());
             int sessionFlags = dev.vox.lss.common.SessionFlags.of(state.getCapabilities(),
-                    denyMapIngestion, this.config.mapMarkers());
-            if (flagsOnly && lastSent != null && lastSent == sessionFlags) {
+                    denyMapIngestion, this.config.effectiveMapMarkers());
+            // Compare what the frame would CARRY (the answer's flags, reasons removed) with the
+            // memo (the xplat twin): a disabled answer drops the marker bits.
+            if (flagsOnly && lastSent != null && lastSent == dev.vox.lss.common.SessionFlags.withoutReasons(
+                    dev.vox.lss.common.SessionFlags.answer(sessionFlags,
+                            this.config.enabled() && PaperWorldLod.distance(this.config, state.getPlayer()) > 0,
+                            registeredOffReason(state.getPlayer())))) {
                 continue; // nothing new to tell this session
             }
             try {
@@ -1285,7 +1296,7 @@ public class PaperRequestProcessingService {
                 try {
                     boolean denyMapIngestion = denyMapIngestionFor(player);
                     int sessionFlags = dev.vox.lss.common.SessionFlags.of(state.getCapabilities(),
-                            denyMapIngestion, this.config.mapMarkers());
+                            denyMapIngestion, this.config.effectiveMapMarkers());
                     sendGateRevocation(player, state.getCapabilities(), sessionFlags);
                 } catch (Exception e) {
                     LSSLogger.error("Service-gate disable push failed for "
@@ -1469,7 +1480,7 @@ public class PaperRequestProcessingService {
             String name = player.getName().getString();
             try {
                 // A session without the map-policy bit: its flags are absent (no field).
-                int sessionFlags = dev.vox.lss.common.SessionFlags.of(capabilities, true, config.mapMarkers());
+                int sessionFlags = dev.vox.lss.common.SessionFlags.of(capabilities, true, config.effectiveMapMarkers());
                 sendSessionConfig(player, false, capabilities, sessionFlags);
             } catch (Exception e) {
                 LSSLogger.error("Map-policy disable push failed for " + name, e);
@@ -1506,7 +1517,7 @@ public class PaperRequestProcessingService {
                 // un-parks on the flag).
                 int dist = PaperWorldLod.distance(config, player);
                 int sessionFlags = dev.vox.lss.common.SessionFlags.of(state.getCapabilities(),
-                        denyMapIngestion, config.mapMarkers());
+                        denyMapIngestion, config.effectiveMapMarkers());
                 sendSessionConfig(player, config.enabled() && dist > 0, state.getCapabilities(),
                         sessionFlags);
             } catch (Exception e) {
@@ -1924,7 +1935,7 @@ public class PaperRequestProcessingService {
     /** The map-ingestion policy the sessions were last told (map-policy plan A3.4 — the
      *  service-policy compare never sees a {@code privacy.*} key). */
     private boolean adoptedMapPolicy;
-    /** The {@code far_players.map_markers} the sessions were last told (far players on maps
+    /** The effective {@code far_players.map_markers} (off while the mode is off) the sessions were last told (far players on maps
      *  plan §3.3, the xplat twin). */
     private String adoptedMapMarkers;
     private dev.vox.lss.common.config.ServerSettings.FarPlayers adoptedFarPlayerPolicy;
@@ -2100,7 +2111,10 @@ public class PaperRequestProcessingService {
             advertisedGeneration = sessionGeneration(settingsGenerationAdopted);
             boolean mapPolicy = next.privacy().requestNoMapIngestion();
             boolean mapPolicyChanged = adoptedMapPolicy != mapPolicy;
-            String mapMarkers = next.farPlayers().mapMarkers();
+            // The EFFECTIVE markers (off while far_players.mode is off): a reload that only
+            // switches the mode to or from "off" changes what the sessions are told too.
+            String mapMarkers = dev.vox.lss.common.SessionFlags.effectiveMapMarkers(
+                    next.farPlayers().mode(), next.farPlayers().mapMarkers());
             boolean mapMarkersChanged = !java.util.Objects.equals(adoptedMapMarkers, mapMarkers);
             // Map-policy plan A3.4: REVOKE FIRST — a session about to lose service must
             // not first get an enabled=true manager rebuild from the re-push below.
@@ -2470,7 +2484,7 @@ public class PaperRequestProcessingService {
                         // the flags must ride it (capabilities = the session's).
                         boolean denyMapIngestion = denyMapIngestionFor(changed);
                         int sessionFlags = dev.vox.lss.common.SessionFlags.of(capabilities,
-                                denyMapIngestion, this.config.mapMarkers());
+                                denyMapIngestion, this.config.effectiveMapMarkers());
                         sendSessionConfig(changed, this.config.enabled() && newDist > 0,
                                 capabilities, sessionFlags);
                     } catch (Exception e) {

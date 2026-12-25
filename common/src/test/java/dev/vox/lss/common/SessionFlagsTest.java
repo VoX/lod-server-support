@@ -47,4 +47,21 @@ class SessionFlagsTest {
         assertEquals(SESSION_FLAG_FAR_PLAYER_WORLD_MAP, SessionFlags.withoutReasons(answered));
         assertEquals(SESSION_FLAGS_ABSENT, SessionFlags.withoutReasons(SESSION_FLAGS_ABSENT));
     }
+
+    /** Implementation review fold (item 1): no far players, no markers. */
+    @Test void theEffectiveMarkersAreOffWhileFarPlayersAreOff() {
+        assertEquals("off", SessionFlags.effectiveMapMarkers("off", "all"));
+        assertEquals("all", SessionFlags.effectiveMapMarkers("on", "all"));
+        assertEquals("world_map", SessionFlags.effectiveMapMarkers("opt_in", "world_map"));
+        assertEquals("world_map", SessionFlags.effectiveMapMarkers("opt-in", "world_map"));
+        assertEquals("all", SessionFlags.effectiveMapMarkers("required", "all"));
+        assertEquals("off", SessionFlags.effectiveMapMarkers("on", null));
+        var values = new java.util.LinkedHashMap<>(dev.vox.lss.common.config.SettingsSchema.server(false).defaults().values());
+        values.put("far_players.map_markers", "all");
+        values.put("far_players.mode", "off");
+        var config = new dev.vox.lss.common.config.ServerConfigBase(
+                dev.vox.lss.common.config.ServerSettings.fromValues(values), false);
+        assertEquals("all", config.mapMarkers(), "the setting is kept");
+        assertEquals("off", config.effectiveMapMarkers(), "what the sessions are told");
+    }
 }

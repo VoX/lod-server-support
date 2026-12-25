@@ -646,7 +646,7 @@ public final class ServerReceiverGlue {
             }
         }
         int sessionFlags = dev.vox.lss.common.SessionFlags.of(payload.capabilities(), denyMapIngestion,
-                config.mapMarkers());
+                config.effectiveMapMarkers());
         var reply = v16
                 ? SessionConfigS2CPayload.v16Legacy(
                         enabledHere,

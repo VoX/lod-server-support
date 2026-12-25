@@ -254,12 +254,34 @@ public final class ClientOptionCatalog {
                 .visibility(Visibility.RENDER_AVAILABLE)
                 .build();
 
+        // Show Far Players on Maps (far players on maps plan §5; label and place from the
+        // implementation review): far players as markers on Xaero's maps where the server allows
+        // it, right after Show Far Players. Visible on every loader (on NeoForge 26.3, with no
+        // renderer, markers are the only far-player surface); it lives in the experimental
+        // sidecar. The tooltip says it needs a Xaero map when none is installed, and otherwise
+        // states the connected server's answer, read when shown.
+        var showOnMaps = BoolSpec.builder(ID_FAR_PLAYERS_SHOW_ON_MAPS)
+                .name("lss.config.far_players_show_on_maps")
+                .tooltip(Tooltip.conditional(Condition.XAERO_MAP_INSTALLED,
+                                "lss.config.far_players_show_on_maps.tooltip",
+                                "lss.config.far_players_show_on_maps.tooltip.no_xaero")
+                        .mapMarkerAnswer("lss.config.far_players_show_on_maps.tooltip.world_map_only",
+                                "lss.config.far_players_show_on_maps.tooltip.not_on_server"))
+                .impact(Impact.LOW)
+                .defaultValue(true)
+                .bind(c -> c.bool("far_players.show_on_maps"), (c, v) -> c.set("far_players.show_on_maps", v))
+                .saveHook(save)
+                .build();
+
         // "Share your position with other players' LOD view" — the E2 defaults
         // decision's wording obligation (decisions log 2026-08-13): plain words, no
         // jargon, because default-true at server-default-on means installing = sharing.
         var share = BoolSpec.builder(ID_FAR_PLAYERS_SHARE_SELF)
                 .name("lss.config.far_players_share_self")
-                .tooltip("lss.config.far_players_share_self.tooltip")
+                // Implementation review fold: on a server that sets a map-marker bit, the
+                // tooltip also says you show on players' Xaero maps.
+                .tooltip(Tooltip.fixed("lss.config.far_players_share_self.tooltip")
+                        .whenMapMarkersOn("lss.config.far_players_share_self.tooltip.on_maps"))
                 .impact(Impact.LOW)
                 .defaultValue(true)
                 .bind(c -> c.bool("far_players.sharing.enabled"), (c, v) -> c.set("far_players.sharing.enabled", v))
@@ -317,22 +339,7 @@ public final class ClientOptionCatalog {
                 .visibility(Visibility.RENDER_AVAILABLE)
                 .build();
 
-        // Show on Maps (far players on maps plan §5): far players as markers on Xaero's maps
-        // where the server allows it. Visible on every loader (on NeoForge 26.3, with no
-        // renderer, markers are the only far-player surface); it lives in the experimental
-        // sidecar. The tooltip states the connected server's answer, read when shown.
-        var showOnMaps = BoolSpec.builder(ID_FAR_PLAYERS_SHOW_ON_MAPS)
-                .name("lss.config.far_players_show_on_maps")
-                .tooltip(Tooltip.fixed("lss.config.far_players_show_on_maps.tooltip")
-                        .mapMarkerAnswer("lss.config.far_players_show_on_maps.tooltip.world_map_only",
-                                "lss.config.far_players_show_on_maps.tooltip.not_on_server"))
-                .impact(Impact.LOW)
-                .defaultValue(true)
-                .bind(c -> c.bool("far_players.show_on_maps"), (c, v) -> c.set("far_players.show_on_maps", v))
-                .saveHook(save)
-                .build();
-
         return PageSpec.of(PAGE_FAR_PLAYERS, "lss.config.far_players.page",
-                GroupSpec.of(enabled, share, tags, fullBright, render, extendFarPlane, showOnMaps));
+                GroupSpec.of(enabled, showOnMaps, share, tags, fullBright, render, extendFarPlane));
     }
 }

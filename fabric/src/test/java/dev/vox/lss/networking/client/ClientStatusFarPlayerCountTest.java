@@ -37,8 +37,8 @@ class ClientStatusFarPlayerCountTest {
                         + " ClientNetGlue.serverOffReason(), renderer));"),
                 "the DH snapshot has no far-player observation (0) and carries the server's reason "
                         + "and the renderer's answer");
-        assertEquals(2, code.split("ClientNetGlue\\.serverOffReason\\(\\)", -1).length - 1,
-                "both snapshots carry the reason");
+        assertEquals(3, code.split("ClientNetGlue\\.serverOffReason\\(\\)", -1).length - 1,
+                "both snapshots carry the reason (and the map-marker status reads it once)");
         // The renderer is asked once, in a world only: before the game's renderer exists it
         // has not decided, and would read as "cannot run on this computer".
         assertTrue(code.contains("var renderer = mc.level != null ? dev.vox.lss.compat.ModCompat.voxyDrawState()"

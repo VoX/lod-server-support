@@ -247,13 +247,28 @@ class ClientOptionCatalogTest {
         var tooltip = ClientOptionCatalog.find(ClientOptionCatalog.ID_FAR_PLAYERS_SHOW_ON_MAPS).orElseThrow().tooltip();
         String base = "lss.config.far_players_show_on_maps.tooltip";
         java.util.function.Function<MenuContext.MapMarkerAnswer, String> at = answer ->
-                tooltip.resolve(new MenuContext(true, true, true, true, false, answer));
+                tooltip.resolve(new MenuContext(true, true, true, true, false, answer, true));
         assertEquals(base, at.apply(MenuContext.MapMarkerAnswer.NONE), "no connection: the plain text");
         assertEquals(base + ".not_on_server", at.apply(MenuContext.MapMarkerAnswer.NOT_ON_SERVER));
         assertEquals(base + ".world_map_only", at.apply(MenuContext.MapMarkerAnswer.WORLD_MAP_ONLY));
         assertEquals(base, at.apply(MenuContext.MapMarkerAnswer.WORLD_MAP_AND_MINIMAP), "both allowed: nothing to add");
+        for (var answer : MenuContext.MapMarkerAnswer.values()) {
+            assertEquals(base + ".no_xaero", tooltip.resolve(new MenuContext(true, true, true, true, false, answer, false)),
+                    "no Xaero map installed: it says what it needs, whatever the server answered (" + answer + ")");
+        }
         assertTrue(tooltip.resolvesAtDisplay(), "the server's answer changes after the page is built");
-        assertEquals(List.of(base, base + ".world_map_only", base + ".not_on_server"), tooltip.keys());
+        assertEquals(List.of(base, base + ".no_xaero", base + ".world_map_only", base + ".not_on_server"), tooltip.keys());
+        // Share My Position (implementation review fold, item 8): "also on players' Xaero maps"
+        // only while the connected server sets a marker bit.
+        var share = ClientOptionCatalog.find(ClientOptionCatalog.ID_FAR_PLAYERS_SHARE_SELF).orElseThrow().tooltip();
+        String shareBase = "lss.config.far_players_share_self.tooltip";
+        for (var answer : MenuContext.MapMarkerAnswer.values()) {
+            boolean on = answer == MenuContext.MapMarkerAnswer.WORLD_MAP_ONLY
+                    || answer == MenuContext.MapMarkerAnswer.WORLD_MAP_AND_MINIMAP;
+            assertEquals(on ? shareBase + ".on_maps" : shareBase,
+                    share.resolve(new MenuContext(true, true, true, true, false, answer, true)), answer.name());
+        }
+        assertTrue(share.resolvesAtDisplay());
         assertEquals(MenuContext.MapMarkerAnswer.NONE, MenuContext.MapMarkerAnswer.of(false,
                 dev.vox.lss.common.LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS), "no answer yet");
         assertEquals(MenuContext.MapMarkerAnswer.NOT_ON_SERVER, MenuContext.MapMarkerAnswer.of(true, 0));
@@ -268,9 +283,9 @@ class ClientOptionCatalogTest {
         // ids, in display order (the 0.8+ API keys per-option state by id — never renumber)
         assertEquals(List.of("lss:receive_server_lods", "lss:lod_distance", "lss:column_rate_limit",
                         "lss:join_slow_start", "lss:map_ingestion", "lss:lod_source", "lss:far_players_enabled",
-                        "lss:far_players_share_self", "lss:far_players_name_tags",
+                        "lss:far_players_show_on_maps", "lss:far_players_share_self", "lss:far_players_name_tags",
                         "lss:far_players_full_bright", "lss:far_players_render_distance",
-                        "lss:far_players_extend_far_plane", "lss:far_players_show_on_maps"),
+                        "lss:far_players_extend_far_plane"),
                 allOptions().stream().map(OptionSpec::id).toList());
         // group shape + titles
         assertEquals(List.of(1, 1, 2, 2), ClientOptionCatalog.pages().get(0).groups().stream().map(g -> g.options().size()).toList());

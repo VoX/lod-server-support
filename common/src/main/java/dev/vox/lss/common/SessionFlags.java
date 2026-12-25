@@ -27,6 +27,20 @@ public final class SessionFlags {
     }
 
     /**
+     * The markers the server actually offers (implementation review fold): none while
+     * {@code far_players.mode} is {@code "off"}, because no far player is sent and no marker could
+     * show; otherwise {@code far_players.map_markers}. This is what every send site passes and
+     * what the reload compares, so a reload that only switches the mode to or from "off" tells
+     * the sessions too.
+     *
+     * @param farPlayersMode the YAML mode ({@code off}, {@code opt_in}, {@code on},
+     *                       {@code required}) or the core's spelling ({@code opt-in})
+     */
+    public static String effectiveMapMarkers(String farPlayersMode, String mapMarkers) {
+        return "off".equals(farPlayersMode) || mapMarkers == null ? "off" : mapMarkers;
+    }
+
+    /**
      * The flags for one session, before the answer's reason is added.
      *
      * @param sessionCapabilities the session's own capabilities

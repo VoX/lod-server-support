@@ -338,7 +338,8 @@ public class RequestProcessingService {
         this.advertisedLod = config.snapshot().lod();
         this.adoptedServicePolicy = config.snapshot().service();
         this.adoptedMapPolicy = config.snapshot().privacy().requestNoMapIngestion();
-        this.adoptedMapMarkers = config.snapshot().farPlayers().mapMarkers();
+        this.adoptedMapMarkers = dev.vox.lss.common.SessionFlags.effectiveMapMarkers(
+                config.snapshot().farPlayers().mode(), config.snapshot().farPlayers().mapMarkers());
         this.adoptedFarPlayerPolicy = config.snapshot().farPlayers();
         // The vanish source (WI-7b; the loader seam since sponge-support-plan.md §1.5 —
         // the Melius Vanish bridge by default, Sponge's native vanish state on Sponge), per
@@ -810,7 +811,7 @@ public class RequestProcessingService {
      *  service-policy compare never sees a {@code privacy.*} key, so the arm/disarm
      *  trigger needs its own adoption mark. */
     private boolean adoptedMapPolicy;
-    /** The {@code far_players.map_markers} the sessions were last told (far players on maps
+    /** The effective {@code far_players.map_markers} (off while the mode is off) the sessions were last told (far players on maps
      *  plan §3.3): a markers-only reload runs the flags-only push. */
     private String adoptedMapMarkers;
     private dev.vox.lss.common.config.ServerSettings.FarPlayers adoptedFarPlayerPolicy;
@@ -1001,7 +1002,10 @@ public class RequestProcessingService {
             advertisedGeneration = sessionGeneration(settingsGenerationAdopted);
             boolean mapPolicy = next.privacy().requestNoMapIngestion();
             boolean mapPolicyChanged = adoptedMapPolicy != mapPolicy;
-            String mapMarkers = next.farPlayers().mapMarkers();
+            // The EFFECTIVE markers (off while far_players.mode is off): a reload that only
+            // switches the mode to or from "off" changes what the sessions are told too.
+            String mapMarkers = dev.vox.lss.common.SessionFlags.effectiveMapMarkers(
+                    next.farPlayers().mode(), next.farPlayers().mapMarkers());
             boolean mapMarkersChanged = !java.util.Objects.equals(adoptedMapMarkers, mapMarkers);
             // Map-policy plan A3.4: REVOKE FIRST — a session about to lose service must
             // not first get an enabled=true manager rebuild from the re-push below. -1 on
@@ -1413,11 +1417,16 @@ public class RequestProcessingService {
                     ? dev.vox.lss.common.SessionFlags.denies(lastSent)
                     : denyMapIngestionFor(player, config);
             int sessionFlags = dev.vox.lss.common.SessionFlags.of(state.getCapabilities(),
-                    denyMapIngestion, config.mapMarkers());
-            if (flagsOnly && lastSent != null && lastSent == sessionFlags) {
+                    denyMapIngestion, config.effectiveMapMarkers());
+            int dist = lodDistanceFor(player);
+            // Compare what the frame would CARRY (the answer's flags, reasons removed) with the
+            // memo, which holds what was carried: a disabled answer drops the marker bits, and
+            // comparing the pre-answer flags would re-send it on every flags-only reload.
+            if (flagsOnly && lastSent != null && lastSent == dev.vox.lss.common.SessionFlags.withoutReasons(
+                    dev.vox.lss.common.SessionFlags.answer(sessionFlags, config.enabled() && dist > 0,
+                            registeredOffReason(config, dist)))) {
                 continue; // nothing new to tell this session
             }
-            int dist = lodDistanceFor(player);
             if (dist <= 0 && !flagsOnly) {
                 // The reload turned this player's world off: abandon its in-flight work the
                 // way a dimension change does (remove + fresh register — retires admitted
@@ -1526,7 +1535,7 @@ public class RequestProcessingService {
                 try {
                     boolean denyMapIngestion = denyMapIngestionFor(player, config);
                     int sessionFlags = dev.vox.lss.common.SessionFlags.of(state.getCapabilities(),
-                            denyMapIngestion, config.mapMarkers());
+                            denyMapIngestion, config.effectiveMapMarkers());
                     var revocation = SessionConfigS2CPayload.forSession(
                                     LSSConstants.PROTOCOL_VERSION, false,
                                     // Inert under enabled=false, but resolved per-world for
@@ -1751,7 +1760,7 @@ public class RequestProcessingService {
             try {
                 // A session without the map-policy bit: its flags are absent (the helper's
                 // answer), so the frame has no flags field and nowhere to put a reason.
-                int sessionFlags = dev.vox.lss.common.SessionFlags.of(capabilities, true, config.mapMarkers());
+                int sessionFlags = dev.vox.lss.common.SessionFlags.of(capabilities, true, config.effectiveMapMarkers());
                 this.sessionConfigPusher.push(player, SessionConfigS2CPayload.forSession(
                         LSSConstants.PROTOCOL_VERSION, false,
                         lodDistanceFor(player), generationEnabledForSession(),
@@ -1798,7 +1807,7 @@ public class RequestProcessingService {
                 // session already has them, so the client takes its fast path (no manager
                 // rebuild); a map-only client parks or un-parks on the flag.
                 int sessionFlags = dev.vox.lss.common.SessionFlags.of(capabilities, denyMapIngestion,
-                        config.mapMarkers());
+                        config.effectiveMapMarkers());
                 var flagsPush = SessionConfigS2CPayload.forSession(
                         LSSConstants.PROTOCOL_VERSION, config.enabled() && dist > 0, dist,
                         generationEnabledForSession(),
@@ -1944,7 +1953,7 @@ public class RequestProcessingService {
                         // Map-policy plan A2: every Nether trip at stock settings pushes —
                         // the flags (deny and map markers) must ride it.
                         int sessionFlags = dev.vox.lss.common.SessionFlags.of(capabilities,
-                                denyMapIngestion, config.mapMarkers());
+                                denyMapIngestion, config.effectiveMapMarkers());
                         var dimensionPush = SessionConfigS2CPayload.forSession(
                                         LSSConstants.PROTOCOL_VERSION,
                                         // 0 = no LOD service in this world: the client parks

@@ -164,7 +164,7 @@ class MapPolicyWiringContractTest {
 
     /**
      * Far players on maps plan §3.2: every production flags int comes from the one helper,
-     * {@code SessionFlags.of(capabilities, decision, config.mapMarkers())} — the session's
+     * {@code SessionFlags.of(capabilities, decision, config.effectiveMapMarkers())} — the session's
      * capabilities, the per-player map-ingestion decision (or the revocation literal to a
      * session without the bit) and the map-marker setting read at send time. A site that
      * builds its own int, or passes something other than the setting, could drop a bit.
@@ -185,8 +185,8 @@ class MapPolicyWiringContractTest {
                         f + ": the session's capabilities first, got " + args);
                 assertTrue(args.get(1).equals("denyMapIngestion") || args.get(1).equals("true"),
                         f + ": the per-player decision (or the revocation literal), got " + args);
-                assertTrue(args.get(2).endsWith("mapMarkers()"),
-                        f + ": the map-marker setting read at send time, got " + args);
+                assertTrue(args.get(2).endsWith(".effectiveMapMarkers()"),
+                        f + ": the markers the server offers (off while far_players.mode is off), read at send time, got " + args);
                 assignments++;
             }
         }

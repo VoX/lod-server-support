@@ -31,11 +31,15 @@ import dev.vox.lss.platform.LoaderServices;
  *                                 terrain into map mods (map-policy plan A4) — the map
  *                                 ingestion tooltip says "Turned off by this server"
  * @param mapMarkerAnswer          the connected server's far-player map-marker answer (far
- *                                 players on maps plan §5) — the Show on Maps tooltip states it
+ *                                 players on maps plan §5) — the Show Far Players on Maps and
+ *                                 Share My Position tooltips state it
+ * @param xaeroMapInstalled        Xaero's World Map or Minimap is installed (the Show Far Players
+ *                                 on Maps tooltip says it needs one otherwise)
  */
 public record MenuContext(boolean governorOn, boolean mapModSupported,
                           boolean farPlayerRenderAvailable, boolean nativeTerrain,
-                          boolean mapIngestionServerBlocked, MapMarkerAnswer mapMarkerAnswer) {
+                          boolean mapIngestionServerBlocked, MapMarkerAnswer mapMarkerAnswer,
+                          boolean xaeroMapInstalled) {
 
     /** What the connected server answered about far players on maps. */
     public enum MapMarkerAnswer {
@@ -62,7 +66,13 @@ public record MenuContext(boolean governorOn, boolean mapModSupported,
     public MenuContext(boolean governorOn, boolean mapModSupported, boolean farPlayerRenderAvailable,
                        boolean nativeTerrain, boolean mapIngestionServerBlocked) {
         this(governorOn, mapModSupported, farPlayerRenderAvailable, nativeTerrain, mapIngestionServerBlocked,
-                MapMarkerAnswer.NONE);
+                MapMarkerAnswer.NONE, true);
+    }
+
+    public MenuContext(boolean governorOn, boolean mapModSupported, boolean farPlayerRenderAvailable,
+                       boolean nativeTerrain, boolean mapIngestionServerBlocked, MapMarkerAnswer mapMarkerAnswer) {
+        this(governorOn, mapModSupported, farPlayerRenderAvailable, nativeTerrain, mapIngestionServerBlocked,
+                mapMarkerAnswer, true);
     }
 
     public MenuContext(boolean governorOn, boolean mapModSupported, boolean farPlayerRenderAvailable) {
@@ -125,7 +135,15 @@ public record MenuContext(boolean governorOn, boolean mapModSupported,
         } catch (Throwable unavailable) {
             markers = MapMarkerAnswer.NONE;
         }
+        boolean xaeroMap;
+        try {
+            var loader = LoaderServices.get();
+            xaeroMap = loader.isModLoaded("xaeroworldmap") || loader.isModLoaded("xaerominimap")
+                    || loader.isModLoaded("xaerominimapfair");
+        } catch (Throwable unavailable) {
+            xaeroMap = false;
+        }
         return new MenuContext(governor, maps, FarPlayerRenderer.RENDER_AVAILABLE, nativeTerrain,
-                serverBlocked, markers);
+                serverBlocked, markers, xaeroMap);
     }
 }

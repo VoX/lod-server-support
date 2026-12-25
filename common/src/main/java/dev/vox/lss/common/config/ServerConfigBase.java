@@ -106,6 +106,12 @@ public class ServerConfigBase {
      *  {@code world_map} or {@code all}. Read only through {@code SessionFlags.of} at send time
      *  and by the diag line. */
     public final String mapMarkers() { return snapshot().farPlayers().mapMarkers(); }
+    /** The markers the server actually offers: {@code off} while {@code far_players.mode} is
+     *  {@code off} ({@code SessionFlags.effectiveMapMarkers}). Every flag-carrying send reads this. */
+    public final String effectiveMapMarkers() {
+        var farPlayers = snapshot().farPlayers();
+        return dev.vox.lss.common.SessionFlags.effectiveMapMarkers(farPlayers.mode(), farPlayers.mapMarkers());
+    }
     public final int bytesPerSecondPerPlayer() {
         return (int) Math.round(snapshot().network().bandwidth().perPlayerMibPerSecond() * MB);
     }

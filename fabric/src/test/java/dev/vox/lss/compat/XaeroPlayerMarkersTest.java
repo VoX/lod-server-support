@@ -335,14 +335,19 @@ class XaeroPlayerMarkersTest {
         };
         WorldMap.playerTrackerSystemManager = new PlayerTrackerSystemManager();
         HudMod.INSTANCE = new HudMod();
-        var failing = new XaeroPlayerMarkers(Class::forName, throwing, () -> { });
+        var changes = new AtomicInteger();
+        var failing = new XaeroPlayerMarkers(Class::forName, throwing, changes::incrementAndGet);
         failing.installed(XaeroPlayerMarkers.Half.WORLD_MAP);
         failing.tick();
+        assertEquals(1, changes.get(), "the registration re-sent the preferences");
         var wm = (IPlayerTrackerSystem) WorldMap.playerTrackerSystemManager.systems.get(XaeroPlayerMarkers.SYSTEM_ID);
         Iterator<?> it = wm.getTrackedPlayerIterator();
         assertNotNull(it, "never null into Xaero");
         assertFalse(it.hasNext());
         assertEquals(MapMarkersStatus.Half.FAILED, failing.state(XaeroPlayerMarkers.Half.WORLD_MAP));
+        assertEquals(2, changes.get(), "the failure re-sends them too, so a subscription resting on it drops");
+        wm.getTrackedPlayerIterator();
+        assertEquals(2, changes.get(), "once");
     }
 
     @Test

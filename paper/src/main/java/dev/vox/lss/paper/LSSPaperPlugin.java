@@ -654,7 +654,7 @@ public class LSSPaperPlugin extends JavaPlugin implements PluginMessageListener,
                         // map-marker bits, read at send time); a disabled answer other than
                         // "this world is off" drops the marker bits (SessionFlags.answer).
                         int sessionFlags = dev.vox.lss.common.SessionFlags.of(capabilities,
-                                denyMapIngestion, this.lssConfig.mapMarkers());
+                                denyMapIngestion, this.lssConfig.effectiveMapMarkers());
                         int version = sessionConfigVersionFor(dialect);
                         PaperPayloadHandler.sendSessionConfig(bukkitPlayer,
                                 version,

@@ -14,29 +14,58 @@ class MapMarkersStatusTest {
     private static final int WM = SESSION_FLAG_FAR_PLAYER_WORLD_MAP;
     private static final int BOTH = SESSION_FLAG_FAR_PLAYER_MAP_MARKERS;
 
+    private static MapMarkersStatus of(boolean connected, MapMarkersStatus.Half wm, MapMarkersStatus.Half mm,
+                                       boolean show, boolean lod, int bits) {
+        return MapMarkersStatus.of(connected, wm, mm, show, lod, false, bits);
+    }
+
     @Test void eachCauseInOrder() {
-        assertEquals(MapMarkersStatus.NO_XAERO, MapMarkersStatus.of(true, ABSENT, ABSENT, true, true, BOTH));
-        assertEquals(MapMarkersStatus.UNSUPPORTED, MapMarkersStatus.of(true, FAILED, ABSENT, true, true, BOTH));
-        assertEquals(MapMarkersStatus.UNSUPPORTED, MapMarkersStatus.of(true, FAILED, FAILED, true, true, BOTH));
-        assertEquals(MapMarkersStatus.OFF_IN_SETTINGS, MapMarkersStatus.of(true, READY, READY, false, true, BOTH));
-        assertEquals(MapMarkersStatus.NOT_CONNECTED, MapMarkersStatus.of(false, READY, READY, true, true, 0));
-        assertEquals(MapMarkersStatus.NEEDS_LOD, MapMarkersStatus.of(true, READY, READY, true, false, BOTH));
-        assertEquals(MapMarkersStatus.NOT_ON_SERVER, MapMarkersStatus.of(true, READY, READY, true, true, 0),
+        assertEquals(MapMarkersStatus.NO_XAERO, of(true, ABSENT, ABSENT, true, true, BOTH));
+        assertEquals(MapMarkersStatus.UNSUPPORTED, of(true, FAILED, ABSENT, true, true, BOTH));
+        assertEquals(MapMarkersStatus.UNSUPPORTED, of(true, FAILED, FAILED, true, true, BOTH));
+        assertEquals(MapMarkersStatus.OFF_IN_SETTINGS, of(true, READY, READY, false, true, BOTH));
+        assertEquals(MapMarkersStatus.NOT_CONNECTED, of(false, READY, READY, true, true, 0));
+        assertEquals(MapMarkersStatus.NEEDS_LOD, of(true, READY, READY, true, false, BOTH));
+        assertEquals(MapMarkersStatus.NOT_ON_SERVER, of(true, READY, READY, true, true, 0),
                 "a server that left it off, and a server older than 0.26, look the same");
-        assertEquals(MapMarkersStatus.SHOWN_BOTH, MapMarkersStatus.of(true, READY, READY, true, true, BOTH));
-        assertEquals(MapMarkersStatus.SHOWN_WORLD_MAP, MapMarkersStatus.of(true, READY, READY, true, true, WM),
+        assertEquals(MapMarkersStatus.ON_BOTH, of(true, READY, READY, true, true, BOTH));
+        assertEquals(MapMarkersStatus.ON_WORLD_MAP, of(true, READY, READY, true, true, WM),
                 "world_map with both installed: the World Map");
-        assertEquals(MapMarkersStatus.SHOWN_WORLD_MAP, MapMarkersStatus.of(true, READY, ABSENT, true, true, BOTH));
-        assertEquals(MapMarkersStatus.SHOWN_MINIMAP, MapMarkersStatus.of(true, FAILED, READY, true, true, BOTH),
+        assertEquals(MapMarkersStatus.ON_WORLD_MAP, of(true, READY, ABSENT, true, true, BOTH));
+        assertEquals(MapMarkersStatus.ON_MINIMAP, of(true, FAILED, READY, true, true, BOTH),
                 "the World Map does not bind here; the Minimap shows them");
-        assertEquals(MapMarkersStatus.WORLD_MAP_ONLY, MapMarkersStatus.of(true, ABSENT, READY, true, true, WM),
+        assertEquals(MapMarkersStatus.WORLD_MAP_ONLY, of(true, ABSENT, READY, true, true, WM),
                 "only the Minimap is installed and the server allows the World Map only");
-        assertEquals(MapMarkersStatus.SHOWN_WORLD_MAP, MapMarkersStatus.of(true, PENDING, ABSENT, true, true, WM),
-                "a half that registers on the next tick counts");
-        assertEquals(MapMarkersStatus.NOT_ON_SERVER, MapMarkersStatus.of(true, ABSENT, READY, true, true, 0),
+        assertEquals(MapMarkersStatus.NOT_ON_SERVER, of(true, ABSENT, READY, true, true, 0),
                 "only the Minimap, nothing allowed");
-        assertEquals(MapMarkersStatus.SHOWN_MINIMAP, MapMarkersStatus.of(true, ABSENT, READY, true, true,
+        assertEquals(MapMarkersStatus.ON_MINIMAP, of(true, ABSENT, READY, true, true,
                 SESSION_FLAG_FAR_PLAYER_MINIMAP), "a server that set the Minimap bit alone (not this mod's)");
+    }
+
+    /** Implementation review fold (item 6a): a half that has not registered is not "on"; with no
+     *  half registered yet the answer is "waiting". */
+    @Test void aPendingHalfIsNotOnAndOnlyPendingHalvesAreWaiting() {
+        assertEquals(MapMarkersStatus.WAITING, of(true, PENDING, ABSENT, true, true, WM));
+        assertEquals(MapMarkersStatus.WAITING, of(true, PENDING, PENDING, true, true, BOTH));
+        assertEquals(MapMarkersStatus.WAITING, of(true, FAILED, PENDING, true, true, BOTH),
+                "one failed, one still starting: wait for it");
+        assertEquals(MapMarkersStatus.ON_WORLD_MAP, of(true, READY, PENDING, true, true, BOTH),
+                "the Minimap is not counted until it registers");
+    }
+
+    /** Implementation review fold (item 6b): a refused or revoked session is "not available on
+     *  this connection", never "not turned on by this server"; a world-off answer is not a refusal. */
+    @Test void aRefusedSessionIsNotAvailableAndAWorldOffAnswerIsNot() {
+        assertEquals(MapMarkersStatus.NOT_AVAILABLE, MapMarkersStatus.of(true, READY, READY, true, true, true, 0));
+        assertTrue(MapMarkersStatus.refused(true, false, dev.vox.lss.common.LSSConstants.SESSION_FLAG_OFF_PERMISSION));
+        assertTrue(MapMarkersStatus.refused(true, false, dev.vox.lss.common.LSSConstants.SESSION_FLAG_OFF_SERVER));
+        assertTrue(MapMarkersStatus.refused(true, false, 0), "a revocation the operator keeps private");
+        assertFalse(MapMarkersStatus.refused(true, false, dev.vox.lss.common.LSSConstants.SESSION_FLAG_OFF_WORLD),
+                "far players keep running in a world whose distance is 0");
+        assertFalse(MapMarkersStatus.refused(true, true, 0));
+        assertFalse(MapMarkersStatus.refused(false, false, 0), "no answer yet is not a refusal");
+        assertEquals(MapMarkersStatus.ON_BOTH, MapMarkersStatus.of(true, READY, READY, true, true,
+                MapMarkersStatus.refused(true, false, dev.vox.lss.common.LSSConstants.SESSION_FLAG_OFF_WORLD), BOTH));
     }
 
     @Test void theLineFollowsTheFarPlayerCountAndIsLeftOutWhenNotAsked() {

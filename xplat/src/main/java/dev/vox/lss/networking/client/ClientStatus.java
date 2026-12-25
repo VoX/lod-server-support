@@ -144,6 +144,8 @@ public final class ClientStatus {
                         dev.vox.lss.compat.XaeroPlayerMarkers.status(dev.vox.lss.compat.XaeroPlayerMarkers.Half.MINIMAP),
                         cfg.farPlayersShowOnMaps(),
                         cfg.receiveServerLods() && LSSApi.hasVoxelConsumers(),
+                        dev.vox.lss.common.diagnostics.MapMarkersStatus.refused(ClientNetGlue.hasReceivedSessionConfig(),
+                                ClientNetGlue.isServerEnabled(), ClientNetGlue.serverOffReason()),
                         ClientNetGlue.serverFarPlayerMapBits()));
         lastRateGated = rateGated;
         CACHE.publish(lifecycle, snapshot);

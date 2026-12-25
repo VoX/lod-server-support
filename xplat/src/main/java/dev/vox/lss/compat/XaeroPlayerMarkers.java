@@ -31,8 +31,9 @@ import java.util.UUID;
  *       {@value #SYSTEM_ID}; the Minimap half retries while {@code HudMod.INSTANCE} is not built.
  *       A failure turns that half off with one INFO line; nothing throws into Xaero or the game.
  *       Each system proxy is created once (the Minimap compares {@code getSystem()} by identity)
- *       and answers {@code equals}, {@code hashCode} and {@code toString} itself. A registration
- *       re-sends the far-player preferences: it may land after the session's prefs send.</li>
+ *       and answers {@code equals}, {@code hashCode} and {@code toString} itself. A registration,
+ *       and a registered half that fails later, re-send the far-player preferences: the
+ *       preference's {@code enabled} reads the registered halves.</li>
  *   <li>One stable {@link Marker} per player (Xaero rebuilds an element when the player object
  *       changes), kept while the player is on the roster, also across a full roster; cleared at
  *       JOIN and at session end.</li>
@@ -99,12 +100,14 @@ public final class XaeroPlayerMarkers {
     private final EnumMap<Half, XaeroMarkerBindings> bindings = new EnumMap<>(Half.class);
     private final XaeroSession.ClassResolver resolver;
     private final View view;
-    private final Runnable onRegistered;
+    /** Runs when a half becomes READY or stops being READY: the far-player preference's
+     *  {@code enabled} reads the registered halves, so the prefs are re-sent. */
+    private final Runnable onChanged;
 
-    XaeroPlayerMarkers(XaeroSession.ClassResolver resolver, View view, Runnable onRegistered) {
+    XaeroPlayerMarkers(XaeroSession.ClassResolver resolver, View view, Runnable onChanged) {
         this.resolver = resolver;
         this.view = view;
-        this.onRegistered = onRegistered;
+        this.onChanged = onChanged;
         for (Half half : Half.values()) this.states.put(half, MapMarkersStatus.Half.ABSENT);
     }
 
@@ -136,13 +139,15 @@ public final class XaeroPlayerMarkers {
                 disable(half, "could not register with it (" + t + ")");
             }
         }
-        if (any) {
-            try {
-                this.onRegistered.run();
-            } catch (Throwable t) {
-                if (t instanceof VirtualMachineError vme) throw vme;
-                LSSLogger.debug("far-player preference re-send after the map registration failed: " + t);
-            }
+        if (any) notifyChanged();
+    }
+
+    private void notifyChanged() {
+        try {
+            this.onChanged.run();
+        } catch (Throwable t) {
+            if (t instanceof VirtualMachineError vme) throw vme;
+            LSSLogger.debug("far-player preference re-send after a map marker change failed: " + t);
         }
     }
 
@@ -253,7 +258,10 @@ public final class XaeroPlayerMarkers {
     /** A failure inside a handler: that half goes dark (empty from now on), one INFO line. */
     private Object failed(Half half, Method method, Throwable t) {
         if (t instanceof VirtualMachineError vme) throw vme;
+        boolean wasReady = registered(half);
         disable(half, "an update failed (" + t + ")");
+        // The subscription may rest on this half alone: re-send the prefs so it drops.
+        if (wasReady) notifyChanged();
         return fallback(method.getReturnType());
     }
 

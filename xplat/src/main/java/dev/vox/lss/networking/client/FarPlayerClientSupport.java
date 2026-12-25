@@ -49,8 +49,9 @@ public final class FarPlayerClientSupport {
         maybeSendPrefs();
     }
 
-    /** A Xaero map half finished registering (far players on maps plan §3.6): it may land after
-     *  the session's prefs send, and it can change what {@code enabled} asks for. */
+    /** A Xaero map half finished registering, or a registered half failed (far players on maps
+     *  plan §3.6): either can change what {@code enabled} asks for, and a registration may land
+     *  after the session's prefs send. */
     public static void onMapMarkersRegistered() {
         maybeSendPrefs();
     }

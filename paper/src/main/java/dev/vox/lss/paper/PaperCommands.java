@@ -324,16 +324,25 @@ public class PaperCommands implements CommandExecutor, TabCompleter {
         return Collections.emptyList();
     }
 
-    /** Present ONLY once far players have been touched (a subscriber exists or frames
-     *  were ever sent) — inert servers render nothing, so soak/benchmark diag output is
+    /** Present once far players have been touched (a subscriber exists or frames were ever
+     *  sent), and whenever {@code far_players.map_markers} is not "off" (far players on maps,
+     *  implementation review fold: an operator checks the setting on an empty server too).
+     *  Inert servers at the default render nothing, so soak/benchmark diag output is
      *  byte-unchanged (E1 baseline neutrality). */
-    private static String farPlayersDiagLineOrNull(
+    static String farPlayersDiagLineOrNull(
             PaperRequestProcessingService service) {
         var fp = service.getFarPlayerService();
         if (fp == null) return null; // partial rigs (mocked service seams)
-        if (!(fp.subscriberCount() > 0 || fp.rosterFramesSent() > 0 || fp.optedOut() > 0)) return null;
-        // Far players on maps (plan §3.7): the operator's map_markers, whatever the line's counts.
         var config = service.getConfig();
-        return fp.diagLine(config == null ? null : config.mapMarkers());
+        String markers = config == null ? null : mapMarkersDiag(config.mapMarkers(), config.effectiveMapMarkers());
+        boolean markersOn = config != null && !"off".equals(config.mapMarkers());
+        if (!(fp.subscriberCount() > 0 || fp.rosterFramesSent() > 0 || fp.optedOut() > 0 || markersOn)) return null;
+        return fp.diagLine(markers);
+    }
+
+    /** {@code map_markers=}'s value: the setting, and when far_players.mode switches it off, that
+     *  it is not in effect. */
+    static String mapMarkersDiag(String configured, String effective) {
+        return configured.equals(effective) ? configured : configured + " (inactive: far_players.mode is off)";
     }
 }

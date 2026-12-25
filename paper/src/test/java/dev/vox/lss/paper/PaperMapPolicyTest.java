@@ -981,4 +981,65 @@ class PaperMapPolicyTest {
         assertEquals(1, sent.size());
         assertEquals(LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS, sent.getFirst()[4]);
     }
+    /** Implementation review fold (item 1): with {@code far_players.mode: off} no far player is
+     *  sent, so the flags carry no marker bits; a reload that only switches the mode to or from
+     *  "off" pushes the flags once each way, and an identical reload pushes nothing. */
+    @Test
+    void aModeOffReloadDropsTheMarkerBitsAndAModeOnReloadRestoresThem() throws Exception {
+        var uuid = UUID.randomUUID();
+        register(uuid, HandshakeGate.WireDialect.CURRENT, VOXEL | BIT);
+        var before = config.snapshot();
+        MutablePaperSettings.set(config, "far_players.map_markers", "all");
+        reload(before, 1);
+        assertEquals(1, sent.size());
+        assertEquals(LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS, sent.getFirst()[4]);
+
+        var on = config.snapshot();
+        MutablePaperSettings.set(config, "far_players.mode", "off");
+        reload(on, 2);
+        assertEquals(2, sent.size(), "a mode-only reload to off pushes once");
+        assertEquals(0, sent.get(1)[4], "no far players, no marker bits");
+        var modeOff = config.snapshot();
+        reload(modeOff, 3);
+        assertEquals(2, sent.size(), "an identical reload pushes nothing");
+
+        MutablePaperSettings.set(config, "far_players.mode", "on");
+        reload(modeOff, 4);
+        assertEquals(3, sent.size(), "back on pushes once");
+        assertEquals(LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS, sent.get(2)[4]);
+    }
+
+    /** Implementation review fold (item 2): the flags-only skip compares what the frame would
+     *  carry. A disabled answer (the service switched off) drops the marker bits, so once told,
+     *  a later markers change has nothing new to send — no redundant enabled=false frame. */
+    @Test
+    void aFlagsOnlyPushToADisabledAnswerIsNotRepeated() throws Exception {
+        var uuid = UUID.randomUUID();
+        register(uuid, HandshakeGate.WireDialect.CURRENT, VOXEL | BIT);
+        MutablePaperSettings.set(config, "service.enabled", false);
+        var before = config.snapshot();
+        MutablePaperSettings.set(config, "far_players.map_markers", "world_map");
+        reload(before, 1);
+        assertEquals(1, sent.size(), "never told: told once");
+        assertEquals(false, sent.getFirst()[1]);
+        assertEquals(0, service.getServiceGateState().lastMapFlagsSent(uuid), "the answer carried no marker bits");
+        var worldMap = config.snapshot();
+        MutablePaperSettings.set(config, "far_players.map_markers", "all");
+        reload(worldMap, 2);
+        assertEquals(1, sent.size(), "nothing new on the wire: no second enabled=false frame");
+    }
+
+    /** Implementation review fold (item 9): the diag shows {@code map_markers=} whenever the
+     *  setting is not "off", also on a server nobody is on. */
+    @Test
+    void theDiagShowsTheMarkersOnAnEmptyServerWheneverTheyAreOn() {
+        assertNull(PaperCommands.farPlayersDiagLineOrNull(service), "the default, an empty server: no line");
+        MutablePaperSettings.set(config, "far_players.map_markers", "world_map");
+        String line = PaperCommands.farPlayersDiagLineOrNull(service);
+        assertNotNull(line, "on: the line shows on an empty server");
+        assertTrue(line.startsWith("FarPlayers: subs=0") && line.contains(", map_markers=world_map"), line);
+        MutablePaperSettings.set(config, "far_players.mode", "off");
+        assertTrue(PaperCommands.farPlayersDiagLineOrNull(service)
+                .contains(", map_markers=world_map (inactive: far_players.mode is off)"));
+    }
 }
