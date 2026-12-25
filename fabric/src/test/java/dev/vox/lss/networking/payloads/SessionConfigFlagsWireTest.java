@@ -87,10 +87,10 @@ class SessionConfigFlagsWireTest {
     void aSessionWithoutTheBitGetsThe0180BytesWhateverThePolicy() {
         for (boolean deny : new boolean[]{false, true}) {
             assertEquals(V20_ON_512_GEN_DV4554, hex(SessionConfigS2CPayload.forSession(
-                    LSSConstants.PROTOCOL_VERSION, true, 512, true, 4554, OLD_CAPS, deny)),
+                    LSSConstants.PROTOCOL_VERSION, true, 512, true, 4554, dev.vox.lss.common.SessionFlags.of(OLD_CAPS, deny, "off"))),
                     "a 0.18.0 client hard-kicks on any trailing byte (deny=" + deny + ")");
             assertEquals(V20_OFF_64_NOGEN_DV4554, hex(SessionConfigS2CPayload.forSession(
-                    LSSConstants.PROTOCOL_VERSION, false, 64, false, 4554, OLD_CAPS, deny)),
+                    LSSConstants.PROTOCOL_VERSION, false, 64, false, 4554, dev.vox.lss.common.SessionFlags.of(OLD_CAPS, deny, "off"))),
                     "the refusal/revocation shape too (deny=" + deny + ")");
         }
         assertEquals(V20_ON_512_GEN_DV4554, hex(new SessionConfigS2CPayload(
@@ -104,19 +104,19 @@ class SessionConfigFlagsWireTest {
         // still never carry the field (the 19 arm would read it as the data version).
         for (boolean deny : new boolean[]{false, true}) {
             assertEquals(V19_ON_512_GEN, hex(SessionConfigS2CPayload.forSession(
-                    LSSConstants.V19_COMPAT_PROTOCOL_VERSION, true, 512, true, 5023, NEW_CAPS, deny)));
+                    LSSConstants.V19_COMPAT_PROTOCOL_VERSION, true, 512, true, 5023, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, deny, "off"))));
             assertEquals(V19_OFF_512_GEN, hex(SessionConfigS2CPayload.forSession(
-                    LSSConstants.V19_COMPAT_PROTOCOL_VERSION, false, 512, true, 5023, NEW_CAPS, deny)),
+                    LSSConstants.V19_COMPAT_PROTOCOL_VERSION, false, 512, true, 5023, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, deny, "off"))),
                     "the QUIET refusal reply to a raced 19 rung");
             assertEquals(V18_ON_512_GEN, hex(SessionConfigS2CPayload.forSession(
-                    LSSConstants.V18_COMPAT_PROTOCOL_VERSION, true, 512, true, 5023, NEW_CAPS, deny)));
+                    LSSConstants.V18_COMPAT_PROTOCOL_VERSION, true, 512, true, 5023, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, deny, "off"))));
             assertEquals(V18_OFF_512_GEN, hex(SessionConfigS2CPayload.forSession(
-                    LSSConstants.V18_COMPAT_PROTOCOL_VERSION, false, 512, true, 5023, NEW_CAPS, deny)));
+                    LSSConstants.V18_COMPAT_PROTOCOL_VERSION, false, 512, true, 5023, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, deny, "off"))));
         }
         assertEquals(V16_ON_512_200_40_GEN, hex(SessionConfigS2CPayload.v16Legacy(true, 512, 200, 40, true)));
         assertEquals(V16_OFF_512_200_40_GEN, hex(SessionConfigS2CPayload.v16Legacy(false, 512, 200, 40, true)));
         assertEquals(LSSConstants.SESSION_FLAGS_ABSENT, SessionConfigS2CPayload.forSession(
-                LSSConstants.V19_COMPAT_PROTOCOL_VERSION, false, 512, true, 5023, NEW_CAPS, true)
+                LSSConstants.V19_COMPAT_PROTOCOL_VERSION, false, 512, true, 5023, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, true, "off"))
                 .sessionFlags(), "an echo payload object mirrors its wire: no flags field");
         // Even a v16-layout payload that somehow carried flags never appends them.
         assertFalse(SessionConfigS2CPayload.appendsSessionFlags(
@@ -126,15 +126,15 @@ class SessionConfigFlagsWireTest {
     @Test
     void aDeclaringV20SessionGetsTheFlagsAppendedAfterTheDataVersion() {
         assertEquals(V20_ON_512_GEN_DV4554 + "01", hex(SessionConfigS2CPayload.forSession(
-                LSSConstants.PROTOCOL_VERSION, true, 512, true, 4554, NEW_CAPS, true)));
+                LSSConstants.PROTOCOL_VERSION, true, 512, true, 4554, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, true, "off"))));
         assertEquals(V20_ON_512_GEN_DV4554 + "00", hex(SessionConfigS2CPayload.forSession(
-                LSSConstants.PROTOCOL_VERSION, true, 512, true, 4554, NEW_CAPS, false)),
+                LSSConstants.PROTOCOL_VERSION, true, 512, true, 4554, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, false, "off"))),
                 "flags 0 is SENT (the disarm re-push must reach a capable session)");
         assertEquals(LSSConstants.SESSION_FLAGS_ABSENT,
-                SessionConfigS2CPayload.sessionFlagsFor(OLD_CAPS, true));
+                dev.vox.lss.common.SessionFlags.of(OLD_CAPS, true, "off"));
         assertEquals(LSSConstants.SESSION_FLAG_DENY_MAP_INGESTION,
-                SessionConfigS2CPayload.sessionFlagsFor(BIT, true));
-        assertEquals(0, SessionConfigS2CPayload.sessionFlagsFor(BIT, false));
+                dev.vox.lss.common.SessionFlags.of(BIT, true, "off"));
+        assertEquals(0, dev.vox.lss.common.SessionFlags.of(BIT, false, "off"));
     }
 
     // ---- 0.23.0 plan §3: the reason an answer says "not here" ----
@@ -142,31 +142,31 @@ class SessionConfigFlagsWireTest {
     @Test
     void aReasonRidesOnlyAFrameThatAlreadyCarriesFlagsAndSaysNotHere() {
         var off = SessionConfigS2CPayload.forSession(
-                LSSConstants.PROTOCOL_VERSION, false, 64, false, 4554, NEW_CAPS, false);
+                LSSConstants.PROTOCOL_VERSION, false, 64, false, 4554, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, false, "off"));
         assertEquals(V20_OFF_64_NOGEN_DV4554 + "00", hex(off));
         assertEquals(V20_OFF_64_NOGEN_DV4554 + "02", hex(off.withOffReason(LSSConstants.SESSION_FLAG_OFF_SERVER)));
         assertEquals(V20_OFF_64_NOGEN_DV4554 + "04", hex(off.withOffReason(LSSConstants.SESSION_FLAG_OFF_WORLD)));
         assertEquals(V20_OFF_64_NOGEN_DV4554 + "08", hex(off.withOffReason(LSSConstants.SESSION_FLAG_OFF_PERMISSION)));
         assertEquals(V20_OFF_64_NOGEN_DV4554 + "05", hex(SessionConfigS2CPayload.forSession(
-                LSSConstants.PROTOCOL_VERSION, false, 64, false, 4554, NEW_CAPS, true)
+                LSSConstants.PROTOCOL_VERSION, false, 64, false, 4554, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, true, "off"))
                 .withOffReason(LSSConstants.SESSION_FLAG_OFF_WORLD)), "beside the map bit");
         assertEquals(V20_OFF_64_NOGEN_DV4554 + "02", hex(off.withOffReason(0x43)),
                 "only reason bits get through; the map bit comes from the decision alone");
         assertEquals(hex(off), hex(off.withOffReason(0)), "no reason: the same bytes");
         // An enabled answer never carries a reason.
         assertEquals(V20_ON_512_GEN_DV4554 + "00", hex(SessionConfigS2CPayload.forSession(
-                LSSConstants.PROTOCOL_VERSION, true, 512, true, 4554, NEW_CAPS, false)
+                LSSConstants.PROTOCOL_VERSION, true, 512, true, 4554, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, false, "off"))
                 .withOffReason(LSSConstants.SESSION_FLAG_OFF_SERVER)));
         // A session without the bit, and every echo: the 0.18.0 bytes, whatever the reason.
         for (int reason : new int[]{LSSConstants.SESSION_FLAG_OFF_SERVER, LSSConstants.SESSION_FLAG_OFF_WORLD,
                 LSSConstants.SESSION_FLAG_OFF_PERMISSION}) {
             assertEquals(V20_OFF_64_NOGEN_DV4554, hex(SessionConfigS2CPayload.forSession(
-                    LSSConstants.PROTOCOL_VERSION, false, 64, false, 4554, OLD_CAPS, true).withOffReason(reason)),
+                    LSSConstants.PROTOCOL_VERSION, false, 64, false, 4554, dev.vox.lss.common.SessionFlags.of(OLD_CAPS, true, "off")).withOffReason(reason)),
                     "a 0.18.0 client hard-kicks on any trailing byte");
             assertEquals(V19_OFF_512_GEN, hex(SessionConfigS2CPayload.forSession(
-                    LSSConstants.V19_COMPAT_PROTOCOL_VERSION, false, 512, true, 4554, NEW_CAPS, false).withOffReason(reason)));
+                    LSSConstants.V19_COMPAT_PROTOCOL_VERSION, false, 512, true, 4554, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, false, "off")).withOffReason(reason)));
             assertEquals(V18_OFF_512_GEN, hex(SessionConfigS2CPayload.forSession(
-                    LSSConstants.V18_COMPAT_PROTOCOL_VERSION, false, 512, true, 4554, NEW_CAPS, false).withOffReason(reason)));
+                    LSSConstants.V18_COMPAT_PROTOCOL_VERSION, false, 512, true, 4554, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, false, "off")).withOffReason(reason)));
         }
     }
 
@@ -228,7 +228,7 @@ class SessionConfigFlagsWireTest {
     @Test
     void anEncodeDecodeRoundTripCarriesEveryComponent() {
         var sent = SessionConfigS2CPayload.forSession(LSSConstants.PROTOCOL_VERSION, true, 300,
-                false, 5023, NEW_CAPS, true);
+                false, 5023, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, true, "off"));
         var got = decode(hex(sent));
         assertEquals(sent, got);
     }
@@ -236,7 +236,7 @@ class SessionConfigFlagsWireTest {
     @Test
     void theWitherCopiesEveryComponent() {
         var p = SessionConfigS2CPayload.forSession(LSSConstants.PROTOCOL_VERSION, true, 9999,
-                true, 5023, NEW_CAPS, true);
+                true, 5023, dev.vox.lss.common.SessionFlags.of(NEW_CAPS, true, "off"));
         var clamped = p.withLodDistanceChunks(LSSConstants.MAX_LOD_DISTANCE);
         assertEquals(LSSConstants.MAX_LOD_DISTANCE, clamped.lodDistanceChunks());
         assertEquals(p.protocolVersion(), clamped.protocolVersion());
@@ -250,5 +250,30 @@ class SessionConfigFlagsWireTest {
         assertTrue(legacy.v16Wire());
         assertEquals(200, legacy.legacySyncCap());
         assertEquals(40, legacy.legacyGenCap());
+    }
+    /** Far players on maps (plan §3.2, §6): the two marker bits ride an enabled answer and a
+     *  world-off answer, and every answer that ends the session's far players drops them; a 0.23
+     *  to 0.25 client still reads only the reason. */
+    @Test
+    void theMapMarkerBitsRideEnabledAndWorldOffAnswersAndNoOther() {
+        int all = dev.vox.lss.common.SessionFlags.of(NEW_CAPS, false, "all");
+        assertEquals(V20_ON_512_GEN_DV4554 + "30", hex(SessionConfigS2CPayload.forSession(
+                LSSConstants.PROTOCOL_VERSION, true, 512, true, 4554, all)));
+        assertEquals(V20_ON_512_GEN_DV4554 + "11", hex(SessionConfigS2CPayload.forSession(
+                LSSConstants.PROTOCOL_VERSION, true, 512, true, 4554,
+                dev.vox.lss.common.SessionFlags.of(NEW_CAPS, true, "world_map"))), "beside the map-ingestion bit");
+        var off = SessionConfigS2CPayload.forSession(LSSConstants.PROTOCOL_VERSION, false, 64, false, 4554, all);
+        assertEquals(V20_OFF_64_NOGEN_DV4554 + "34", hex(off.withOffReason(LSSConstants.SESSION_FLAG_OFF_WORLD)),
+                "far players keep running in a world whose distance is 0");
+        assertEquals(V20_OFF_64_NOGEN_DV4554 + "08", hex(off.withOffReason(LSSConstants.SESSION_FLAG_OFF_PERMISSION)));
+        assertEquals(V20_OFF_64_NOGEN_DV4554 + "02", hex(off.withOffReason(LSSConstants.SESSION_FLAG_OFF_SERVER)));
+        assertEquals(V20_OFF_64_NOGEN_DV4554 + "00", hex(off.withOffReason(0)), "a private revocation too");
+        var worldOff = decode(hex(off.withOffReason(LSSConstants.SESSION_FLAG_OFF_WORLD)));
+        assertEquals(LSSConstants.SESSION_FLAG_OFF_WORLD,
+                dev.vox.lss.common.SessionOffReason.read(worldOff.enabled(), worldOff.sessionFlags()),
+                "an older client reads the reason alone");
+        assertEquals(V20_ON_512_GEN_DV4554, hex(SessionConfigS2CPayload.forSession(LSSConstants.PROTOCOL_VERSION,
+                true, 512, true, 4554, dev.vox.lss.common.SessionFlags.of(OLD_CAPS, false, "all"))),
+                "a session without the capability: the bytes of before");
     }
 }

@@ -599,4 +599,33 @@ class WireParityTest {
         assertEquals(LSSConstants.SESSION_FLAGS_ABSENT, PaperPayloadHandler.sessionFlagsFor(OLD_CAPS, true));
         assertEquals(0, PaperPayloadHandler.sessionFlagsFor(NEW_CAPS, false));
     }
+    /** Far players on maps (plan §3.2, §6): the map-marker bits ride Paper's frame exactly as the
+     *  Fabric twin's (SessionConfigFlagsWireTest): an enabled answer and a world-off answer keep
+     *  them; an answer that ends the session's far players drops them. */
+    @Test
+    void theMapMarkerBitsRidePapersFrameAsOnFabric() {
+        String on = "1401800401a726";
+        String off = "1400800401a726";
+        int all = dev.vox.lss.common.SessionFlags.of(NEW_CAPS, false, "all");
+        int worldMap = dev.vox.lss.common.SessionFlags.of(NEW_CAPS, true, "world_map");
+        assertEquals(on + "30", hex(PaperPayloadHandler.encodeSessionConfigFlags(
+                LSSConstants.PROTOCOL_VERSION, true, 0, 512, true, all)));
+        assertEquals(on + "11", hex(PaperPayloadHandler.encodeSessionConfigFlags(
+                LSSConstants.PROTOCOL_VERSION, true, 0, 512, true, worldMap)), "beside the map-ingestion bit");
+        assertEquals(off + "34", hex(PaperPayloadHandler.encodeSessionConfigFlags(
+                LSSConstants.PROTOCOL_VERSION, false, LSSConstants.SESSION_FLAG_OFF_WORLD, 512, true, all)),
+                "far players keep running in a world whose distance is 0");
+        assertEquals(off + "08", hex(PaperPayloadHandler.encodeSessionConfigFlags(
+                LSSConstants.PROTOCOL_VERSION, false, LSSConstants.SESSION_FLAG_OFF_PERMISSION, 512, true, all)),
+                "a revocation ends them");
+        assertEquals(off + "02", hex(PaperPayloadHandler.encodeSessionConfigFlags(
+                LSSConstants.PROTOCOL_VERSION, false, LSSConstants.SESSION_FLAG_OFF_SERVER, 512, true, all)));
+        assertEquals(off + "00", hex(PaperPayloadHandler.encodeSessionConfigFlags(
+                LSSConstants.PROTOCOL_VERSION, false, 0, 512, true, all)), "a private revocation too");
+        assertEquals(off, hex(PaperPayloadHandler.encodeSessionConfigFlags(LSSConstants.PROTOCOL_VERSION, false,
+                LSSConstants.SESSION_FLAG_OFF_WORLD, 512, true,
+                dev.vox.lss.common.SessionFlags.of(OLD_CAPS, false, "all"))), "no capability, no field");
+        assertEquals("1301800401", hex(PaperPayloadHandler.encodeSessionConfigFlags(
+                LSSConstants.V19_COMPAT_PROTOCOL_VERSION, true, 0, 512, true, all)), "never on an echo");
+    }
 }
