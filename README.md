@@ -2,16 +2,17 @@
 
 Enables players with [Voxy](https://modrinth.com/mod/voxy) to see fully rendered terrain out to hundreds of chunks on multiplayer servers without needing to explore the world first. Also includes **Far Players**: players far beyond normal render distance appear in the LOD terrain with name tags, equipment, and mounts.
 
-**Try it live**: join `lod-server-support.modrinth.gg` with Voxy and this mod installed. Supports Minecraft 26.3, 26.2, 26.1, 1.21.11, 1.21.10, and 1.21.1.
+**Try it live**: join `lod-server-support.modrinth.gg` with Voxy and this mod installed. Supports Minecraft 26.4, 26.3, 26.2, 26.1, 1.21.11, 1.21.10, and 1.21.1.
 
 https://github.com/user-attachments/assets/721fb344-890e-4e03-ab36-539444427f7b
 
 ## Compatibility
 
-Clients use the Fabric mod on every version; on 26.3, 26.2, 26.1, and 1.21.1 a NeoForge client works as well. Voxy publishes 26.3 builds (0.2.20-beta, Fabric). Voxy runs on the OpenGL graphics backend only, so keep Graphics API on Default or OpenGL. No Voxy port exists for NeoForge 26.3, so a NeoForge 26.3 client gets map ingestion only. Supported servers:
+Clients use the Fabric mod on every version; on 26.3, 26.2, 26.1, and 1.21.1 a NeoForge client works as well. Voxy publishes 26.3 builds (0.2.20-beta, Fabric). Voxy runs on the OpenGL graphics backend only, so keep Graphics API on Default or OpenGL. No Voxy port exists for NeoForge 26.3, so a NeoForge 26.3 client gets map ingestion only. Voxy has no 26.4 build yet, so a 26.4 client gets map ingestion only. Supported servers:
 
 | Minecraft | Support | Fabric, Paper | Folia | NeoForge | Far players on a NeoForge client | Sponge |
 | --- | --- | --- | --- | --- | --- | --- |
+| 26.4 | full (from 0.25.0) | Fabric yes; Paper experimental (alpha upstream) | no | no | no | no |
 | 26.3 | full | yes | experimental | yes | no | experimental |
 | 1.21.1 | full | yes | no | yes | yes | up to 0.21.0 |
 | 26.2 | maintained | yes | experimental | yes | no | up to 0.21.0 |
@@ -176,6 +177,11 @@ little later when many players arrive at once, and more so with anti-xray. `/lss
 `Loaded serves: time_limited=` once the limit has acted. The JVM flag
 `-Dlss.loadedServeBudgetMicros=<microseconds>` changes it (`3000` is the default, `100` to `25000`
 are accepted, `0` removes the limit); the server log says what a flag that is set came to.
+
+**Several players, one chunk (0.25.0).** When a loaded chunk that changed is wanted by several
+players, the server prepares it once and sends the same terrain to each of them for up to 2 s,
+unless another change to that chunk is pending. `/lsslod diag` shows
+`In-memory serves: serialized=, reused=`. The JVM flag `-Dlss.loadedShareMillis=0` turns this off.
 
 **Compression (0.24.0; Fabric, NeoForge).** Terrain that is already compressed is no
 longer compressed a second time by the game on its way out. Players and proxies (Velocity
