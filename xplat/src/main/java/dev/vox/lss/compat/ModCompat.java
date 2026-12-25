@@ -30,6 +30,10 @@ public final class ModCompat {
             journeyMapLoaded = true;
             JourneyMapCompat.init();
         }
+        // Far players on Xaero's maps (plan §3.6): the World Map and the Minimap (either build).
+        XaeroPlayerMarkers.init(dev.vox.lss.platform.LoaderServices.get().isModLoaded("xaeroworldmap"),
+                dev.vox.lss.platform.LoaderServices.get().isModLoaded("xaerominimap")
+                        || dev.vox.lss.platform.LoaderServices.get().isModLoaded("xaerominimapfair"));
         discoveryComplete = true;
     }
 
@@ -37,6 +41,7 @@ public final class ModCompat {
     public static void clientTick() {
         if(voxyLoaded)VoxyCompat.vanillaBorderTick();
         XaeroMapCompat.clientTick();
+        XaeroPlayerMarkers.clientTick();
         if (journeyMapLoaded) JourneyMapCompat.clientTick();
     }
 

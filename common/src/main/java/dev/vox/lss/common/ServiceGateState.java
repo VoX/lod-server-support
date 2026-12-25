@@ -87,30 +87,31 @@ public final class ServiceGateState {
     private final Map<UUID, Integer> revocationStreaks = new ConcurrentHashMap<>();
     private final AtomicLong permissionDenied = new AtomicLong();
     private final AtomicLong mapPolicyRefused = new AtomicLong();
-    /** uuid → whether the last flag-carrying SessionConfig told it to deny map ingestion. */
-    private final Map<UUID, Boolean> mapFlagsSent = new ConcurrentHashMap<>();
+    /** uuid → the flags (without the per-answer reason bits) the last flag-carrying
+     *  SessionConfig carried: the map-ingestion deny bit and the far-player map-marker bits
+     *  (far players on maps plan §3.3 widened it from the deny boolean). */
+    private final Map<UUID, Integer> mapFlagsSent = new ConcurrentHashMap<>();
     /** Sessions without the capability bit admitted under the exemption (decided at handshake). */
     private final Set<UUID> mapPolicyExemptAdmissions = ConcurrentHashMap.newKeySet();
     private volatile int mapPolicyExemptCount;
 
     /**
      * Records a flag-carrying send (map-ingestion permission plan §3.3): only a frame that
-     * actually carries the {@code sessionFlags} field counts — a version-20 frame to a
-     * session that declared {@code CAPABILITY_MAP_POLICY} (the encoder's own guard). Every
-     * other frame is a no-op, so call sites record unconditionally after a successful send.
+     * actually carries the {@code sessionFlags} field counts — a version-20 frame whose flags are
+     * present (the session declared {@code CAPABILITY_MAP_POLICY}; the encoder's own guard).
+     * Every other frame is a no-op, so call sites record unconditionally after a successful
+     * send. The reason bits are per answer, not session state, and are not kept.
+     *
+     * @param sessionFlags the flags the frame carried ({@code SessionFlags.answer}'s result)
      */
-    public void noteMapFlagsSent(UUID uuid, int protocolVersion, int capabilities,
-                                 boolean denyMapIngestion) {
-        if (protocolVersion != LSSConstants.PROTOCOL_VERSION
-                || (capabilities & LSSConstants.CAPABILITY_MAP_POLICY) == 0) {
-            return;
-        }
-        this.mapFlagsSent.put(uuid, denyMapIngestion);
+    public void noteMapFlagsSent(UUID uuid, int protocolVersion, int sessionFlags) {
+        if (protocolVersion != LSSConstants.PROTOCOL_VERSION || sessionFlags < 0) return;
+        this.mapFlagsSent.put(uuid, SessionFlags.withoutReasons(sessionFlags));
     }
 
-    /** The deny flag the session was last sent, or null when no flag-carrying frame has
-     *  been sent on this connection. */
-    public Boolean lastMapFlagsSent(UUID uuid) {
+    /** The flags (reason bits removed) the session was last sent, or null when no
+     *  flag-carrying frame has been sent on this connection. */
+    public Integer lastMapFlagsSent(UUID uuid) {
         return this.mapFlagsSent.get(uuid);
     }
 

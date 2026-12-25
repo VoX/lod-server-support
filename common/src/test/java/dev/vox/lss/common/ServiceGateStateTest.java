@@ -215,20 +215,35 @@ class ServiceGateStateTest {
     void theLastFlagsSentRecordOnlyFramesThatCarryTheFieldAndDieWithTheConnection() {
         int bit = LSSConstants.CAPABILITY_MAP_POLICY;
         int v20 = LSSConstants.PROTOCOL_VERSION;
+        int deny = LSSConstants.SESSION_FLAG_DENY_MAP_INGESTION;
         assertNull(state.lastMapFlagsSent(uuid), "nothing sent yet");
-        state.noteMapFlagsSent(uuid, v20, 1, true);
+        state.noteMapFlagsSent(uuid, v20, SessionFlags.of(1, true, "all"));
         assertNull(state.lastMapFlagsSent(uuid), "a session without the bit has no flags field");
-        state.noteMapFlagsSent(uuid, LSSConstants.V19_COMPAT_PROTOCOL_VERSION, 1 | bit, true);
+        state.noteMapFlagsSent(uuid, LSSConstants.V19_COMPAT_PROTOCOL_VERSION, SessionFlags.of(1 | bit, true, "off"));
         assertNull(state.lastMapFlagsSent(uuid), "a 19 echo never carries the field");
-        state.noteMapFlagsSent(uuid, v20, 1 | bit, true);
-        assertEquals(Boolean.TRUE, state.lastMapFlagsSent(uuid));
-        state.noteMapFlagsSent(uuid, v20, 1 | bit, false);
-        assertEquals(Boolean.FALSE, state.lastMapFlagsSent(uuid), "the latest send wins");
+        state.noteMapFlagsSent(uuid, v20, SessionFlags.of(1 | bit, true, "off"));
+        assertEquals(deny, state.lastMapFlagsSent(uuid));
+        state.noteMapFlagsSent(uuid, v20, SessionFlags.of(1 | bit, false, "off"));
+        assertEquals(0, state.lastMapFlagsSent(uuid), "the latest send wins");
         state.onRegistered(uuid);
-        assertEquals(Boolean.FALSE, state.lastMapFlagsSent(uuid),
+        assertEquals(0, state.lastMapFlagsSent(uuid),
                 "a registration (also the dimension-change reuse path's neighbour) keeps it");
         state.onDisconnect(uuid);
         assertNull(state.lastMapFlagsSent(uuid), "the connection died: forgotten");
+    }
+
+    /** Far players on maps plan §3.3: the memo is the flags int — deny and marker bits — and
+     *  never the per-answer reason. */
+    @Test
+    void theMemoKeepsTheMarkerBitsAndDropsTheReasonBits() {
+        int v20 = LSSConstants.PROTOCOL_VERSION;
+        int caps = LSSConstants.CAPABILITY_MAP_POLICY;
+        state.noteMapFlagsSent(uuid, v20, SessionFlags.of(caps, false, "world_map"));
+        assertEquals(LSSConstants.SESSION_FLAG_FAR_PLAYER_WORLD_MAP, state.lastMapFlagsSent(uuid));
+        int worldOff = SessionFlags.answer(SessionFlags.of(caps, true, "all"), false, LSSConstants.SESSION_FLAG_OFF_WORLD);
+        state.noteMapFlagsSent(uuid, v20, worldOff);
+        assertEquals(LSSConstants.SESSION_FLAG_DENY_MAP_INGESTION | LSSConstants.SESSION_FLAG_FAR_PLAYER_MAP_MARKERS,
+                state.lastMapFlagsSent(uuid), "the world reason is not kept; the session's bits are");
     }
 
     @Test
@@ -244,7 +259,8 @@ class ServiceGateStateTest {
         state.clearMapPolicyExemptAdmissions();
         assertFalse(state.isMapPolicyExemptAdmission(uuid), "a disarm clears every admission");
         state.setMapPolicyExemptCount(3);
-        state.noteMapFlagsSent(uuid, LSSConstants.PROTOCOL_VERSION, LSSConstants.CAPABILITY_MAP_POLICY, true);
+        state.noteMapFlagsSent(uuid, LSSConstants.PROTOCOL_VERSION,
+                SessionFlags.of(LSSConstants.CAPABILITY_MAP_POLICY, true, "off"));
         state.clear();
         assertEquals(0, state.mapPolicyExemptCount());
         assertNull(state.lastMapFlagsSent(uuid), "server stop clears everything");
