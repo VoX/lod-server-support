@@ -171,6 +171,20 @@ public final class FarPlayerClientTracker {
         return Map.copyOf(tracked);
     }
 
+    /** Whether {@code uuid} is on the current roster (bound to an index at this epoch), with or
+     *  without an update yet. A full roster re-binds the same players before their next update
+     *  arrives, so a consumer that keeps per-player objects (the Xaero map markers, plan §3.6)
+     *  keeps them while the player stays on the roster. */
+    public boolean onRoster(UUID uuid) {
+        return indexByUuid.containsKey(uuid);
+    }
+
+    /** The live tracked entries, read-only (no copy: the map markers read them on every map
+     *  update). Main client thread only, like every other read. */
+    public java.util.Collection<TrackedFarPlayer> trackedView() {
+        return java.util.Collections.unmodifiableCollection(tracked.values());
+    }
+
     public long identityCapResets() { return identityCapResets; }
 
     public long rostersApplied() { return rostersApplied; }
