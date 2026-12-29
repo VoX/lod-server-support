@@ -12,8 +12,9 @@ and FAT32, #559), it is published with a plain move that does not replace an exi
 
 - Windows: `MoveFileEx` without `MOVEFILE_REPLACE_EXISTING`. Create-only, like the link.
 - Linux and macOS: the JDK checks that the target is absent, then renames. A file created by
-  another process in that short window would be replaced. Only on drives without hard links, only
-  for the first creation.
+  another process in that short window would be replaced. Only when the hard link fails (in
+  practice exFAT and FAT32; also a link refused for another reason, such as a security policy),
+  only for the first creation.
 
 ## Why
 
@@ -27,5 +28,6 @@ and FAT32, #559), it is published with a plain move that does not replace an exi
 
 ## Consequences
 
-- One log line says when a file was created without a hard link.
+- A log line says when a file was moved into place because the link was refused (two lines when a
+  migration also writes the experimental sidecar).
 - If the move fails too, the error names the folder and what to check.
