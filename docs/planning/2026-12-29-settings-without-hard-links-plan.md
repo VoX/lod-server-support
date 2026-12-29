@@ -64,19 +64,22 @@ D. Detect the filesystem type up front. Rejected: no portable way; trying the li
 
 ## 3. Design
 
-`installNew` becomes an instance method using a `Linker` held by the store (production
-`Files::createLink`; a package-private constructor beside `Boundary` takes another one for tests):
+`installNew` stays static and takes the store's `Linker` and `report` (production
+`Files::createLink`; a package-private constructor beside `Boundary` takes another linker for tests):
 1. `linker.link(target, temporary)`; `FileAlreadyExistsException` -> the existing
    "Settings target appeared during creation; existing bytes were preserved" (unchanged).
 2. On `UnsupportedOperationException` or any other `FileSystemException` from the link:
    `Files.move(temporary, target)` with NO options (a code comment says why: `ATOMIC_MOVE` implies
    replace on both Linux and Windows). `FileAlreadyExistsException` from it -> the same "target
-   appeared" exception; any other failure -> `SettingsException("Cannot create <file name> in
-   <folder>: <reason>. Check that the folder is writable and the drive is not full or read-only.")`
-   with the link failure added as suppressed.
+   appeared" exception; any other failure -> `SettingsException("Cannot create <file> in <folder>
+   (<reason>). Check that the drive is still connected, the folder is writable, and no other program
+   is using it.")` with the link failure added as suppressed. `<reason>` is plain: the
+   filesystem's reason when it gives one, else "access denied", "file or folder not found", "not
+   supported" or the exception's class name.
 3. When the fallback published the file, one line through the store's `report` consumer:
-   "Created <file> without a hard link (this drive does not support them)". The existing
-   "Created settings ..." line follows as today.
+   "Created <file> by moving it into place, because the drive refused a hard link (<reason>)". It
+   does not claim the drive lacks hard links: the fallback also runs after a transient link error
+   (antivirus on NTFS, a security policy). The existing "Created settings ..." line follows.
 4. The callers' `finally { Files.deleteIfExists(temp) }` stays; after a move the temporary name is
    already gone.
 5. The closing lines after a settings failure ("Fix the file and restart ...", the client status
@@ -184,6 +187,19 @@ decisions critic). Root cause and fallback not refuted. Every finding verified a
 | D8 | Workaround: either brand's file is picked up; copy from the same version | Folded into the reply |
 | D9 | Tests: AccessDenied+move-fails; drop the FAE mapping mutation | Folded (§7) |
 
+## 11b. Implementation review fold
+
+One Opus reviewer on commit 52cf68cff (correctness, tests, words people read, the decision record).
+Nothing blocking; code flow, catch order, callers and Java 21 confirmed.
+
+| # | Finding | Disposition |
+| --- | --- | --- |
+| I1 | Log line "this drive does not support them" false after a transient link error on NTFS | Folded: "by moving it into place, because the drive refused a hard link (<reason>)" |
+| I2 | Error reads badly when the exception message is only a path; hint misses a removed drive or a held file | Folded: plain reason + "drive is still connected ... no other program is using it" |
+| I3 | Decision 0013 says the window exists only on drives without links | Folded: "only when the hard link fails"; two lines on a migration with sidecar |
+| I4 | Plan §3 drifted from the code (static method, reason format) | Folded |
+| I5 | Test gaps: suppressed link failure on "appeared"; a working link reports nothing | Folded: both asserted |
+
 ## 12. As built
 
 Prepared 2026-12-29 on `maint/559-settings-without-hard-links` (off `origin/main` 4b93be2e6, the
@@ -192,9 +208,10 @@ Prepared 2026-12-29 on `maint/559-settings-without-hard-links` (off `origin/main
 - `SettingsStore`: package-private `Linker` held by the store (public constructors use
   `Files::createLink`); static `installNew(temporary, target, linker, report)` used by
   `createFresh` and both `migrate` installs; fallback `Files.move` with no options; the report line
-  "Created <file> without a hard link (this drive does not support them)"; failure message
-  "Cannot create <file> in <folder>: <exception> <reason>. Check that the folder is writable and the
-  drive is not full or read-only." with the link failure suppressed.
+  "Created <file> by moving it into place, because the drive refused a hard link (<reason>)";
+  failure message "Cannot create <file> in <folder> (<reason>). Check that the drive is still
+  connected, the folder is writable, and no other program is using it." with the link failure
+  suppressed (wording after the implementation review, §11b).
 - Decision record 0013; pointer in the YAML settings plan §4 step 4.
 - Tests: four new `SettingsStoreTest` cases (fallback for `FileSystemException` and
   `UnsupportedOperationException` with the report line; existing target never replaced; failed

@@ -262,11 +262,19 @@ public final class SettingsStore<T> {
             try {Files.move(temporary,target);}
             catch(FileAlreadyExistsException e){e.addSuppressed(linkFailure);throw appeared(e);}
             catch(IOException|UnsupportedOperationException e) {
-                var failure=new SettingsException("Cannot create "+target.getFileName()+" in "+target.getParent()+": "+e.getClass().getSimpleName()+" "+e.getMessage()+". Check that the folder is writable and the drive is not full or read-only.",e);
+                var failure=new SettingsException("Cannot create "+target.getFileName()+" in "+target.getParent()+" ("+reason(e)+"). Check that the drive is still connected, the folder is writable, and no other program is using it.",e);
                 failure.addSuppressed(linkFailure);throw failure;
             }
-            report.accept("Created "+target.getFileName()+" without a hard link (this drive does not support them)");
+            report.accept("Created "+target.getFileName()+" by moving it into place, because the drive refused a hard link ("+reason(linkFailure)+")");
         }
+    }
+    /** Plain words for a filesystem failure; some exception messages are only a path. */
+    private static String reason(Exception e) {
+        if(e instanceof FileSystemException f&&f.getReason()!=null&&!f.getReason().isBlank())return f.getReason();
+        if(e instanceof AccessDeniedException)return "access denied";
+        if(e instanceof NoSuchFileException)return "file or folder not found";
+        if(e instanceof UnsupportedOperationException)return "not supported";
+        return e.getClass().getSimpleName();
     }
     private static SettingsException appeared(IOException cause){return new SettingsException("Settings target appeared during creation; existing bytes were preserved",cause);}
     private Path writeTemp(byte[] bytes)throws IOException {
