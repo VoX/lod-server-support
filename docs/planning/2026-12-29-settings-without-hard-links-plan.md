@@ -79,12 +79,12 @@ D. Detect the filesystem type up front. Rejected: no portable way; trying the li
    "Created settings ..." line follows as today.
 4. The callers' `finally { Files.deleteIfExists(temp) }` stays; after a move the temporary name is
    already gone.
-5. The closing line after a settings failure ("Fix the file and restart the game/server. The file
-   was not changed.", `LSSClientConfig`, `SettingsProblemText.serverBlock`) is false when there is no
-   settings file at all. When the selected settings file does not exist after the failure, it says
-   "Restart the game once the problem above is fixed." (server: "the server"). States: (a) fresh
-   creation failed: no file, true; (b) JSON to YAML migration failed: no YAML, the JSON is unchanged,
-   true; (c) an existing file failed to parse: file exists, the old sentence, unchanged.
+5. The closing lines after a settings failure ("Fix the file and restart ...", the client status
+   verdict `lss.status.verdict.settings_broken` and its translations) stay as they are. After this
+   fix, creation fails only when the folder itself is unwritable, full or read-only, and the problem
+   line the block lists (point 2) names the folder and what to check. Rewording four surfaces and
+   their translations for that rare state is out of proportion for a patch (review D5, partly
+   folded).
 
 Decision record `docs/decisions/<next>-settings-create-only-best-effort-without-links.md`: create-only
 creation stays strict wherever hard links work and on Windows (no-replace `MoveFileEx`); on POSIX
@@ -120,9 +120,7 @@ None.
 - end to end: `initialize()` creates a fresh client file that `read()` parses; a client JSON with
   an experimental key migrates to YAML plus sidecar, both readable;
 - the existing `createOnlyPrimitiveCannotReplaceAnExistingTarget` stays (real link path).
-- Closing line: a failed creation logs the "Restart ... once the problem above is fixed" line; a
-  parse failure of an existing file keeps "Fix the file ..." (server block unit test; client by
-  inspection or the existing client settings test if it covers the trailer).
+- The fallback's failure message names the file and folder.
 Mutation checks: drop the fallback -> the "refused" tests fail; add `REPLACE_EXISTING` or
 `ATOMIC_MOVE` to the fallback move -> the "target exists" test fails on Linux CI; drop the
 fallback's `FileAlreadyExistsException` mapping -> the "target exists" test fails; route one
@@ -180,7 +178,7 @@ decisions critic). Root cause and fallback not refuted. Every finding verified a
 | D2 | Windows exFAT never run | Folded: ask the reporter to test the beta; ask their MC version (§9) |
 | D3 | Placeholder (CREATE_NEW then replace) leaves a 0-byte file on a crash | Rejected alternative; recorded in §2 as B's sibling |
 | D4 | Reverses a written design decision without a record | Folded: decision record + pointer in the YAML plan (§3) |
-| D5 | "Fix the file" trailer is false when no file exists; new error not actionable | Folded: actionable message, trailer by state (§3.2, §3.5) |
+| D5 | "Fix the file" trailer is false when no file exists; new error not actionable | Partly folded: actionable message (§3.2); closing lines unchanged, reason in §3.5 |
 | D6 | Fallback is silent | Folded: one report line (§3.3) |
 | D7 | Target 0.26.1, one-item train right after 0.26.0 | Folded (§9) |
 | D8 | Workaround: either brand's file is picked up; copy from the same version | Folded into the reply |
@@ -188,4 +186,26 @@ decisions critic). Root cause and fallback not refuted. Every finding verified a
 
 ## 12. As built
 
-(filled at implementation)
+Prepared 2026-12-29 on `maint/559-settings-without-hard-links` (off `origin/main` 4b93be2e6, the
+0.26.0-beta.1 merge); cherry-picked onto the 0.26.1 train when it opens.
+
+- `SettingsStore`: package-private `Linker` held by the store (public constructors use
+  `Files::createLink`); static `installNew(temporary, target, linker, report)` used by
+  `createFresh` and both `migrate` installs; fallback `Files.move` with no options; the report line
+  "Created <file> without a hard link (this drive does not support them)"; failure message
+  "Cannot create <file> in <folder>: <exception> <reason>. Check that the folder is writable and the
+  drive is not full or read-only." with the link failure suppressed.
+- Decision record 0013; pointer in the YAML settings plan §4 step 4.
+- Tests: four new `SettingsStoreTest` cases (fallback for `FileSystemException` and
+  `UnsupportedOperationException` with the report line; existing target never replaced; failed
+  move names the folder and keeps the link failure; fresh client file plus JSON migration with
+  sidecar through a refusing linker, two report lines). `:common:test --tests
+  'dev.vox.lss.common.config.*'` green.
+- Mutation checks, each caught: fallback removed (4 tests red); `REPLACE_EXISTING` in the fallback;
+  `ATOMIC_MOVE` in the fallback; fallback's `FileAlreadyExistsException` mapping removed; the
+  sidecar install bypassing the linker; the main migration install bypassing the linker (after the
+  migration test learned to count the two report lines; it first survived the sidecar mutation).
+- Live (1), FAT32 loop mount, built `common` jar: fresh client file created with the report line;
+  `saveDraft` wrote main and sidecar; JSON migration created sidecar and main (two report lines,
+  `lod.source: "lss"` in the sidecar); fresh server file created. Live (2) (a real client on the
+  FAT32 mount) runs on the train's gate jars.

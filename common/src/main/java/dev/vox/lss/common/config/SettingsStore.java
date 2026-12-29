@@ -24,14 +24,18 @@ public final class SettingsStore<T> {
     private Path legacySource;
     private boolean explicitPath;
     private final Boundary boundary;
+    private final Linker linker;
     /** Test fault/race injection runs after the verified temp exists, before final conflict checks. */
     @FunctionalInterface public interface Boundary { void beforePublish(Path temporary,Path destination)throws IOException; }
+    /** The create-only step ({@link Files#createLink}); tests substitute a filesystem without hard links. */
+    @FunctionalInterface interface Linker { void link(Path target,Path existing)throws IOException; }
     public SettingsStore(Path directory,String prefix,SettingsSchema<T> schema) { this(directory,prefix,schema,s->{},(t,d)->{}); }
     public SettingsStore(Path directory,String prefix,SettingsSchema<T> schema,Consumer<String> report) { this(directory,prefix,schema,report,(t,d)->{}); }
-    public SettingsStore(Path directory,String prefix,SettingsSchema<T> schema,Consumer<String> report,Boundary boundary) {
+    public SettingsStore(Path directory,String prefix,SettingsSchema<T> schema,Consumer<String> report,Boundary boundary) { this(directory,prefix,schema,report,boundary,Files::createLink); }
+    SettingsStore(Path directory,String prefix,SettingsSchema<T> schema,Consumer<String> report,Boundary boundary,Linker linker) {
         if(!Set.of("lss","vss").contains(prefix))throw new IllegalArgumentException("Brand prefix must be lss or vss");
         this.directory=directory.toAbsolutePath().normalize();this.prefix=prefix;this.schema=schema;this.codec=new YamlSettingsCodec<>(schema,prefix);
-        this.report=report;this.boundary=boundary;this.lock=DIRECTORY_LOCKS.computeIfAbsent(this.directory,p->new Object());
+        this.report=report;this.boundary=boundary;this.linker=linker;this.lock=DIRECTORY_LOCKS.computeIfAbsent(this.directory,p->new Object());
     }
     /** Explicit file helper for staging/fixtures; never searches unrelated config directories. */
     public static <T> SettingsStore<T> atPath(Path path,SettingsSchema<T> schema) {
@@ -189,7 +193,7 @@ public final class SettingsStore<T> {
         byte[] output=codec.defaults();codec.parse(output);
         Path temp=writeTemp(output);
         try {
-            boundary.beforePublish(temp,selected);checkNoYaml();installNew(temp,selected);forceDirectory();
+            boundary.beforePublish(temp,selected);checkNoYaml();installNew(temp,selected,linker,report);forceDirectory();
             report.accept("Created settings "+selected);
         }finally{Files.deleteIfExists(temp);}
     }
@@ -225,9 +229,9 @@ public final class SettingsStore<T> {
             Path sidecar=sidecarPath();
             if(split.sidecar()!=null&&!Files.exists(sidecar)) {
                 Path sideTemp=writeTemp(split.sidecar());
-                try {installNew(sideTemp,sidecar);}finally{Files.deleteIfExists(sideTemp);}
+                try {installNew(sideTemp,sidecar,linker,report);}finally{Files.deleteIfExists(sideTemp);}
             }
-            checkNoYaml();installNew(temp,selected);forceDirectory();
+            checkNoYaml();installNew(temp,selected,linker,report);forceDirectory();
             report.accept("Migrated "+legacySource+" to "+selected+"; backup "+backup+"; ignored keys="+result.ignoredKeys()+"; normalized paths="+result.normalizations().stream().map(SettingsSchema.Normalization::path).toList());
             ReloadFeedback.normalizationLines(result.normalizations()).forEach(report);
             result.warnings().forEach(report);
@@ -246,12 +250,25 @@ public final class SettingsStore<T> {
         if(explicitPath) {if(Files.exists(selected))throw new SettingsException("Settings target appeared during creation; existing bytes were preserved");return;}
         if(Files.exists(candidate(prefix,"yaml"))||Files.exists(candidate(other(),"yaml")))throw new SettingsException("A YAML settings file appeared during creation; retry at next startup");
     }
-    /** Hard-link installation is create-only even when another process races the target. */
-    static void installNew(Path temporary,Path target)throws IOException {
-        try {Files.createLink(target,temporary);}
-        catch(FileAlreadyExistsException e){throw new SettingsException("Settings target appeared during creation; existing bytes were preserved",e);}
-        catch(UnsupportedOperationException|FileSystemException e){throw new SettingsException("Create-only atomic settings installation is unsupported here; use a filesystem supporting same-directory hard links",e);}
+    /** Hard-link installation is create-only even when another process races the target.
+     *  Drives without hard links (exFAT, FAT32; #559) fall back to a no-replace move: on Windows
+     *  MoveFileEx without REPLACE_EXISTING is create-only too; on POSIX the JDK checks the target
+     *  then renames (decision 0013). */
+    static void installNew(Path temporary,Path target,Linker linker,Consumer<String> report)throws IOException {
+        try {linker.link(target,temporary);return;}
+        catch(FileAlreadyExistsException e){throw appeared(e);}
+        catch(UnsupportedOperationException|FileSystemException linkFailure) {
+            // No options: ATOMIC_MOVE implies replacing the target on both Linux and Windows.
+            try {Files.move(temporary,target);}
+            catch(FileAlreadyExistsException e){e.addSuppressed(linkFailure);throw appeared(e);}
+            catch(IOException|UnsupportedOperationException e) {
+                var failure=new SettingsException("Cannot create "+target.getFileName()+" in "+target.getParent()+": "+e.getClass().getSimpleName()+" "+e.getMessage()+". Check that the folder is writable and the drive is not full or read-only.",e);
+                failure.addSuppressed(linkFailure);throw failure;
+            }
+            report.accept("Created "+target.getFileName()+" without a hard link (this drive does not support them)");
+        }
     }
+    private static SettingsException appeared(IOException cause){return new SettingsException("Settings target appeared during creation; existing bytes were preserved",cause);}
     private Path writeTemp(byte[] bytes)throws IOException {
         Path temp=Files.createTempFile(directory,".lss-settings-",".tmp");
         try(var channel=FileChannel.open(temp,WRITE,TRUNCATE_EXISTING)) {writeAll(channel,bytes);channel.force(true);}
