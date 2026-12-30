@@ -1,0 +1,298 @@
+{
+ "schema_version": 1,
+ "version": "0.26.0",
+ "scope": "26.3, 1.21.1, 26.4, 26.2, 1.21.11",
+ "prepared": "2026-12-31",
+ "status": "prepared",
+ "from_beta": "0.26.0-beta.1",
+ "lines": {
+  "26.3": {
+   "gated_head": "a918130ccea2908e17b4f71069950aa341e1641c",
+   "gate_steps": 18,
+   "red_steps": [],
+   "junit": {
+    "common": {
+     "tests": 1614,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "fabric": {
+     "tests": 2559,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 6
+    },
+    "paper": {
+     "tests": 686,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "neoforge": {
+     "tests": 25,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "sponge": {
+     "tests": 29,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    }
+   },
+   "gametests_passed": [
+    8,
+    105
+   ],
+   "jars_sha256": {
+    "lod-server-support-fabric-0.26.0+26.3.jar": "de386e6c8ddb9696be1042cde05df74c8f7a1944bf5b54dfd7b9d53278e0296d",
+    "lod-server-support-neoforge-0.26.0+26.3.jar": "4e9a288f211a7dcd4c51cfb32afa5e9458c627ec6f7c796f142629683a830351",
+    "lod-server-support-paper-0.26.0+26.3.jar": "c03c84f4d68cbf4956a8077e1dbc1fd9bd27b914591b91e783eadd62baf20000",
+    "lod-server-support-sponge-0.26.0+26.3.jar": "56d45136bb7ac3a2ec4e9262e5e7589e0f3b7a1eb7aad71e492a577fa68e70c1",
+    "paper-0.26.0.jar": "68e88602a0f7faf758b9ec18af9addcacb343d3b2cc7367d59a0d4f469b7c239",
+    "voxy-server-side-fabric-0.26.0+26.3.jar": "ad90fa6c73df830c4c53a50176110806b43bed53eafd45dcc488e1069aac3f99",
+    "voxy-server-side-neoforge-0.26.0+26.3.jar": "c59ae6fc31c9cf1760cd4c7d1fdc2dfadfa6f1678cead0f730247d0e7680dac3",
+    "voxy-server-side-paper-0.26.0+26.3.jar": "15c080949c30aa2963688ec884e5a2aed94130b7c761757f669f78b20f2bb417",
+    "voxy-server-side-sponge-0.26.0+26.3.jar": "5a12377c2934a3796937c3acf6ab62d4ce4af6d4ca1665b5ebba24bd84a9817e"
+   }
+  },
+  "1.21.1": {
+   "gated_head": "88f9adcbc3752eb6035e9dc4854eee01db461b68",
+   "gate_steps": 18,
+   "red_steps": [
+    "compat-ci"
+   ],
+   "junit": {
+    "common": {
+     "tests": 1614,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "fabric": {
+     "tests": 2551,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 6
+    },
+    "paper": {
+     "tests": 675,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "neoforge": {
+     "tests": 25,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "sponge": {
+     "tests": 29,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    }
+   },
+   "gametests_passed": [
+    8,
+    104
+   ],
+   "jars_sha256": {
+    "lod-server-support-fabric-0.26.0+1.21.1.jar": "2f7f304ee593d9a422e4c97e3cca209075e0bf20cd528278e6ba678ee22b1317",
+    "lod-server-support-neoforge-0.26.0+1.21.1.jar": "bbaada4cf06eaa406196f7d121c9c12f49c57870446137769caf128aa70c1fa1",
+    "lod-server-support-paper-0.26.0+1.21.1.jar": "2b7df2f34d675526c06b43fa5e73acadb9658f18b6c5b7c85bd4e328b41c07ee",
+    "lod-server-support-sponge-0.26.0+1.21.1.jar": "96898951c87d6f303970395dccb1184f75f46aee5ff941ed50369e34f48754cd",
+    "paper-0.26.0.jar": "1ab0928b22254307f3a3a2a311b35cdb219f73dfc30e0bce43e7009350ce1773",
+    "voxy-server-side-fabric-0.26.0+1.21.1.jar": "eb86a14f6ee64338b68acb3182eaa4e21cc102213a9af306436f6a51ce9daf0f",
+    "voxy-server-side-neoforge-0.26.0+1.21.1.jar": "11a2d1ef6558d207158ddbeb45cc9d3933211872288f3939a7141a357844859f",
+    "voxy-server-side-paper-0.26.0+1.21.1.jar": "1eb53d7da4f21aeef220cc8e2c439753f2a8cd7cd6af5ce91f7be4702cc73807",
+    "voxy-server-side-sponge-0.26.0+1.21.1.jar": "b39522bcd615748e1b79477ecbe1cc6e23917f8f6a5e4262a5558622aabe5a82"
+   }
+  },
+  "26.4": {
+   "gated_head": "0ecd68416b6639ea5ff670f1616beb46d6b57905",
+   "gate_steps": 18,
+   "red_steps": [
+    "compat-ci"
+   ],
+   "junit": {
+    "common": {
+     "tests": 1614,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "fabric": {
+     "tests": 2559,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 6
+    },
+    "paper": {
+     "tests": 686,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "neoforge": {
+     "tests": 25,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "sponge": {
+     "tests": 29,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    }
+   },
+   "gametests_passed": [
+    8,
+    105
+   ],
+   "jars_sha256": {
+    "lod-server-support-fabric-0.26.0+26.4.jar": "46876fe1447b10406f36e4b8e6a2b072554353d265cab83e0ed57c379ad3e438",
+    "lod-server-support-neoforge-0.26.0+26.4.jar": "d0843abcd0b6ea37a4669e32903e6817f9d51967f682483ed82677aaea1e613c",
+    "lod-server-support-paper-0.26.0+26.4.jar": "7ffd5cd723a51d3ab81820db730fb8f639f4980bd0999f2f8a839ba83ac00136",
+    "lod-server-support-sponge-0.26.0+26.4.jar": "149b7d93286b2007caf3317036f7c396cb5a1f1d6ffdc70fb9c569664c4e1f27",
+    "paper-0.26.0.jar": "e66978600e2d31851ba96ff4c5f7806a8c1022988e2070248ff8174311ada8f6",
+    "voxy-server-side-fabric-0.26.0+26.4.jar": "b7680623956d566f77b12bc5d188a486e1a4f11f4259333729c813fb7caacb0f",
+    "voxy-server-side-neoforge-0.26.0+26.4.jar": "694ba5409819c816690b76f8483ff2723b9ca838a556196cfd2000df6e506128",
+    "voxy-server-side-paper-0.26.0+26.4.jar": "149cbb201060d4e0d01e7cfaef403e8577f5d0a73c1cffa2f82255eee4c32e51",
+    "voxy-server-side-sponge-0.26.0+26.4.jar": "3a8c2706692e6b11df05695f0e9d59a0b20eff93d17e54697fa1d3d071c27018"
+   }
+  },
+  "26.2": {
+   "gated_head": "80ff2aba112ec8369e8b8f9cfce18bcad2625b16",
+   "gate_steps": 18,
+   "red_steps": [
+    "compat-ci"
+   ],
+   "junit": {
+    "common": {
+     "tests": 1614,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "fabric": {
+     "tests": 2548,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 5
+    },
+    "paper": {
+     "tests": 677,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "neoforge": {
+     "tests": 25,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "sponge": {
+     "tests": 29,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    }
+   },
+   "gametests_passed": [
+    8,
+    105
+   ],
+   "jars_sha256": {
+    "lod-server-support-fabric-0.26.0+26.2.jar": "1d2db9b7e61a4e5642804fac6da398b78b485936328c10028c68f6a021d7a07a",
+    "lod-server-support-neoforge-0.26.0+26.2.jar": "e9b4a644f43735b06c379e67827f6472fb07cdf8344ccf28cec1bac9749ba7cb",
+    "lod-server-support-paper-0.26.0+26.2.jar": "28b17e4d544026eebdc3027d1d65017c0b780983de863a1611d9fe2999eaf885",
+    "lod-server-support-sponge-0.26.0+26.2.jar": "f254bda2c1aac9cccb18988360a89ffff9ac6f7e44fc0368569cbfb7cf4c9b7d",
+    "paper-0.26.0.jar": "4a47635f2ff2e308e0b43cfa387fbda76d6e1c73ae1ba41bc4a20d7debc664fa",
+    "voxy-server-side-fabric-0.26.0+26.2.jar": "88f1f9659b27da6779ea7c05774424a791e0d64aa7e57cd1fb6319b03f7d6d41",
+    "voxy-server-side-neoforge-0.26.0+26.2.jar": "797eaa9a9b5ac7651426c213dbfbe4c681a7576c668dbe6faec3f72982a245ed",
+    "voxy-server-side-paper-0.26.0+26.2.jar": "b1c8ab75cea33af4daea275a682724a2f6bbf5ce9bbc5ca113a2031c4992932c",
+    "voxy-server-side-sponge-0.26.0+26.2.jar": "663f1d12eee44d5cff7e175abcc80ab3140d48ba1a8208673d86cca5bcd85226"
+   }
+  },
+  "1.21.11": {
+   "gated_head": "a3038b3e159823cac3797a8f0f152e6e71ee3b23",
+   "gate_steps": 18,
+   "red_steps": [
+    "compat-ci"
+   ],
+   "junit": {
+    "common": {
+     "tests": 1613,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "fabric": {
+     "tests": 2543,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 5
+    },
+    "paper": {
+     "tests": 674,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "neoforge": {
+     "tests": 25,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    },
+    "sponge": {
+     "tests": 29,
+     "failures": 0,
+     "errors": 0,
+     "skipped": 0
+    }
+   },
+   "gametests_passed": [
+    8,
+    106
+   ],
+   "jars_sha256": {
+    "lod-server-support-fabric-0.26.0+1.21.11.jar": "42b05b00f420ce4c8d73c5cba3146e8f042e30eac69f5886bafb58dc11cb57c7",
+    "lod-server-support-neoforge-0.26.0+1.21.11.jar": "b017d48b692fbdc787b621ffd3cd143ddfaadecfae3e5d37bdc08d707ba6e7a0",
+    "lod-server-support-paper-0.26.0+1.21.11.jar": "273d4556efc4cc2f4719f497a0a0e7cda9e2d52a8b2f104f9a719608e41277f3",
+    "lod-server-support-sponge-0.26.0+1.21.11.jar": "5b8796cda88436dc2611ae684bc03d2da3df7c3983a9b0c72634a09916967768",
+    "paper-0.26.0.jar": "38317726a05f9686dfa441dc859cc4bd8d29dcd607a39cf76d8ee2742fc848b9",
+    "voxy-server-side-fabric-0.26.0+1.21.11.jar": "8a1eadd437d6530f86b7bf69e6bc34e84368be17665cb9f115ce0ece844585d9",
+    "voxy-server-side-neoforge-0.26.0+1.21.11.jar": "53a18e8dba2a2567cb49e076fc56181df181357350bf677f462facb90bdb1ce8",
+    "voxy-server-side-paper-0.26.0+1.21.11.jar": "be5c5774ff90993ca149d46767fed770da7e135588882290309ca8d98b02876b",
+    "voxy-server-side-sponge-0.26.0+1.21.11.jar": "893f8eebe95dec90f29dd54dff59e0cd73cc54f0153f6829775a844ead003ccf"
+   }
+  }
+ },
+ "soak": {
+  "26.3": "Modrinth test server, Fabric 26.3, 0.26.0-beta.1, 2026-12-27T23:43Z to 2026-12-30T23:43Z, far_players.map_markers world_map; 8 player sessions, 692,410 columns (22.16 GB, 3.65 GB wire), read errors 0, store state=ok err=0, no second compression, no LSS WARN/ERROR",
+  "26.4": "local Fabric 26.4.1 rig, upgraded copy of the measurement world, map_markers world_map, 2026-12-25T19:43Z to ~2026-12-28T18:29Z (70 h 46 min real time; rig timeout on a fast monotonic clock); 11 warm real-client sessions (34,591 up to date, 8 sent), 83/83 snapshots store state=ok err=0, 0 disk read errors, backfill complete 0 errors, no WARN/ERROR; recovery boot clean"
+ },
+ "realstack": [
+  {
+   "id": "S26.2",
+   "row": "fabric-26.2-sodium-xaero",
+   "run": "20261228T191657Z-fabric-26.2-sodium-xaero",
+   "passed": true,
+   "columns": 4099
+  },
+  {
+   "id": "S1.21.11",
+   "row": "fabric-1.21.11-sodium-xaero",
+   "run": "20261228T191908Z-fabric-1.21.11-sodium-xaero",
+   "passed": true,
+   "columns": 4107
+  }
+ ]
+}
