@@ -141,6 +141,11 @@ reload command. The menus support English, Simplified Chinese and Traditional Ch
 Invalid files leave active settings unchanged. Reload reports values that require a
 restart or reconnect; it does not rewrite comments or normalized values.
 
+**New settings after an update.** When a server starts, settings its settings file does not
+have yet are added to it as comments, with an explanation and their default value. Nothing
+changes until you edit one, and a line you delete is not added again (the `# Keep this
+line.` comment in the file remembers that). The client's settings are in its menu.
+
 **A mistake in a settings file.** The mod does not guess what a mistake meant: a file with a
 misspelled or unknown setting, or a wrong value, does not load, and the mod stays switched
 off until it is fixed (on a server nobody gets LODs; a client downloads nothing and asks
@@ -201,9 +206,9 @@ names one problem at a time). A file 0.23.0 created and you did not edit loads a
 
 | Setting group | Purpose |
 | --- | --- |
-| `service` | Switch the LOD service on or off (restart), and `require_permission` to serve only players who hold `lss.use` (`vss.use`). With that on, a refused player's client says "distant terrain here needs a permission you don't have" (0.23.0); `show_permission_refusal: false` (a commented line in the file) makes it say the general "switched off here" instead. |
+| `service` | Switch the LOD service on or off (restart), and `require_permission` to serve only players who hold `lss.use` (`vss.use`). With that on, a refused player's client says "distant terrain here needs a permission you don't have" (0.23.0); `show_permission_refusal` set to `false` (delete the `#` in front of it in the file) makes it say the general "switched off here" instead. |
 | `lod.distance` | Server distance defaults and dimension overrides; Paper adds exact world-name overrides. |
-| `generation` | Enable generation, bound concurrent work, and set ticket timeouts in ticks. Disabling stops new admissions while existing work drains. Distant terrain is generated up to the vanilla world border (`/worldborder`) and not beyond it; terrain that already exists there is still shown. `outside_world_border: true` generates beyond it too (the line is in the file, commented out). Borders kept by a plugin or mod are not read. `/lsslod diag` counts requests refused at the border as `outside_border=`, and the log says so once. After the border grows, players already online get the new terrain when they rejoin. |
+| `generation` | Enable generation, bound concurrent work, and set ticket timeouts in ticks. Disabling stops new admissions while existing work drains. Distant terrain is generated up to the vanilla world border (`/worldborder`) and not beyond it; terrain that already exists there is still shown. `outside_world_border` set to `true` generates beyond it too (delete the `#` in front of it in the file). Borders kept by a plugin or mod are not read. `/lsslod diag` counts requests refused at the border as `outside_border=`, and the log says so once. After the border grows, players already online get the new terrain when they rejoin. |
 | `network` | Bandwidth limits in MiB/s before compression, queues, pacing and yielding to vanilla traffic. |
 | `storage.disk` | Read concurrency and reader-pool configuration. Concurrency reloads; changing the pool requires a restart. |
 | `storage.lod_store` | Cache processed columns to save repeated parsing/serialization CPU, using additional disk space that can be comparable to the world itself. Cap, resweep and backfill controls reload; enabling the store requires a restart. |

@@ -1,6 +1,7 @@
 package dev.vox.lss.paper;
 
 import dev.vox.lss.common.config.SettingsReload;
+import dev.vox.lss.common.config.YamlSettingsCodec;
 import dev.vox.lss.common.tracking.DirtyColumnTracker;
 import org.bukkit.Server;
 import org.bukkit.plugin.Plugin;
@@ -154,8 +155,12 @@ class PaperConfigLoadTest {
             assertNull(config.startupError());
             assertEquals(adopted.toAbsolutePath(), config.settingsPath());
             assertEquals(64, config.lodDistanceChunks());
-            assertEquals(initial, Files.readString(adopted));
-            String edited = initial.replace("64", "96");
+            // Startup adds comments about newer settings (#569); the operator's lines and values stay.
+            String started = Files.readString(adopted);
+            assertTrue(started.startsWith("# retained operator comment\n") && started.contains("\nconfig_version: 1\nlod:\n  distance:\n    default_chunks: 64\n"), started);
+            assertEquals(YamlSettingsCodec.readTree(initial.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                    YamlSettingsCodec.readTree(Files.readAllBytes(adopted)));
+            String edited = started.replace("default_chunks: 64", "default_chunks: 96");
             Files.writeString(adopted, edited);
             assertEquals(64, config.lodDistanceChunks(), "disk edits are drafts until explicit reload");
             var result = config.reload(Runnable::run, (previous, next, revision) -> CompletableFuture.completedFuture(null))
