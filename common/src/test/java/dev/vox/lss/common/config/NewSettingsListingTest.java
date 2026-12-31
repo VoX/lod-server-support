@@ -192,6 +192,10 @@ class NewSettingsListingTest {
         for (String newer : List.of("0.26.1", "0.27", "1.0", "999.0"))
             assertNull(list(false, "lss", old.replace("0.23", newer)).bytes(), "the marker of a newer version offers nothing: " + newer);
         assertEquals(2, list(false, "lss", old.replace("0.23", "0.23.4")).added().size());
+        // A setting that a patch release adds reaches files marked for the release before it.
+        var versions = List.of("nonsense", "0.9", "0.26", "0.26.1", "0.26.10", "0.27", "1.0");
+        for (int i = 1; i < versions.size(); i++)
+            assertTrue(NewSettingsListing.order(versions.get(i - 1)) < NewSettingsListing.order(versions.get(i)), versions.get(i));
         String garbled = text(list(false, "lss", old.replace("0.23", "99999999999.1")));
         assertTrue(garbled.startsWith(NewSettingsListing.marker() + "\n") && garbled.contains("#hide_permission_holders"), "nonsense counts as no marker");
         // Someone followed the console's advice below an older marker: the newer one counts.
@@ -240,7 +244,7 @@ class NewSettingsListingTest {
         assertTrue(text(some).contains("\nfar_players: {mode: \"on\"}\n"));
         var none = list(false, "lss", "{config_version: 1, far_players: {mode: \"on\"}}\n");
         assertEquals(Set.copyOf(ALL), Set.copyOf(none.notAdded()));
-        assertEquals(NewSettingsListing.marker() + "\n{config_version: 1, far_players: {mode: \"on\"}}\n", text(none));
+        assertNull(none.bytes(), "a file written as JSON stays JSON");
     }
 
     /** Only carriage returns: the text has no line to add below, and the check before writing sees it. */
@@ -415,7 +419,7 @@ class NewSettingsListingTest {
         assertEquals(List.of(), log);
         Files.writeString(file(), template(false, "lss").replace(NewSettingsListing.marker() + "\n", ""));
         store(log).initialize();
-        assertEquals(List.of("lss-server-config.yaml has every setting that updates added. Noted that in the file."), log);
+        assertEquals(List.of("No new settings to add to lss-server-config.yaml. Noted that in the file."), log);
     }
 
     /** The settings tool, the client and everything else that opens a store only read. */

@@ -156,7 +156,7 @@ The generated document includes feature explanations, resource costs and zero me
 # Edit this file, then run /lsslod reload. Settings marked [restart] wait for restart.
 # Reload changes policy for new work; existing jobs/reads drain and cache trimming can lag.
 # Distances are radii. 1 chunk = 16 blocks; 1 MiB = 1,048,576 bytes.
-# Keep this line. Updates add new settings to this file as comments; those of versions up to 0.26 are listed already, so any you delete stay deleted.
+# Keep this line. Updates add new settings to this file as comments; those of versions up to 0.26 were offered already, so any you delete stay deleted.
 config_version: 1 # Local settings schema version, independent of the network protocol.
 
 # Serves distant terrain to compatible clients beyond vanilla's view distance.
@@ -422,7 +422,7 @@ The generated document includes feature explanations, resource costs and zero me
 # Edit this file, then run /lsslod reload. Settings marked [restart] wait for restart.
 # Reload changes policy for new work; existing jobs/reads drain and cache trimming can lag.
 # Distances are radii. 1 chunk = 16 blocks; 1 MiB = 1,048,576 bytes.
-# Keep this line. Updates add new settings to this file as comments; those of versions up to 0.26 are listed already, so any you delete stay deleted.
+# Keep this line. Updates add new settings to this file as comments; those of versions up to 0.26 were offered already, so any you delete stay deleted.
 config_version: 1 # Local settings schema version, independent of the network protocol.
 
 # Serves distant terrain to compatible clients beyond vanilla's view distance.

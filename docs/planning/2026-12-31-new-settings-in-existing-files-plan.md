@@ -54,7 +54,7 @@ file that loaded, at every server start (a player's own server file in singlepla
 4. It goes directly under its group's line, at the file's own indentation. A group that is missing
    or written on one line takes nothing; the console names the setting.
 5. The marker goes above the first setting: `# Keep this line. Updates add new settings to this file
-   as comments; those of versions up to 0.26 are listed already, so any you delete stay deleted.` The templates
+   as comments; those of versions up to 0.26 were offered already, so any you delete stay deleted.` The templates
    carry it. It is written also when there is nothing else to add, so each setting is offered once.
 6. Checked before writing: the result sets exactly the same paths and values, and each added line
    loads and sets its name with its `#` deleted, alone and with all the others.
@@ -68,8 +68,8 @@ file that loaded, at every server start (a player's own server file in singlepla
    changes until you edit one.` Not added: `lss-server-config.yaml does not mention 2 new settings:
    <names>. Not added, because <reason>. They keep their defaults.` That is said once, because the
    marker moves on; for a file that cannot be written it returns at every start (once per run) and
-   ends with the marker line to add. Only the marker was missing: `lss-server-config.yaml has every
-   setting that updates added. Noted that in the file.`
+   ends with the marker line to add. Only the marker was missing: `No new settings to
+   add to lss-server-config.yaml. Noted that in the file.` A file written as JSON gets no comment.
 
 The client is left out: every client setting is in the in-game menu, and new client keys live in the
 experimental file, so the main client file has had no new key since 0.18. Reload still only reads.
@@ -144,3 +144,7 @@ nothing threw, no added line failed when uncommented.
 | D4 | Traps for the next setting: new group, patch versions, explanation above a commented line, unique last name | Patch versions count now; the others are in decision 0014 with tests; `CLAUDE.md` points there |
 | D5 | No documented way to opt out for restored files | `up to 999.0` documented |
 | D6 | A VSS jar that adopts an `lss-` file is untested | Test added |
+
+The same reviewer read the fold (`db52b26b2`) and ran 4,921 more altered files: clean. Taken from it:
+the marker says "were offered", the console line about the marker alone, no comment in a file
+written as JSON, a test of the version order.

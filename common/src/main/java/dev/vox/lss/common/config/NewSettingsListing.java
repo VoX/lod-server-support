@@ -50,11 +50,11 @@ final class NewSettingsListing {
     }
     static String marker() {
         return "# Keep this line. Updates add new settings to this file as comments; those of versions up to " + newest()
-                + " are listed already, so any you delete stay deleted.";
+                + " were offered already, so any you delete stay deleted.";
     }
     /** Versions as numbers that sort: 0.26, 0.26.1, 1.0. A marker someone edited into nonsense
      *  counts as no marker. */
-    private static long order(String version) {
+    static long order(String version) {
         long order = 0;
         String[] parts = version.split("\\.");
         try {
@@ -90,8 +90,9 @@ final class NewSettingsListing {
             insertions.add(place);
             added.addAll(paths);
         });
-        if (markers.isEmpty()) insertions.add(new Insertion(startOfLine(text, start(text, firstKey(root))),
-                root.getFlowStyle() == FlowStyle.BLOCK ? indentOf(root) : "",
+        // Written as JSON, maybe by a tool that reads it as JSON: a comment would break that.
+        if (root.getFlowStyle() != FlowStyle.BLOCK) return new Result(null, List.of(), notAdded, NO_GROUP);
+        if (markers.isEmpty()) insertions.add(new Insertion(startOfLine(text, start(text, firstKey(root))), indentOf(root),
                 List.of(new Line(marker(), null))));
         // The last place in the file first, so the earlier offsets stay valid.
         insertions.sort(Comparator.comparingInt(Insertion::offset).reversed());

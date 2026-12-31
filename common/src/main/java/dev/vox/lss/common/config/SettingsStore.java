@@ -109,7 +109,7 @@ public final class SettingsStore<T> {
                 document=publishListing(document,listing.bytes());
                 if(!listing.added().isEmpty())report.accept("Added "+settings(listing.added())+" to "+file+" as comments: "+String.join(", ",listing.added())+". Nothing changes until you edit one.");
                 if(!notAdded.isEmpty())report.accept(notMentioned(file,notAdded,why));
-                if(listing.added().isEmpty()&&notAdded.isEmpty())report.accept(file+" has every setting that updates added. Noted that in the file.");
+                if(listing.added().isEmpty()&&notAdded.isEmpty())report.accept("No new settings to add to "+file+". Noted that in the file.");
                 return document;
             } catch(IOException|RuntimeException e) {
                 var all=new ArrayList<>(listing.added());all.addAll(notAdded);
