@@ -43,7 +43,8 @@ same branch.
 A. **Keep the hard link; when the filesystem refuses it, publish with a plain no-replace move
    (chosen).** `Files.move(temporary, target)` without `REPLACE_EXISTING`:
    - Windows: `WindowsFileCopy.move` passes no `MOVEFILE_REPLACE_EXISTING` to `MoveFileEx`, which
-     fails with `ERROR_ALREADY_EXISTS` when the target exists: create-only and atomic, as the link.
+     fails with `ERROR_ALREADY_EXISTS` when the target exists: create-only, as the link (a FAT
+     rename has no journal, so it is not crash-atomic; the temporary is forced first).
    - POSIX: `UnixFileSystem.move` (JDK 25 source, lines 828-864) `lstat`s the target, throws
      `FileAlreadyExistsException` if it exists, then `rename(2)`s. The file content appears
      whole (a rename), but there is a window between the check and the rename in which a file
@@ -199,6 +200,9 @@ Nothing blocking; code flow, catch order, callers and Java 21 confirmed.
 | I3 | Decision 0013 says the window exists only on drives without links | Folded: "only when the hard link fails"; two lines on a migration with sidecar |
 | I4 | Plan §3 drifted from the code (static method, reason format) | Folded |
 | I5 | Test gaps: suppressed link failure on "appeared"; a working link reports nothing | Folded: both asserted |
+| I6 | Second reviewer (0.26.1 train): no blocker or major; OS-reason text in the info line ("Operation not permitted") may read as a permissions problem | Kept: an INFO line, true in every state that prints it; the OS reason is quoted as the drive's answer |
+| I7 | Same: §2A called the Windows move "atomic"; FAT has no journal | Folded: wording |
+| I8 | Same: the D5 trailer ("Fix the file") when the move also fails | Kept as D5 (rare: folder unwritable, full or gone) |
 
 ## 12. As built
 
