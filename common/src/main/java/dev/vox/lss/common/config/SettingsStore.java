@@ -107,56 +107,60 @@ public final class SettingsStore<T> {
         if(listing.bytes()!=null) {
             try {
                 document=publishListing(document,listing.bytes());
-                report.accept("Added "+settings(listing.added())+" to "+file+" as comments: "+String.join(", ",listing.added())+". Nothing changes until you edit one.");
+                if(!listing.added().isEmpty())report.accept("Added "+settings(listing.added())+" to "+file+" as comments: "+String.join(", ",listing.added())+". Nothing changes until you edit one.");
+                if(!notAdded.isEmpty())report.accept(notMentioned(file,notAdded,why));
+                if(listing.added().isEmpty()&&notAdded.isEmpty())report.accept(file+" has every setting that updates added. Noted that in the file.");
+                return document;
             } catch(IOException|RuntimeException e) {
                 var all=new ArrayList<>(listing.added());all.addAll(notAdded);
                 notAdded=all;why=e instanceof SettingsException?e.getMessage():"it could not be written: "+reason(e);
             }
         }
-        if(!notAdded.isEmpty())announce(file+" does not mention "+settings(notAdded)+": "+String.join(", ",notAdded)+". Not added, because "+why+". They keep their defaults; to stop this message, add this line to the file: "+NewSettingsListing.marker());
+        if(!notAdded.isEmpty())announce(notMentioned(file,notAdded,why)+" To stop this message, add this line to the file: "+NewSettingsListing.marker());
         return document;
+    }
+    private static String notMentioned(String file,List<String> paths,String why) {
+        return file+" does not mention "+settings(paths)+": "+String.join(", ",paths)+". Not added, because "+why+". "+(paths.size()==1?"It keeps its default.":"They keep their defaults.");
     }
     private static String settings(List<String> paths){return paths.size()==1?"1 new setting":paths.size()+" new settings";}
     /** The file is read when the mod loads and again when the server starts: say it once. */
     private void announce(String message){if(ANNOUNCED.add(selected+"\n"+message))report.accept(message);}
-    /** The same steps as a save. The new file must be the operator's in every other respect too. */
+    /** The same steps as a save, and the new file must be open to the same people. */
     private YamlSettingsCodec.Document<T> publishListing(YamlSettingsCodec.Document<T> disk,byte[] output)throws IOException {
-        if(Files.isSymbolicLink(selected))throw new SettingsException("it is a link to another file");
-        if(readOnly(selected))throw new SettingsException("it is read-only");
-        Path temp=writeTemp(output);
+        if(isLink(selected))throw new SettingsException("the file is a link");
+        if(readOnly(selected))throw new SettingsException("the file is read-only");
+        Path temp=Files.createTempFile(directory,".lss-settings-",".tmp");
         try {
-            keepAccess(selected,temp);
+            // A copy first: it brings owner, permissions and access lists, as far as they can be kept.
+            Files.copy(selected,temp,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.COPY_ATTRIBUTES);
+            if(!sameAccess(selected,temp))throw new SettingsException("the file's owner or permissions could not be kept");
+            try(var channel=FileChannel.open(temp,WRITE,TRUNCATE_EXISTING)){writeAll(channel,output);channel.force(true);}
             var result=codec.parse(readBounded(temp));boundary.beforePublish(temp,selected);
-            if(!Files.exists(selected)||!currentHash().equals(disk.hash()))throw new SettingsException("it changed while the server was starting");
+            if(!Files.exists(selected)||!currentHash().equals(disk.hash()))throw new SettingsException("the file changed while the server was starting");
             move(temp,selected);forceDirectory();
             return result;
         }finally{Files.deleteIfExists(temp);}
+    }
+    /** A symbolic link, or a file with a second name: replacing it would separate the two. */
+    private static boolean isLink(Path file)throws IOException {
+        return Files.isSymbolicLink(file)||file.getFileSystem().supportedFileAttributeViews().contains("unix")
+                &&Files.getAttribute(file,"unix:nlink") instanceof Number names&&names.intValue()>1;
     }
     /** Also a file without its owner's write permission, which root could still write. */
     private static boolean readOnly(Path file)throws IOException {
         var posix=Files.getFileAttributeView(file,PosixFileAttributeView.class);
         return !Files.isWritable(file)||posix!=null&&!posix.readAttributes().permissions().contains(PosixFilePermission.OWNER_WRITE);
     }
-    /** The new file must be open to the same people: owner, group and permissions, or the access
-     *  list on Windows. Only what differs is set; whatever cannot be kept leaves the old file. */
-    private static void keepAccess(Path from,Path to)throws IOException {
-        var posixFrom=Files.getFileAttributeView(from,PosixFileAttributeView.class);
-        var posixTo=Files.getFileAttributeView(to,PosixFileAttributeView.class);
-        if(posixFrom!=null&&posixTo!=null) {
-            var wanted=posixFrom.readAttributes();var actual=posixTo.readAttributes();
-            if(!wanted.owner().equals(actual.owner()))posixTo.setOwner(wanted.owner());
-            if(!wanted.group().equals(actual.group()))posixTo.setGroup(wanted.group());
-            if(!wanted.permissions().equals(actual.permissions()))posixTo.setPermissions(wanted.permissions());
-            var kept=posixTo.readAttributes();
-            if(!wanted.owner().equals(kept.owner())||!wanted.group().equals(kept.group())||!wanted.permissions().equals(kept.permissions()))throw new SettingsException("its permissions could not be kept");
-            return;
+    private static boolean sameAccess(Path one,Path other)throws IOException {
+        var posixOne=Files.getFileAttributeView(one,PosixFileAttributeView.class);
+        var posixOther=Files.getFileAttributeView(other,PosixFileAttributeView.class);
+        if(posixOne!=null&&posixOther!=null) {
+            var a=posixOne.readAttributes();var b=posixOther.readAttributes();
+            return a.owner().equals(b.owner())&&a.group().equals(b.group())&&a.permissions().equals(b.permissions());
         }
-        var aclFrom=Files.getFileAttributeView(from,AclFileAttributeView.class);
-        var aclTo=Files.getFileAttributeView(to,AclFileAttributeView.class);
-        if(aclFrom==null||aclTo==null)return;
-        if(!aclFrom.getOwner().equals(aclTo.getOwner()))aclTo.setOwner(aclFrom.getOwner());
-        if(!aclFrom.getAcl().equals(aclTo.getAcl()))aclTo.setAcl(aclFrom.getAcl());
-        if(!aclFrom.getOwner().equals(aclTo.getOwner())||!aclFrom.getAcl().equals(aclTo.getAcl()))throw new SettingsException("its permissions could not be kept");
+        var aclOne=Files.getFileAttributeView(one,AclFileAttributeView.class);
+        var aclOther=Files.getFileAttributeView(other,AclFileAttributeView.class);
+        return aclOne==null||aclOther==null||aclOne.getOwner().equals(aclOther.getOwner())&&aclOne.getAcl().equals(aclOther.getAcl());
     }
     private YamlSettingsCodec.Document<T> reportInitial(YamlSettingsCodec.Document<T> document) {
         ReloadFeedback.normalizationLines(document.normalizations()).forEach(report);

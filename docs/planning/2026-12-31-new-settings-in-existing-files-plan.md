@@ -45,7 +45,8 @@ file that loaded, at every server start (a player's own server file in singlepla
 
 1. `SettingsSchema.SERVER_ADDED_IN`: path to the version that added it (the five above). A test
    freezes the 0.16.0 list, so a new server key without an entry fails the build.
-2. Candidates: entries newer than the file's marker, for this platform, not set in the file, and
+2. A file whose marker is current is done. Otherwise the candidates: entries newer than the highest
+   marker in the file, for this platform, not set in the file, and
    whose name does not already appear in a comment (`# name:`; a test keeps these names unique).
 3. The text is the template's own block, so there is one source. Every line shows the default (two
    template lines showed the other value until now). A setting that is live in the template gets a
@@ -53,19 +54,22 @@ file that loaded, at every server start (a player's own server file in singlepla
 4. It goes directly under its group's line, at the file's own indentation. A group that is missing
    or written on one line takes nothing; the console names the setting.
 5. The marker goes above the first setting: `# Keep this line. Updates add new settings to this file
-   as comments; those up to 0.26 are listed already, so any you delete stay deleted.` The templates
-   carry it. Nothing to add means no write, also when the marker is old or missing.
+   as comments; those of versions up to 0.26 are listed already, so any you delete stay deleted.` The templates
+   carry it. It is written also when there is nothing else to add, so each setting is offered once.
 6. Checked before writing: the result sets exactly the same paths and values, and each added line
    loads and sets its name with its `#` deleted, alone and with all the others.
-7. Written like a save: forced temporary, hash re-check, atomic replace. Owner, group and permissions
-   (on Windows the owner and access list) are compared, set where they differ and read back. A link,
-   a read-only file, a file without its owner's write permission (root could still write it) or one
-   whose access cannot be kept is left alone. No backup: no line of the operator's is touched.
+7. Written like a save: forced temporary, hash re-check, atomic replace. The temporary starts as a
+   copy of the file with its attributes, which brings the owner, permissions, access lists and
+   extended attributes; owner, group and permissions (on Windows the owner and access list) are then
+   compared. A symbolic link, a file with a second hard link, a read-only file, one without its
+   owner's write permission (root could still write it) or one whose access was not kept is left
+   alone. No backup: no line of the operator's is touched.
 8. Console, INFO. Added: `Added 2 new settings to lss-server-config.yaml as comments: <names>. Nothing
-   changes until you edit one.` Left alone, once per run: `lss-server-config.yaml does not mention 2
-   new settings: <names>. Not added, because <reason>. They keep their defaults; to stop this
-   message, add this line to the file: <marker>`. A setting that is skipped while others are added is
-   named in that start only, because the marker moves on.
+   changes until you edit one.` Not added: `lss-server-config.yaml does not mention 2 new settings:
+   <names>. Not added, because <reason>. They keep their defaults.` That is said once, because the
+   marker moves on; for a file that cannot be written it returns at every start (once per run) and
+   ends with the marker line to add. Only the marker was missing: `lss-server-config.yaml has every
+   setting that updates added. Noted that in the file.`
 
 The client is left out: every client setting is in the in-game menu, and new client keys live in the
 experimental file, so the main client file has had no new key since 0.18. Reload still only reads.
@@ -87,7 +91,8 @@ file; only a server start writes.
 
 - The Modrinth test server's file (created by 0.18.0) and the 0.16.0 templates, on Linux and on
   Windows (NTFS, Java 21): five settings added, values equal, second start silent, both systems write
-  the same bytes; a Windows file with its own access list and CRLF kept both.
+  the same bytes; a Windows file with its own access list and CRLF kept both, a Windows read-only
+  file was left alone, and a Linux file kept its POSIX access list.
 - The resulting files load on 0.16.0, 0.18.0, 0.20.0, 0.21.0, 0.24.0 and 0.25.0. With `map_markers`
   uncommented those versions refuse the file, as the line says.
 - To do on the gated jars: a Fabric and a Paper server start on an old file.
@@ -119,3 +124,23 @@ Nothing changes until you edit one.`
 | B4 | Cut the missing-group append | Folded (A1) |
 | B5 | Fold the three key registries into one table | Not now: a refactor without effect on operators |
 | B6 | Limit the comment check to the group | Kept file-wide, with a test that keeps the names unique |
+
+### Implementation review (two reviewers, on `d2dc82bbe`)
+
+The correctness reviewer ran about 16,400 altered template files that load: no value changed,
+nothing threw, no added line failed when uncommented.
+
+| # | Finding | Disposition |
+| --- | --- | --- |
+| C1 | Major: a Linux file with an access list lost it, and its group could gain access (the mode shows the mask) | Fixed: the temporary is a copy with attributes; checked with a real access list on Linux and Windows |
+| C2 | The marker is not recognised after a byte order mark | Fixed, with a second start in the test |
+| C3 | With two markers only the first counts | Fixed: the highest counts |
+| C4 | A line deleted from a 0.26.0 file comes back once | Fixed: the marker is written also when it is the only thing missing |
+| C5 | A second hard link keeps the old content | Fixed: such a file counts as a link |
+| C6 | Promises without a test: the check before writing, attributes, the console lines | Tests added. Owner changes and the Windows branch need another account or system: checked by hand (§7) |
+| D1 | `hide_permission_holders`: never set is a state of its own (holders get a chat line until it is set), and the added block did not say so | The block says it; troubleshooting too |
+| D2 | README rows named the old, non-default commented values | Fixed |
+| D3 | README paragraph and marker wording | Fixed |
+| D4 | Traps for the next setting: new group, patch versions, explanation above a commented line, unique last name | Patch versions count now; the others are in decision 0014 with tests; `CLAUDE.md` points there |
+| D5 | No documented way to opt out for restored files | `up to 999.0` documented |
+| D6 | A VSS jar that adopts an `lss-` file is untested | Test added |

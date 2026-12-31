@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.attribute.UserDefinedFileAttributeView;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -112,6 +113,8 @@ class NewSettingsListingTest {
             var schema = SettingsSchema.server(paper);
             String all = template(paper, "lss");
             for (String path : ALL) {
+                // Only what follows a commented line is taken along with it.
+                assertFalse(all.matches("(?s).*\n  #[^\n]*\n  #" + leaf(path) + ":.*"), "the explanation goes below the commented line: " + path);
                 String line = all.lines().filter(l -> l.matches("  #?" + leaf(path) + ":.*")).findFirst().orElseThrow();
                 if (line.startsWith("  #")) all = switchOn(all, path);
             }
@@ -128,9 +131,12 @@ class NewSettingsListingTest {
                 assertEquals(1, template.split(java.util.regex.Pattern.quote(NewSettingsListing.marker()), -1).length - 1,
                         "the template's marker names the newest version (paper=" + paper + ", " + brand + ")");
                 assertNull(list(paper, brand, template).bytes());
-                // Also without the marker: every setting is there.
-                var bare = list(paper, brand, template.replace(NewSettingsListing.marker() + "\n", ""));
-                assertNull(bare.bytes()); assertEquals(List.of(), bare.notAdded());
+                // A file from before the marker that has every setting gets only the marker, so
+                // that a line its operator deletes later stays deleted.
+                String bare = template.replace(NewSettingsListing.marker() + "\n", "");
+                var result = list(paper, brand, bare);
+                assertEquals(List.of(), result.added()); assertEquals(List.of(), result.notAdded());
+                assertEquals(List.of(NewSettingsListing.marker()), assertOnlyCommentLinesAdded(bare, text(result)));
             }
     }
 
@@ -183,8 +189,13 @@ class NewSettingsListingTest {
         assertEquals(Set.of("generation.outside_world_border", "far_players.map_markers"), Set.copyOf(result.added()));
         assertTrue(text(result).startsWith(NewSettingsListing.marker() + "\nconfig_version: 1\n"), text(result));
         assertFalse(text(result).contains("up to 0.23"));
-        assertNull(list(false, "lss", old.replace("0.23", "1.4")).bytes(), "a newer version's marker offers nothing");
-        assertEquals(3, list(false, "lss", old.replace("0.23", "99999999999.1")).added().size(), "nonsense counts as no marker");
+        for (String newer : List.of("0.26.1", "0.27", "1.0", "999.0"))
+            assertNull(list(false, "lss", old.replace("0.23", newer)).bytes(), "the marker of a newer version offers nothing: " + newer);
+        assertEquals(2, list(false, "lss", old.replace("0.23", "0.23.4")).added().size());
+        String garbled = text(list(false, "lss", old.replace("0.23", "99999999999.1")));
+        assertTrue(garbled.startsWith(NewSettingsListing.marker() + "\n") && garbled.contains("#hide_permission_holders"), "nonsense counts as no marker");
+        // Someone followed the console's advice below an older marker: the newer one counts.
+        assertNull(list(false, "lss", old + NewSettingsListing.marker() + "\n").bytes());
     }
 
     @Test void aTrimmedFileGetsOnlyWhatFitsAGroupItHas() {
@@ -198,8 +209,10 @@ class NewSettingsListingTest {
         assertFalse(now.contains("send_spectators"), "only settings that updates added");
         assertTrue(now.contains("\nfar_players:\n    # Hide every player"), "the file's own indentation: " + now);
         assertTrue(now.endsWith("    mode: \"off\"   # mine\n"), "the operator's line is untouched");
+        assertNull(list(true, "lss", now).bytes(), "named once, not at every start");
         var none = list(true, "lss", "config_version: 1\n");
-        assertNull(none.bytes()); assertEquals(Set.copyOf(ALL), Set.copyOf(none.notAdded()));
+        assertEquals(Set.copyOf(ALL), Set.copyOf(none.notAdded()));
+        assertEquals(NewSettingsListing.marker() + "\nconfig_version: 1\n", text(none));
     }
 
     @Test void theFilesOwnLineEndingsAndFirstAndLastBytesStay() {
@@ -213,6 +226,7 @@ class NewSettingsListingTest {
         String bom = text(list(false, "lss", "\uFEFFconfig_version: 1\nfar_players:\n  excluded_players: [\"\uD83D\uDE00\"]\n  mode: \"on\"\nservice:\n  enabled: true\n"));
         assertTrue(bom.startsWith("\uFEFF" + NewSettingsListing.marker() + "\nconfig_version"), bom);
         assertEquals(1, bom.split("\uFEFF", -1).length - 1);
+        assertNull(list(false, "lss", bom.replaceAll("(?m)^  #show_permission_refusal:.*\n(  #   .*\n)*", "")).bytes(), "the marker counts after a byte order mark");
         assertTrue(bom.contains("\nfar_players:\n  # Hide every player") && bom.contains("\nservice:\n  #show_permission_refusal"), bom);
         // Everything indented, and the version not first.
         String indented = text(list(false, "lss", "  service:\n      enabled: true\n  config_version: 1\n"));
@@ -225,8 +239,16 @@ class NewSettingsListingTest {
         assertEquals(List.of("privacy.request_no_map_ingestion"), some.added());
         assertTrue(text(some).contains("\nfar_players: {mode: \"on\"}\n"));
         var none = list(false, "lss", "{config_version: 1, far_players: {mode: \"on\"}}\n");
-        assertNull(none.bytes());
         assertEquals(Set.copyOf(ALL), Set.copyOf(none.notAdded()));
+        assertEquals(NewSettingsListing.marker() + "\n{config_version: 1, far_players: {mode: \"on\"}}\n", text(none));
+    }
+
+    /** Only carriage returns: the text has no line to add below, and the check before writing sees it. */
+    @Test void aFileTheTextCannotFollowIsNotWritten() {
+        var result = list(false, "lss", "config_version: 1\rfar_players:\r  mode: \"on\"\r");
+        assertNull(result.bytes());
+        assertEquals(Set.copyOf(ALL), Set.copyOf(result.notAdded()));
+        assertEquals("the file is laid out in an unusual way", result.reason());
     }
 
     /** The mod itself re-emits a file on a save (the settings tool does): the lines keep their place. */
@@ -239,6 +261,18 @@ class NewSettingsListingTest {
                 assertEquals(Set.of(path), parse(paper, switchOn(saved, path)).declaredPaths(ALL), path);
             assertNull(list(paper, "lss", saved).bytes());
         }
+    }
+
+    /** The Voxy Server Side jar adopts the file of the other build, under its own name. */
+    @Test void anAdoptedFileOfTheOtherBuildIsOfferedToo() throws Exception {
+        Files.writeString(file(), old());
+        var log = new ArrayList<String>();
+        var document = new SettingsStore<>(directory, "vss", SettingsSchema.server(false), log::add).offeringNewSettings().initialize();
+        assertArrayEquals(Files.readAllBytes(file()), document.bytes());
+        assertTrue(log.getFirst().startsWith("Added 5 new settings to lss-server-config.yaml"), log.toString());
+        assertFalse(Files.exists(directory.resolve("vss-server-config.yaml")));
+        log.clear(); store(log).initialize();
+        assertEquals(List.of(), log, "and back");
     }
 
     // ---- the file itself ----
@@ -299,7 +333,7 @@ class NewSettingsListingTest {
         assertTrue(ALL.stream().allMatch(log.getFirst()::contains));
         assertTrue(log.getFirst().endsWith("add this line to the file: " + NewSettingsListing.marker()), log.toString());
         try (var files = Files.list(directory)) { assertEquals(1, files.count()); }
-        // Following that advice.
+        // Following that advice:
         Files.writeString(file(), NewSettingsListing.marker() + "\n" + old); log.clear();
         store(log).initialize();
         assertEquals(List.of(), log); assertEquals(NewSettingsListing.marker() + "\n" + old, Files.readString(file()));
@@ -313,7 +347,7 @@ class NewSettingsListingTest {
         var log = new ArrayList<String>();
         store(log).initialize();
         assertEquals(old(), Files.readString(file()));
-        assertTrue(log.getFirst().contains("it is read-only"), log.toString());
+        assertTrue(log.getFirst().contains("the file is read-only"), log.toString());
     }
 
     @Test void aFileWithAMistakeIsNeverTouched() throws Exception {
@@ -330,7 +364,7 @@ class NewSettingsListingTest {
         var log = new ArrayList<String>();
         new SettingsStore<>(directory, "lss", SettingsSchema.server(false), log::add, editor).offeringNewSettings().initialize();
         assertEquals(edited, Files.readString(file()));
-        assertTrue(log.getFirst().contains("it changed while the server was starting"), log.toString());
+        assertTrue(log.getFirst().contains("the file changed while the server was starting"), log.toString());
     }
 
     @Test void aLinkIsNotReplacedByAFile() throws Exception {
@@ -341,7 +375,47 @@ class NewSettingsListingTest {
         var log = new ArrayList<String>();
         store(log).initialize();
         assertTrue(Files.isSymbolicLink(file())); assertEquals(old(), Files.readString(shared));
-        assertTrue(log.getFirst().contains("it is a link to another file"), log.toString());
+        assertTrue(log.getFirst().contains("the file is a link"), log.toString());
+    }
+
+    @Test void aFileWithASecondNameIsNotSeparatedFromIt() throws Exception {
+        Assumptions.assumeTrue(directory.getFileSystem().supportedFileAttributeViews().contains("unix"));
+        Files.writeString(file(), old());
+        try { Files.createLink(directory.resolve("the-same.yaml"), file()); }
+        catch (IOException | UnsupportedOperationException e) { Assumptions.abort("no hard links here"); }
+        var log = new ArrayList<String>();
+        store(log).initialize();
+        assertEquals(old(), Files.readString(file()));
+        assertTrue(log.getFirst().contains("the file is a link"), log.toString());
+    }
+
+    /** What the file carries besides its mode, such as an access list for one more account, is an
+     *  extended attribute on Linux: a new file with the same mode would lose it. */
+    @Test void theFileKeepsItsExtendedAttributes() throws Exception {
+        Files.writeString(file(), old());
+        var view = Files.getFileAttributeView(file(), UserDefinedFileAttributeView.class);
+        Assumptions.assumeTrue(view != null);
+        try { view.write("lss", java.nio.ByteBuffer.wrap(bytes("kept"))); }
+        catch (IOException | UnsupportedOperationException e) { Assumptions.abort("no extended attributes here"); }
+        store(new ArrayList<>()).initialize();
+        assertTrue(Files.readString(file()).contains(NewSettingsListing.marker()));
+        assertEquals(List.of("lss"), Files.getFileAttributeView(file(), UserDefinedFileAttributeView.class).list());
+    }
+
+    @Test void theConsoleSaysOnceWhatTheFileCouldNotTake() throws Exception {
+        Files.writeString(file(), "config_version: 1\nfar_players:\n  mode: \"off\"\n");
+        var log = new ArrayList<String>();
+        store(log).initialize();
+        assertEquals(List.of("Added 2 new settings to lss-server-config.yaml as comments: far_players.hide_permission_holders, "
+                        + "far_players.map_markers. Nothing changes until you edit one.",
+                "lss-server-config.yaml does not mention 3 new settings: privacy.request_no_map_ingestion, "
+                        + "service.show_permission_refusal, generation.outside_world_border. Not added, because their group is not in "
+                        + "the file or is written on one line. They keep their defaults."), log);
+        log.clear(); store(log).initialize();
+        assertEquals(List.of(), log);
+        Files.writeString(file(), template(false, "lss").replace(NewSettingsListing.marker() + "\n", ""));
+        store(log).initialize();
+        assertEquals(List.of("lss-server-config.yaml has every setting that updates added. Noted that in the file."), log);
     }
 
     /** The settings tool, the client and everything else that opens a store only read. */

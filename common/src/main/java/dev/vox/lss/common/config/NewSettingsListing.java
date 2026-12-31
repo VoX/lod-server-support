@@ -25,7 +25,7 @@ import org.snakeyaml.engine.v2.nodes.ScalarNode;
  */
 final class NewSettingsListing {
     /** {@code bytes} is null when there is nothing to write. {@code notAdded}: settings the file
-     *  does not mention and could not take, and {@code reason}, why. */
+     *  does not mention and cannot take, and {@code reason}, why. */
     record Result(byte[] bytes, List<String> added, List<String> notAdded, String reason) {
         Result { added = List.copyOf(added); notAdded = List.copyOf(notAdded); }
         static final Result NOTHING = new Result(null, List.of(), List.of(), "");
@@ -35,37 +35,41 @@ final class NewSettingsListing {
     private record Line(String text, String path) {}
     private record Insertion(int offset, String indent, List<Line> lines) {}
 
-    /** The marker's version is the newest one whose settings the file was offered: a line the
-     *  operator deleted stays deleted. */
+    /** The marker's version is the newest one whose settings the file was offered. Each setting is
+     *  offered once: a line the operator deleted stays deleted. */
     private static final Pattern MARKER = Pattern.compile(
-            "(?m)^([ \\t]*)#[^\\r\\n]*\\bUpdates add new settings to this file\\b[^\\r\\n]*?\\bup to (\\d+\\.\\d+)\\b[^\\r\\n]*");
+            "(?m)^(\uFEFF?[ \\t]*)#[^\\r\\n]*\\bUpdates add new settings to this file\\b[^\\r\\n]*?\\bup to (\\d+(?:\\.\\d+){1,2})\\b[^\\r\\n]*");
     static final String NO_GROUP = "their group is not in the file or is written on one line";
     private static final String UNUSUAL = "the file is laid out in an unusual way";
 
     private NewSettingsListing() {}
 
+    private static String newest() {
+        return SettingsSchema.SERVER_ADDED_IN.values().stream()
+                .max(Comparator.comparingLong(NewSettingsListing::order)).orElseThrow();
+    }
     static String marker() {
-        String newest = SettingsSchema.SERVER_ADDED_IN.values().stream()
-                .max(Comparator.comparingInt(NewSettingsListing::order)).orElseThrow();
-        return "# Keep this line. Updates add new settings to this file as comments; those up to " + newest
+        return "# Keep this line. Updates add new settings to this file as comments; those of versions up to " + newest()
                 + " are listed already, so any you delete stay deleted.";
     }
-    /** 0.26 as 26. A marker someone edited into nonsense counts as no marker. */
-    private static int order(String version) {
+    /** Versions as numbers that sort: 0.26, 0.26.1, 1.0. A marker someone edited into nonsense
+     *  counts as no marker. */
+    private static long order(String version) {
+        long order = 0;
+        String[] parts = version.split("\\.");
         try {
-            int dot = version.indexOf('.');
-            return Math.addExact(Math.multiplyExact(Integer.parseInt(version.substring(0, dot)), 10_000),
-                    Integer.parseInt(version.substring(dot + 1)));
-        } catch (ArithmeticException | NumberFormatException edited) { return 0; }
+            for (int i = 0; i < 3; i++) order = order * 100_000 + Math.min(99_999, i < parts.length ? Integer.parseInt(parts[i]) : 0);
+        } catch (NumberFormatException edited) { return 0; }
+        return order;
     }
 
     /** {@code bytes} must be a server file that loads. */
     static Result of(YamlSettingsCodec<?> codec, SettingsSchema<?> schema, byte[] bytes) {
         String text = YamlSettingsCodec.utf8(bytes);
+        var markers = MARKER.matcher(text).results().toList();
+        long offered = markers.stream().mapToLong(marker -> order(marker.group(2))).max().orElse(0);
+        if (offered >= order(newest())) return Result.NOTHING;
         Map<String, Object> tree = YamlSettingsCodec.readTree(bytes);
-        Matcher marker = MARKER.matcher(text);
-        boolean marked = marker.find();
-        int offered = marked ? order(marker.group(2)) : 0;
 
         // By group, the settings the file neither sets nor mentions.
         var missing = new LinkedHashMap<String, List<String>>();
@@ -74,7 +78,6 @@ final class NewSettingsListing {
                     || SettingsSchema.lookup(tree, path) != null || mentioned(text, path)) return;
             missing.computeIfAbsent(path.substring(0, path.lastIndexOf('.')), group -> new ArrayList<>()).add(path);
         });
-        if (missing.isEmpty()) return Result.NOTHING;
 
         var root = (MappingNode) YamlSettingsCodec.composeForProblems(bytes);
         String template = new String(codec.defaults(), StandardCharsets.UTF_8);
@@ -87,14 +90,14 @@ final class NewSettingsListing {
             insertions.add(place);
             added.addAll(paths);
         });
-        if (added.isEmpty()) return new Result(null, List.of(), notAdded, NO_GROUP);
-        if (!marked) insertions.add(new Insertion(startOfLine(text, start(text, firstKey(root))), indentOf(root),
+        if (markers.isEmpty()) insertions.add(new Insertion(startOfLine(text, start(text, firstKey(root))),
+                root.getFlowStyle() == FlowStyle.BLOCK ? indentOf(root) : "",
                 List.of(new Line(marker(), null))));
         // The last place in the file first, so the earlier offsets stay valid.
         insertions.sort(Comparator.comparingInt(Insertion::offset).reversed());
 
         String result = apply(text, insertions, List.of());
-        if (marked) result = MARKER.matcher(result).replaceFirst("$1" + Matcher.quoteReplacement(marker()));
+        if (!markers.isEmpty()) result = MARKER.matcher(result).replaceFirst("$1" + Matcher.quoteReplacement(marker()));
         byte[] output = result.getBytes(StandardCharsets.UTF_8);
         if (!works(codec, tree, text, insertions, added, output)) {
             var all = new ArrayList<>(added);
@@ -127,7 +130,7 @@ final class NewSettingsListing {
     /** Whether a comment names the setting already, whoever wrote it. The last part of the name is
      *  enough (a test keeps these unique): at worst a setting is not offered. */
     private static boolean mentioned(String text, String path) {
-        return Pattern.compile("(?m)^[ \\t]*#[# \\t]*" + Pattern.quote(leaf(path)) + "[ \\t]*:").matcher(text).find();
+        return Pattern.compile("(?m)^\uFEFF?[ \\t]*#[# \\t]*" + Pattern.quote(leaf(path)) + "[ \\t]*:").matcher(text).find();
     }
 
     /** Right below the group's own line: a comment above a key keeps its place when a tool rewrites

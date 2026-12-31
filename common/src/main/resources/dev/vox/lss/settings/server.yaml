@@ -2,7 +2,7 @@
 # Edit this file, then run /lsslod reload. Settings marked [restart] wait for restart.
 # Reload changes policy for new work; existing jobs/reads drain and cache trimming can lag.
 # Distances are radii. 1 chunk = 16 blocks; 1 MiB = 1,048,576 bytes.
-# Keep this line. Updates add new settings to this file as comments; those up to 0.26 are listed already, so any you delete stay deleted.
+# Keep this line. Updates add new settings to this file as comments; those of versions up to 0.26 are listed already, so any you delete stay deleted.
 config_version: 1 # Local settings schema version, independent of the network protocol.
 
 # Serves distant terrain to compatible clients beyond vanilla's view distance.
@@ -201,5 +201,6 @@ far_players:
   # permission, in every mode (the behaviour before 0.21.0). A grant of every
   # permission ("*") includes it, so this can hide all your admins. Off: the
   # permission hides nobody by itself; players choose with Share My Position
-  # (in mode "required", only holders can).
+  # (in mode "required", only holders can). A server that never set this tells each
+  # holder so in chat; setting it, to true or false, stops that.
   hide_permission_holders: false # Hide every player who holds the far-player hide permission.

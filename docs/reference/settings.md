@@ -26,10 +26,11 @@ Invalid authoritative YAML never falls back to JSON. Reload does not write files
 A server start adds settings that updates brought (since 0.16.0) to an existing server
 file as comments, each with its explanation and default value, under its group. Nothing
 the file sets changes, and older versions still load it. The line that starts with
-`# Keep this line.` records which versions' settings the file was offered: a line you
-delete is not added again, and deleting that line offers the missing ones once more. A
-read-only or linked file, and a group that is missing or written on one line, are left
-alone; the console names the settings instead. The client file is never changed this way.
+`# Keep this line.` records which versions' settings the file was offered: each is offered
+once, a line you delete is not added again, and deleting that line offers the missing ones
+once more (`up to 999.0` in it offers nothing, for a file that a tool restores). A read-only or linked file, and a group that is missing or written on one line,
+are left alone; the console names the settings instead. The client file is never changed
+this way.
 
 Experimental client keys (`lod.source`, `lod.dh.*`, `lod.voxy_border_fill`,
 `integrations.map_ingestion.nether_store_mib`, `far_players.extend_far_plane`,
@@ -155,7 +156,7 @@ The generated document includes feature explanations, resource costs and zero me
 # Edit this file, then run /lsslod reload. Settings marked [restart] wait for restart.
 # Reload changes policy for new work; existing jobs/reads drain and cache trimming can lag.
 # Distances are radii. 1 chunk = 16 blocks; 1 MiB = 1,048,576 bytes.
-# Keep this line. Updates add new settings to this file as comments; those up to 0.26 are listed already, so any you delete stay deleted.
+# Keep this line. Updates add new settings to this file as comments; those of versions up to 0.26 are listed already, so any you delete stay deleted.
 config_version: 1 # Local settings schema version, independent of the network protocol.
 
 # Serves distant terrain to compatible clients beyond vanilla's view distance.
@@ -354,7 +355,8 @@ far_players:
   # permission, in every mode (the behaviour before 0.21.0). A grant of every
   # permission ("*") includes it, so this can hide all your admins. Off: the
   # permission hides nobody by itself; players choose with Share My Position
-  # (in mode "required", only holders can).
+  # (in mode "required", only holders can). A server that never set this tells each
+  # holder so in chat; setting it, to true or false, stops that.
   hide_permission_holders: false # Hide every player who holds the far-player hide permission.
 ```
 
@@ -420,7 +422,7 @@ The generated document includes feature explanations, resource costs and zero me
 # Edit this file, then run /lsslod reload. Settings marked [restart] wait for restart.
 # Reload changes policy for new work; existing jobs/reads drain and cache trimming can lag.
 # Distances are radii. 1 chunk = 16 blocks; 1 MiB = 1,048,576 bytes.
-# Keep this line. Updates add new settings to this file as comments; those up to 0.26 are listed already, so any you delete stay deleted.
+# Keep this line. Updates add new settings to this file as comments; those of versions up to 0.26 are listed already, so any you delete stay deleted.
 config_version: 1 # Local settings schema version, independent of the network protocol.
 
 # Serves distant terrain to compatible clients beyond vanilla's view distance.
@@ -612,7 +614,8 @@ far_players:
   # permission, in every mode (the behaviour before 0.21.0). A grant of every
   # permission ("*") includes it, so this can hide all your admins. Off: the
   # permission hides nobody by itself; players choose with Share My Position
-  # (in mode "required", only holders can).
+  # (in mode "required", only holders can). A server that never set this tells each
+  # holder so in chat; setting it, to true or false, stops that.
   hide_permission_holders: false # Hide every player who holds the far-player hide permission.
 
 # Bukkit event hooks invalidate cached LODs after world edits. Adding frequent
