@@ -254,6 +254,8 @@ Migration transaction:
    new target or changed source aborts migration; reselect/retry at next startup.
    Where atomic create-only installation is unsupported, fail with an actionable
    error rather than truncate a target. Test Linux/WSL and Windows/DrvFS behavior.
+   (Amended 2026-12-29 by [decision 0013](../decisions/0013-settings-creation-without-hard-links.md):
+   drives without hard links, such as exFAT, fall back to a no-replace move, #559.)
 5. Record the source, target, normalized paths and ignored-key count in local logs.
    Do not log identifying lists/aliases or echo arbitrary unknown JSON key names.
    Once YAML exists, JSON is ignored forever unless the operator deliberately
