@@ -48,7 +48,7 @@ public class YamlServerConfig extends ServerConfigBase implements AutoCloseable 
         var old = context;
         if (old != null && old.reload() != null) old.reload().close();
         if (directory == null) return;
-        var store = new SettingsStore<>(directory, Brand.lowerShortName(), SettingsSchema.server(paperPlatform), report);
+        var store = new SettingsStore<>(directory, Brand.lowerShortName(), SettingsSchema.server(paperPlatform), report).offeringNewSettings();
         try {
             var handle = new SettingsHandle<>(store);
             context = new Context(handle, new SettingsReload<>(handle), null, store.path(), java.util.List.of());

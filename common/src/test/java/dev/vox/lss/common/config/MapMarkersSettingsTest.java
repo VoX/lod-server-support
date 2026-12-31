@@ -55,7 +55,7 @@ class MapMarkersSettingsTest {
             String template = new String(codec.defaults(), StandardCharsets.UTF_8);
             assertEquals(1, template.split(COMMENTED, -1).length - 1,
                     "one commented line, indented like its neighbours, no space after the #");
-            assertTrue(template.contains("versions 0.25 and older refuse this line, so take the line out\n  #   again"),
+            assertTrue(template.contains("Versions 0.25 and\n  #   older do not know this setting, so take the line out again before going back."),
                     "the downgrade sentence");
             String edited = template.replace(COMMENTED, "\n  map_markers: \"all\" ");
             assertEquals("all", codec.parse(bytes(edited)).configured().farPlayers().mapMarkers());
