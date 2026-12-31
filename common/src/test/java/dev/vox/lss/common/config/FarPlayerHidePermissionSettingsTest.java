@@ -16,7 +16,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * false on every platform (the hide permission hides nobody by itself), hot via
  * {@code /lsslod reload}, a legacy JSON name that never existed (a migrated file reads false),
  * {@code config_version} still 1, and the upgraded-file rule: a file without the key reads
- * false, is never rewritten at startup, and gains the key only when the setting is changed.
+ * false, and gains the key only when the setting is changed (a server start names it in a
+ * comment, #569).
  */
 class FarPlayerHidePermissionSettingsTest {
     private static final String PATH = "far_players.hide_permission_holders";
@@ -99,7 +100,7 @@ class FarPlayerHidePermissionSettingsTest {
             var store = new SettingsStore<>(target, "lss", SettingsSchema.server(paper));
             var document = store.initialize();
             assertFalse(document.configured().farPlayers().hidePermissionHolders());
-            assertArrayEquals(upgraded, Files.readAllBytes(file), "startup never rewrites the file");
+            assertArrayEquals(upgraded, Files.readAllBytes(file), "reading never rewrites the file");
 
             var other = store.saveDraft(document.hash(), Map.of("far_players.send_spectators", true));
             assertFalse(new String(Files.readAllBytes(file), StandardCharsets.UTF_8)
