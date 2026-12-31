@@ -204,6 +204,27 @@ Nothing blocking; code flow, catch order, callers and Java 21 confirmed.
 | I7 | Same: §2A called the Windows move "atomic"; FAT has no journal | Folded: wording |
 | I8 | Same: the D5 trailer ("Fix the file") when the move also fails | Kept as D5 (rare: folder unwritable, full or gone) |
 
+## 11c. Release-wide review fold (0.26.1, 2026-12-31)
+
+Three reviewers on everything since 0.26.0 (failure cases and lifecycle; ports and line drift; a
+decisions critic). No blocker, no major. Every finding was checked against the code.
+
+| # | Finding | Disposition |
+| --- | --- | --- |
+| R1 | Every settings path (fresh, migration, saves, sidecar, four server loaders, CLI) works without hard links; `createLink` exists only in `SettingsStore` | Confirmation |
+| R2 | First creation on a read-only or full drive fails in `writeTemp` with the raw OS message, before the new wording applies | Kept for 0.27.0: older behaviour, a broken drive; the fix is one wrapper in `createFresh`/`migrate` |
+| R3 | The private SQLite jar is extracted without a sync; a cut on FAT can leave a truncated jar that disables the store until deleted by hand | Kept for 0.27.0 (older behaviour, not settings): force before the move, re-extract on a hash mismatch |
+| R4 | The notice-caps file uses a fixed temp name and no sync | Kept for 0.27.0 (nit) |
+| R5 | The fix is byte-identical on 1.21.1, 26.4, 26.2 and 1.21.11; no line-adapted file creates settings another way; JDK 21 and 25 behave alike | Confirmation |
+| R6 | `docs/reference/settings.md` does not explain the new INFO line | Kept: the line explains itself |
+| R7 | The soak cannot run the changed code (both soak rigs already have settings files on drives with links) | Accepted: the 0.26.1 stable waits for the 72 h soak AND either the reporter's Windows exFAT confirmation or a Windows exFAT run; the release record says the soak did not run this code |
+| R8 | Merging #560 closed #559 before release | Fixed: #559 reopened; it closes at the stable release |
+| R9 | Release bullet should not say "hard links" | Folded: "exFAT and FAT32 drives" bullet |
+| R10 | A player whose settings never loaded had far-player sharing forced off; after the fix they get the template default (on) | Recorded: not a default change; the #559 release reply says it |
+| R11 | On Windows, the second of two instances starting together for the first time is switched off for that session ("appeared") instead of reading the winner's file; also on NTFS | Kept for 0.27.0 (older behaviour) |
+| R12 | A CI job on a vfat loop mount would keep a drive without hard links covered | Kept for 0.27.0 (about 1 h) |
+| R13 | Keep design A (no lock file, no filesystem detection); keep beta-first; no 1.21.11 beta (the reporter has a CI build of the same `common` code) | Agreed |
+
 ## 12. As built
 
 Prepared 2026-12-29 on `maint/559-settings-without-hard-links` (off `origin/main` 4b93be2e6, the
