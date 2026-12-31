@@ -44,8 +44,7 @@ public enum MapMarkersStatus {
     }
 
     /**
-     * @param lodSession receiving is on and something takes the terrain (the far-player feed
-     *                   rides the LOD session: no handshake is sent without it)
+     * @param lodSession this connection has an LOD session, see {@link #lodSession}
      * @param refused    the server's answer is disabled for a reason other than "this world is
      *                   off" (or a revocation with no reason given)
      * @param serverBits the connection's {@code SESSION_FLAG_FAR_PLAYER_*} bits
@@ -70,6 +69,16 @@ public enum MapMarkersStatus {
         if (minimapOn) return ON_MINIMAP;
         if ((serverBits & LSSConstants.SESSION_FLAG_FAR_PLAYER_WORLD_MAP) != 0) return WORLD_MAP_ONLY;
         return NOT_ON_SERVER;
+    }
+
+    /**
+     * Whether the connection has the LOD session the far-player feed rides on: the server
+     * answered it (turning reception off later keeps the session and its far players, so the
+     * markers stay; release review 0.26.0), or, before an answer, receiving is on and something
+     * (Voxy or Map Ingestion) takes the terrain, without which no handshake is sent.
+     */
+    public static boolean lodSession(boolean answered, boolean receiving, boolean hasConsumers) {
+        return answered || (receiving && hasConsumers);
     }
 
     /** Whether a session answer counts as refused for {@link #of}: answered, disabled, and the
