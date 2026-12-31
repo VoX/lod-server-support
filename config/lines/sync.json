@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "reference_commit": "46ecfa4366f031cc2ecda6517eb163cb90990a3d",
+  "reference_commit": "f2a78cb9ebd4c2f6fa2fe05d499f82f54d2d135e",
   "adapted": [
     ".github/line.env",
     "common/src/main/java/dev/vox/lss/common/wire/NativeSectionShape.java",
