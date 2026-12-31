@@ -41,9 +41,9 @@ class OutsideWorldBorderSettingsTest {
         for (boolean paper : new boolean[]{false, true}) {
             var codec = new YamlSettingsCodec<>(SettingsSchema.server(paper));
             String template = new String(codec.defaults(), StandardCharsets.UTF_8);
-            assertEquals(1, template.split("\n  #outside_world_border: true ", -1).length - 1,
+            assertEquals(1, template.split("\n  #outside_world_border: false ", -1).length - 1,
                     "one commented line, indented like its neighbours, no space after the #");
-            String edited = template.replace("\n  #outside_world_border: true ", "\n  outside_world_border: true ");
+            String edited = template.replace("\n  #outside_world_border: false ", "\n  outside_world_border: true ");
             assertTrue(codec.parse(bytes(edited)).configured().generation().outsideWorldBorder(),
                     "the line switches the rule off");
         }
@@ -56,7 +56,7 @@ class OutsideWorldBorderSettingsTest {
                 String template = new String(codec.defaults(), StandardCharsets.UTF_8);
                 assertFalse(template.matches("(?s).*(?m)^\\s*outside_world_border:.*"),
                         "an uncommented key would make 0.23 refuse the file (paper=" + paper + ", " + brand + ")");
-                assertTrue(template.contains("#outside_world_border: true"), "the commented line documents it");
+                assertTrue(template.contains("#outside_world_border: false"), "the commented line documents it");
                 var document = codec.parse(codec.defaults());
                 assertFalse(document.configured().generation().outsideWorldBorder());
                 assertEquals(java.util.Set.of(), document.declaredPaths(List.of(KEY)), "the template does not declare it");
@@ -66,7 +66,7 @@ class OutsideWorldBorderSettingsTest {
     @Test void theCommentedLineSitsAboveAKeySoARewrittenFileKeepsItsIndent() {
         for (boolean paper : new boolean[]{false, true}) {
             String template = new String(new YamlSettingsCodec<>(SettingsSchema.server(paper)).defaults(), StandardCharsets.UTF_8);
-            int commented = template.indexOf("\n  #outside_world_border: true ");
+            int commented = template.indexOf("\n  #outside_world_border: false ");
             int next = template.indexOf("\n  concurrency:");
             assertTrue(commented > 0 && next > commented, "above concurrency (paper=" + paper + ")");
             assertTrue(template.substring(commented, next).lines().skip(1).allMatch(line -> line.startsWith("  #")),

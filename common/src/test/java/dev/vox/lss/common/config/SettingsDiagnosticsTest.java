@@ -12,7 +12,8 @@ class SettingsDiagnosticsTest {
 
     @Test void serverStartupReportsAcceptedClampAndInactivePathsWithoutRewriting() throws Exception {
         Path file=directory.resolve("lss-server-config.yaml");
-        String yaml="config_version: 1\ngeneration:\n  concurrency:\n    global: 999\npaper:\n  update_events: []\n";
+        // The marker: this file was offered the settings of newer versions already (#569).
+        String yaml=NewSettingsListing.marker()+"\nconfig_version: 1\ngeneration:\n  concurrency:\n    global: 999\npaper:\n  update_events: []\n";
         Files.writeString(file,yaml);
         var notices=new ArrayList<String>();
         try(var config=new YamlServerConfig(directory,false,notices::add)) {

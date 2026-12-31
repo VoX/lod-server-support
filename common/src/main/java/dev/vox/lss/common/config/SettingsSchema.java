@@ -23,6 +23,23 @@ public final class SettingsSchema<T> {
             "generation.outside_world_border", "generateOutsideWorldBorder",
             "far_players.map_markers", "farPlayersMapMarkers");
 
+    /**
+     * Server keys added after 0.16.0, the first version with this file, and the version that
+     * added each: {@link NewSettingsListing} shows them to an operator whose file is older.
+     * A new server key needs an entry here (a test compares with the 0.16.0 list).
+     */
+    static final Map<String, String> SERVER_ADDED_IN = addedIn(
+            "privacy.request_no_map_ingestion", "0.19",
+            "far_players.hide_permission_holders", "0.21",
+            "service.show_permission_refusal", "0.23",
+            "generation.outside_world_border", "0.24",
+            "far_players.map_markers", "0.26");
+    private static Map<String, String> addedIn(String... pathThenVersion) {
+        var out = new LinkedHashMap<String, String>();
+        for (int i = 0; i < pathThenVersion.length; i += 2) out.put(pathThenVersion[i], pathThenVersion[i + 1]);
+        return Collections.unmodifiableMap(out);
+    }
+
     public enum Timing { H, S, R }
     public enum Platform { ALL, MOD, PAPER }
     public enum Kind { BOOLEAN, INTEGER, NUMBER, STRING, STRING_LIST, STRING_GROUPS, STRING_MAP, INTEGER_MAP }

@@ -31,10 +31,10 @@ class ShowPermissionRefusalSettingsTest {
         for (boolean paper : new boolean[]{false, true}) {
             var codec = new YamlSettingsCodec<>(SettingsSchema.server(paper));
             String template = new String(codec.defaults(), StandardCharsets.UTF_8);
-            assertEquals(1, template.split("\n  #show_permission_refusal: false ", -1).length - 1,
+            assertEquals(1, template.split("\n  #show_permission_refusal: true ", -1).length - 1,
                     "one commented line, indented like its neighbours, no space after the #");
-            assertTrue(template.contains("delete the \"#\" in front of the name"));
-            String edited = template.replace("\n  #show_permission_refusal: false ", "\n  show_permission_refusal: false ");
+            assertTrue(template.contains("delete the \"#\" in front of the name and edit the value"));
+            String edited = template.replace("\n  #show_permission_refusal: true ", "\n  show_permission_refusal: false ");
             assertFalse(codec.parse(bytes(edited)).configured().service().showPermissionRefusal(),
                     "the line switches the default off");
         }
@@ -47,7 +47,7 @@ class ShowPermissionRefusalSettingsTest {
                 String template = new String(codec.defaults(), StandardCharsets.UTF_8);
                 assertFalse(template.matches("(?s).*(?m)^\\s*show_permission_refusal:.*"),
                         "an uncommented key would make 0.22.0 refuse the file (paper=" + paper + ", " + brand + ")");
-                assertTrue(template.contains("#show_permission_refusal: false"), "the commented line documents it");
+                assertTrue(template.contains("#show_permission_refusal: true"), "the commented line documents it");
                 var document = codec.parse(codec.defaults());
                 assertTrue(document.configured().service().showPermissionRefusal());
                 assertEquals(java.util.Set.of(), document.declaredPaths(List.of("service.show_permission_refusal")),
@@ -60,7 +60,7 @@ class ShowPermissionRefusalSettingsTest {
         // precedes a key keeps that key's indent.
         for (boolean paper : new boolean[]{false, true}) {
             String template = new String(new YamlSettingsCodec<>(SettingsSchema.server(paper)).defaults(), StandardCharsets.UTF_8);
-            int commented = template.indexOf("\n  #show_permission_refusal: false ");
+            int commented = template.indexOf("\n  #show_permission_refusal: true ");
             int next = template.indexOf("\n  require_permission: ");
             assertTrue(commented > 0 && next > commented, "above require_permission (paper=" + paper + ")");
             assertTrue(template.substring(commented, next).lines().skip(1).allMatch(line -> line.startsWith("  #")),
@@ -82,12 +82,12 @@ class ShowPermissionRefusalSettingsTest {
             String migrated = java.nio.file.Files.readString(home.resolve("lss-server-config.yaml"));
             assertFalse(migrated.matches("(?s).*(?m)^\\s*show_permission_refusal:.*"),
                     "an uncommented key would make 0.22.0 refuse the migrated file (paper=" + paper + ")");
-            assertEquals(1, migrated.split("\n  #show_permission_refusal: false ", -1).length - 1,
+            assertEquals(1, migrated.split("\n  #show_permission_refusal: true ", -1).length - 1,
                     "the commented line survives the migration (paper=" + paper + "): "
                             + migrated.substring(0, Math.min(migrated.length(), 900)));
             // The template's instruction still gives a file that loads.
             var codec = new YamlSettingsCodec<>(SettingsSchema.server(paper));
-            assertFalse(codec.parse(bytes(migrated.replace("\n  #show_permission_refusal: false ",
+            assertFalse(codec.parse(bytes(migrated.replace("\n  #show_permission_refusal: true ",
                     "\n  show_permission_refusal: false "))).configured().service().showPermissionRefusal());
         }
     }
