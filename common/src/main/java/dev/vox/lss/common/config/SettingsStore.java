@@ -4,16 +4,22 @@ import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.*;
+import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import static java.nio.file.StandardOpenOption.*;
 
-/** Adopted-path IO. Reads never rewrite; creation and explicit draft saves are separate transactions. */
+/** Adopted-path IO. Reads never rewrite; creation and explicit draft saves are separate transactions.
+ *  A server start may add comment lines to an existing server file, never a value
+ *  ({@link #offeringNewSettings}, decision 0014). */
 public final class SettingsStore<T> {
     private static final Map<Path,Object> DIRECTORY_LOCKS=new ConcurrentHashMap<>();
+    private static final Set<String> ANNOUNCED=ConcurrentHashMap.newKeySet();
     private final Path directory;
     private final String prefix;
     private final SettingsSchema<T> schema;
@@ -23,6 +29,7 @@ public final class SettingsStore<T> {
     private Path selected;
     private Path legacySource;
     private boolean explicitPath;
+    private boolean offersNewSettings;
     private final Boundary boundary;
     private final Linker linker;
     /** Test fault/race injection runs after the verified temp exists, before final conflict checks. */
@@ -43,6 +50,12 @@ public final class SettingsStore<T> {
         var store=new SettingsStore<>(absolute.getParent(),absolute.getFileName().toString().startsWith("vss-")?"vss":"lss",schema);
         store.selected=absolute;store.explicitPath=true;
         return store;
+    }
+    /** For a server start: {@link #initialize} shows the operator of an existing file the
+     *  settings that updates added, as comments. Without this call it only reads the file. */
+    SettingsStore<T> offeringNewSettings() {
+        if(schema.isClient())throw new IllegalStateException("Client settings are in the in-game menu");
+        offersNewSettings=true;return this;
     }
     public SettingsSchema<T> schema(){return schema;}
     public YamlSettingsCodec<T> codec(){return codec;}
@@ -65,9 +78,8 @@ public final class SettingsStore<T> {
     private String currentHash()throws IOException {return YamlSettingsCodec.hash(readBounded(selected),readSidecar());}
     public YamlSettingsCodec.Document<T> initialize()throws IOException {
         synchronized(lock) {
-            if(selected!=null&&Files.exists(selected))return reportInitial(splitDevelopmentKeys(read()));
             if(selected==null)select();
-            if(Files.exists(selected))return reportInitial(splitDevelopmentKeys(read()));
+            if(Files.exists(selected))return listNewSettings(reportInitial(splitDevelopmentKeys(read())));
             Files.createDirectories(directory);
             if(legacySource!=null) migrate();else createFresh();
             return reportInitial(read());
@@ -84,9 +96,71 @@ public final class SettingsStore<T> {
             return document;
         }
     }
+    /** Best effort: the settings that were read stay in force whatever happens here. */
+    private YamlSettingsCodec.Document<T> listNewSettings(YamlSettingsCodec.Document<T> document) {
+        if(!offersNewSettings)return document;
+        String file=selected.getFileName().toString();
+        NewSettingsListing.Result listing;
+        try {listing=NewSettingsListing.of(codec,schema,document.bytes());}
+        catch(RuntimeException e){announce(file+" was not checked for new settings: "+reason(e));return document;}
+        var notAdded=listing.notAdded();String why=listing.reason();
+        if(listing.bytes()!=null) {
+            try {
+                document=publishListing(document,listing.bytes());
+                report.accept("Added "+settings(listing.added())+" to "+file+" as comments: "+String.join(", ",listing.added())+". Nothing changes until you edit one.");
+            } catch(IOException|RuntimeException e) {
+                var all=new ArrayList<>(listing.added());all.addAll(notAdded);
+                notAdded=all;why=e instanceof SettingsException?e.getMessage():"it could not be written: "+reason(e);
+            }
+        }
+        if(!notAdded.isEmpty())announce(file+" does not mention "+settings(notAdded)+": "+String.join(", ",notAdded)+". Not added, because "+why+". They keep their defaults; to stop this message, add this line to the file: "+NewSettingsListing.marker());
+        return document;
+    }
+    private static String settings(List<String> paths){return paths.size()==1?"1 new setting":paths.size()+" new settings";}
+    /** The file is read when the mod loads and again when the server starts: say it once. */
+    private void announce(String message){if(ANNOUNCED.add(selected+"\n"+message))report.accept(message);}
+    /** The same steps as a save. The new file must be the operator's in every other respect too. */
+    private YamlSettingsCodec.Document<T> publishListing(YamlSettingsCodec.Document<T> disk,byte[] output)throws IOException {
+        if(Files.isSymbolicLink(selected))throw new SettingsException("it is a link to another file");
+        if(readOnly(selected))throw new SettingsException("it is read-only");
+        Path temp=writeTemp(output);
+        try {
+            keepAccess(selected,temp);
+            var result=codec.parse(readBounded(temp));boundary.beforePublish(temp,selected);
+            if(!Files.exists(selected)||!currentHash().equals(disk.hash()))throw new SettingsException("it changed while the server was starting");
+            move(temp,selected);forceDirectory();
+            return result;
+        }finally{Files.deleteIfExists(temp);}
+    }
+    /** Also a file without its owner's write permission, which root could still write. */
+    private static boolean readOnly(Path file)throws IOException {
+        var posix=Files.getFileAttributeView(file,PosixFileAttributeView.class);
+        return !Files.isWritable(file)||posix!=null&&!posix.readAttributes().permissions().contains(PosixFilePermission.OWNER_WRITE);
+    }
+    /** The new file must be open to the same people: owner, group and permissions, or the access
+     *  list on Windows. Only what differs is set; whatever cannot be kept leaves the old file. */
+    private static void keepAccess(Path from,Path to)throws IOException {
+        var posixFrom=Files.getFileAttributeView(from,PosixFileAttributeView.class);
+        var posixTo=Files.getFileAttributeView(to,PosixFileAttributeView.class);
+        if(posixFrom!=null&&posixTo!=null) {
+            var wanted=posixFrom.readAttributes();var actual=posixTo.readAttributes();
+            if(!wanted.owner().equals(actual.owner()))posixTo.setOwner(wanted.owner());
+            if(!wanted.group().equals(actual.group()))posixTo.setGroup(wanted.group());
+            if(!wanted.permissions().equals(actual.permissions()))posixTo.setPermissions(wanted.permissions());
+            var kept=posixTo.readAttributes();
+            if(!wanted.owner().equals(kept.owner())||!wanted.group().equals(kept.group())||!wanted.permissions().equals(kept.permissions()))throw new SettingsException("its permissions could not be kept");
+            return;
+        }
+        var aclFrom=Files.getFileAttributeView(from,AclFileAttributeView.class);
+        var aclTo=Files.getFileAttributeView(to,AclFileAttributeView.class);
+        if(aclFrom==null||aclTo==null)return;
+        if(!aclFrom.getOwner().equals(aclTo.getOwner()))aclTo.setOwner(aclFrom.getOwner());
+        if(!aclFrom.getAcl().equals(aclTo.getAcl()))aclTo.setAcl(aclFrom.getAcl());
+        if(!aclFrom.getOwner().equals(aclTo.getOwner())||!aclFrom.getAcl().equals(aclTo.getAcl()))throw new SettingsException("its permissions could not be kept");
+    }
     private YamlSettingsCodec.Document<T> reportInitial(YamlSettingsCodec.Document<T> document) {
         ReloadFeedback.normalizationLines(document.normalizations()).forEach(report);
-        if(!document.normalizations().isEmpty())report.accept("YAML was left unchanged.");
+        if(!document.normalizations().isEmpty())report.accept("Your values in the file were left unchanged.");
         if(!document.inactivePaths().isEmpty())report.accept("Inactive on this platform: "+String.join(", ",document.inactivePaths()));
         return document;
     }

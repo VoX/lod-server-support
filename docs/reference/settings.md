@@ -23,6 +23,14 @@ Migration is one-way: v0.15.x reads the retained JSON and ignores YAML edits;
 copy any desired changes back into JSON before downgrading.
 Invalid authoritative YAML never falls back to JSON. Reload does not write files.
 
+A server start adds settings that updates brought (since 0.16.0) to an existing server
+file as comments, each with its explanation and default value, under its group. Nothing
+the file sets changes, and older versions still load it. The line that starts with
+`# Keep this line.` records which versions' settings the file was offered: a line you
+delete is not added again, and deleting that line offers the missing ones once more. A
+read-only or linked file, and a group that is missing or written on one line, are left
+alone; the console names the settings instead. The client file is never changed this way.
+
 Experimental client keys (`lod.source`, `lod.dh.*`, `lod.voxy_border_fill`,
 `integrations.map_ingestion.nether_store_mib`, `far_players.extend_far_plane`,
 `far_players.show_on_maps`) live in a
@@ -50,7 +58,7 @@ build loads there only after deleting that line (or the file).
 `far_players.hide_permission_holders` (0.21.0) is applied by a reload. Off (the default),
 the `lss.farplayers.hidden` / `vss.farplayers.hidden` permission hides nobody by itself and
 players choose with Share My Position; on, every holder is hidden, as before 0.21.0. An
-upgraded file gains the key only when the setting is changed. **Server downgrade
+upgraded file names the key in a comment until the setting is changed. **Server downgrade
 exception:** LSS 0.20 and older reject unknown keys, so a server file that carries the
 key (every file a newer build creates) loads there only after deleting that line (or the
 file).
@@ -147,17 +155,18 @@ The generated document includes feature explanations, resource costs and zero me
 # Edit this file, then run /lsslod reload. Settings marked [restart] wait for restart.
 # Reload changes policy for new work; existing jobs/reads drain and cache trimming can lag.
 # Distances are radii. 1 chunk = 16 blocks; 1 MiB = 1,048,576 bytes.
+# Keep this line. Updates add new settings to this file as comments; those up to 0.26 are listed already, so any you delete stay deleted.
 config_version: 1 # Local settings schema version, independent of the network protocol.
 
 # Serves distant terrain to compatible clients beyond vanilla's view distance.
 # This does not increase the server's simulation distance or keep distant chunks ticking.
 service:
   enabled: true # [restart] Enable the server's LOD service.
-  #show_permission_refusal: false # With require_permission (below) on, a player without the
+  #show_permission_refusal: true # With require_permission (below) on, a player without the
   #   permission is told "distant terrain here needs a permission you don't have". false = they
   #   see the general "switched off here". Courtesy, not secrecy: a player can compare with a
-  #   friend. To set it, delete the "#" in front of the name. Versions 0.22 and older do not
-  #   know this setting, so take the line out again before going back to one.
+  #   friend. To change it, delete the "#" in front of the name and edit the value. Versions
+  #   0.22 and older do not know this setting, so take the line out again before going back.
   require_permission: false # Require both lss.use and vss.use; nodes default to allowed.
 
 # Larger radii reveal more terrain, but cover more columns and can increase
@@ -177,11 +186,11 @@ lod:
 # Higher concurrency can fill missing terrain sooner, but competes with gameplay.
 generation:
   enabled: true # Generate missing terrain; disabling stops new jobs, existing jobs finish.
-  #outside_world_border: true # [restart] Also generate terrain that lies wholly outside the
-  #   world border. Left out (the default), distant terrain is generated up to the border only;
-  #   beyond it players still see terrain that already exists. To set it, delete the "#" in
-  #   front of the name. Versions 0.23 and older do not know this setting, so take the line out
-  #   again before going back to one.
+  #outside_world_border: false # [restart] true = also generate terrain that lies wholly outside
+  #   the world border. With false, distant terrain is generated up to the border only; beyond
+  #   it players still see terrain that already exists. To change it, delete the "#" in front
+  #   of the name and edit the value. Versions 0.23 and older do not know this setting, so take
+  #   the line out again before going back.
   concurrency:
     global: 40 # Maximum concurrent generations across the server; range 1–512.
     per_player: 40 # Maximum per player; cannot exceed the global limit.
@@ -333,8 +342,8 @@ far_players:
   #   name tag. With distance.min_blocks at 0 the World Map also shows nearby players live,
   #   underground included. Tell your players when you turn it on: sneaking keeps them off maps.
   #   A request to unmodified clients: positions reach far-player clients either way.
-  #   Delete the # to set it; versions 0.25 and older refuse this line, so take the line out
-  #   again before going back to them.
+  #   To change it, delete the "#" in front of the name and edit the value. Versions 0.25 and
+  #   older do not know this setting, so take the line out again before going back.
   update_interval_ticks: 10 # 10 ticks = two updates/second at 20 TPS; range 2–100.
   distance:
     min_blocks: 0 # 0 = no additional inner ring; cannot exceed max_blocks.
@@ -411,17 +420,18 @@ The generated document includes feature explanations, resource costs and zero me
 # Edit this file, then run /lsslod reload. Settings marked [restart] wait for restart.
 # Reload changes policy for new work; existing jobs/reads drain and cache trimming can lag.
 # Distances are radii. 1 chunk = 16 blocks; 1 MiB = 1,048,576 bytes.
+# Keep this line. Updates add new settings to this file as comments; those up to 0.26 are listed already, so any you delete stay deleted.
 config_version: 1 # Local settings schema version, independent of the network protocol.
 
 # Serves distant terrain to compatible clients beyond vanilla's view distance.
 # This does not increase the server's simulation distance or keep distant chunks ticking.
 service:
   enabled: true # [restart] Enable the server's LOD service.
-  #show_permission_refusal: false # With require_permission (below) on, a player without the
+  #show_permission_refusal: true # With require_permission (below) on, a player without the
   #   permission is told "distant terrain here needs a permission you don't have". false = they
   #   see the general "switched off here". Courtesy, not secrecy: a player can compare with a
-  #   friend. To set it, delete the "#" in front of the name. Versions 0.22 and older do not
-  #   know this setting, so take the line out again before going back to one.
+  #   friend. To change it, delete the "#" in front of the name and edit the value. Versions
+  #   0.22 and older do not know this setting, so take the line out again before going back.
   require_permission: false # Require both lss.use and vss.use; nodes default to allowed.
 
 # Larger radii reveal more terrain, but cover more columns and can increase
@@ -442,11 +452,11 @@ lod:
 # Higher concurrency can fill missing terrain sooner, but competes with gameplay.
 generation:
   enabled: true # Generate missing terrain; disabling stops new jobs, existing jobs finish.
-  #outside_world_border: true # [restart] Also generate terrain that lies wholly outside the
-  #   world border. Left out (the default), distant terrain is generated up to the border only;
-  #   beyond it players still see terrain that already exists. To set it, delete the "#" in
-  #   front of the name. Versions 0.23 and older do not know this setting, so take the line out
-  #   again before going back to one.
+  #outside_world_border: false # [restart] true = also generate terrain that lies wholly outside
+  #   the world border. With false, distant terrain is generated up to the border only; beyond
+  #   it players still see terrain that already exists. To change it, delete the "#" in front
+  #   of the name and edit the value. Versions 0.23 and older do not know this setting, so take
+  #   the line out again before going back.
   concurrency:
     global: 40 # Maximum concurrent generations across the server; range 1–512.
     per_player: 40 # Maximum per player; cannot exceed the global limit.
@@ -590,8 +600,8 @@ far_players:
   #   name tag. With distance.min_blocks at 0 the World Map also shows nearby players live,
   #   underground included. Tell your players when you turn it on: sneaking keeps them off maps.
   #   A request to unmodified clients: positions reach far-player clients either way.
-  #   Delete the # to set it; versions 0.25 and older refuse this line, so take the line out
-  #   again before going back to them.
+  #   To change it, delete the "#" in front of the name and edit the value. Versions 0.25 and
+  #   older do not know this setting, so take the line out again before going back.
   update_interval_ticks: 10 # 10 ticks = two updates/second at 20 TPS; range 2–100.
   distance:
     min_blocks: 0 # 0 = no additional inner ring; cannot exceed max_blocks.

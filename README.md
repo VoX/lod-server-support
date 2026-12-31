@@ -141,6 +141,10 @@ reload command. The menus support English, Simplified Chinese and Traditional Ch
 Invalid files leave active settings unchanged. Reload reports values that require a
 restart or reconnect; it does not rewrite comments or normalized values.
 
+**New settings after an update.** When the server starts, settings your file does not have
+yet are added to it as comments, with an explanation and their default value. Nothing
+changes until you edit one, and a line you delete is not added again.
+
 **A mistake in a settings file.** The mod does not guess what a mistake meant: a file with a
 misspelled or unknown setting, or a wrong value, does not load, and the mod stays switched
 off until it is fixed (on a server nobody gets LODs; a client downloads nothing and asks
