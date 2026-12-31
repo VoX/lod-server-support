@@ -42,6 +42,17 @@ class MapMarkersStatusTest {
                 SESSION_FLAG_FAR_PLAYER_MINIMAP), "a server that set the Minimap bit alone (not this mod's)");
     }
 
+    /** Release review (0.26.0): turning Receive Server LODs off mid-session keeps the session and
+     *  its far-player feed, so markers keep showing; the status must not say "needs an LOD
+     *  connection" then. Before an answer, the local settings decide. */
+    @Test void aSessionTheServerAnsweredCountsAsAnLodSession() {
+        assertTrue(MapMarkersStatus.lodSession(true, false, false),
+                "answered, then reception turned off: the feed continues");
+        assertTrue(MapMarkersStatus.lodSession(false, true, true), "not answered yet, receiving with a consumer");
+        assertFalse(MapMarkersStatus.lodSession(false, false, true), "reception off at join: no handshake");
+        assertFalse(MapMarkersStatus.lodSession(false, true, false), "nothing takes the terrain: no handshake");
+    }
+
     /** Implementation review fold (item 6a): a half that has not registered is not "on"; with no
      *  half registered yet the answer is "waiting". */
     @Test void aPendingHalfIsNotOnAndOnlyPendingHalvesAreWaiting() {

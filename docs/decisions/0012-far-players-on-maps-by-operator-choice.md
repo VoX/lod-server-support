@@ -41,6 +41,14 @@ when the operator picks `"all"`; the template says so.
 - Turning the default on later is a visibility default change and needs VoX.
 - A later JourneyMap backend fits the same setting (its wording is not Xaero-specific), as a new
   value of its own, never inside `"all"`.
+- The rules that hide a player from the maps (sneaking, the team name-tag rule, a different
+  dimension) run in the client, so a 0.26.0 client applies them to any server that sets the
+  marker bits (`0x10`, `0x20`), for as long as it is in use. A later rule that hides more (a
+  separate marker range, for example) gets new flag bits, which 0.26.0 clients do not know and so
+  show nothing for; the old bits never change meaning (release review, 0.26.0).
+- `/lss status` reports what the server and the player's settings allow, not how many markers
+  Xaero draws: sneaking, the team rule, a missing tab-list entry and Xaero's own options are not
+  in it.
 
 ## Revisit when
 
