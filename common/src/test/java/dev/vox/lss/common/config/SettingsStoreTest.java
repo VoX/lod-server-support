@@ -79,7 +79,55 @@ class SettingsStoreTest {
     }
     @Test void createOnlyPrimitiveCannotReplaceAnExistingTarget()throws Exception {
         Path temp=file("temporary"),target=file("target");Files.writeString(temp,"new");Files.writeString(target,"old");
-        assertThrows(SettingsException.class,()->SettingsStore.installNew(temp,target));assertEquals("old",Files.readString(target));assertEquals("new",Files.readString(temp));
+        assertThrows(SettingsException.class,()->SettingsStore.installNew(temp,target,Files::createLink,m->{}));assertEquals("old",Files.readString(target));assertEquals("new",Files.readString(temp));
+    }
+    @Test void aWorkingHardLinkSaysNothingExtra()throws Exception {
+        Path temp=file("temporary"),target=file("target");Files.writeString(temp,"new");var said=new ArrayList<String>();
+        SettingsStore.installNew(temp,target,Files::createLink,said::add);
+        assertEquals("new",Files.readString(target));assertTrue(said.isEmpty(),said.toString());
+    }
+    // #559: exFAT/FAT32 have no hard links; creation falls back to a no-replace move.
+    private static final SettingsStore.Linker NO_LINKS=(target,temporary)->{throw new FileSystemException(target.toString(),temporary.toString(),"Operation not permitted");};
+    @Test void withoutHardLinksCreationFallsBackToANoReplaceMove()throws Exception {
+        var refusals=Map.<String,SettingsStore.Linker>of("Operation not permitted",NO_LINKS,"not supported",(t,s)->{throw new UnsupportedOperationException();});
+        for(var refusal:refusals.entrySet()) {
+            Path temp=file("temporary"),target=file("target");Files.deleteIfExists(target);Files.writeString(temp,"new");var said=new ArrayList<String>();
+            SettingsStore.installNew(temp,target,refusal.getValue(),said::add);
+            assertEquals("new",Files.readString(target));assertFalse(Files.exists(temp));
+            assertEquals(List.of("Created target by moving it into place, because the drive refused a hard link ("+refusal.getKey()+")"),said);
+        }
+    }
+    @Test void withoutHardLinksAnExistingTargetIsNeverReplaced()throws Exception {
+        Path temp=file("temporary"),target=file("target");Files.writeString(temp,"new");Files.writeString(target,"old");
+        var e=assertThrows(SettingsException.class,()->SettingsStore.installNew(temp,target,NO_LINKS,m->{}));
+        assertTrue(e.getMessage().contains("appeared during creation"),e.getMessage());
+        assertEquals(1,e.getCause().getSuppressed().length,"the link failure stays attached");
+        assertEquals("old",Files.readString(target));assertEquals("new",Files.readString(temp));
+    }
+    @Test void withoutHardLinksAFailedMoveNamesTheFolderAndKeepsTheLinkFailure()throws Exception {
+        Path temp=file("missing-temporary"),target=file("target");
+        SettingsStore.Linker denied=(t,s)->{throw new AccessDeniedException(t.toString());};
+        var e=assertThrows(SettingsException.class,()->SettingsStore.installNew(temp,target,denied,m->{}));
+        assertTrue(e.getMessage().startsWith("Cannot create target in "+dir+" (file or folder not found). Check that the drive is still connected"),e.getMessage());
+        assertEquals(1,e.getSuppressed().length);assertInstanceOf(AccessDeniedException.class,e.getSuppressed()[0]);
+        assertFalse(Files.exists(target));
+    }
+    @Test void withoutHardLinksFreshAndMigratedClientFilesAreCreated()throws Exception {
+        var fresh=dir.resolve("fresh");Files.createDirectories(fresh);var said=new ArrayList<String>();
+        var store=new SettingsStore<>(fresh,"lss",SettingsSchema.client(),said::add,(t,d)->{},NO_LINKS);
+        var created=store.initialize();assertArrayEquals(created.bytes(),store.read().bytes());
+        assertTrue(said.stream().anyMatch(m->m.contains("refused a hard link")),said.toString());
+        try(var files=Files.list(fresh)){assertEquals(List.of("lss-client-config.yaml"),files.map(f->f.getFileName().toString()).toList());}
+        var legacy=dir.resolve("legacy");Files.createDirectories(legacy);
+        Files.writeString(legacy.resolve("lss-client-config.json"),"{\"dhTerrainSource\":\"lss\"}");
+        var migrationSaid=new ArrayList<String>();
+        var migrating=new SettingsStore<>(legacy,"lss",SettingsSchema.client(),migrationSaid::add,(t,d)->{},NO_LINKS);
+        var migrated=migrating.initialize();
+        assertTrue(Files.exists(legacy.resolve("lss-client-config.yaml")));
+        assertTrue(Files.exists(migrating.sidecarPath()),"the experimental key migrates into the sidecar");
+        assertArrayEquals(migrated.bytes(),migrating.read().bytes());
+        assertEquals(2,migrationSaid.stream().filter(m->m.contains("refused a hard link")).count(),"sidecar and main file both use the store's linker: "+migrationSaid);
+        try(var files=Files.list(legacy)){assertTrue(files.noneMatch(f->f.toString().endsWith(".tmp")));}
     }
     @Test void validDraftSaveIsAtomicAndRetainsComments()throws Exception {
         var s=server("lss");var first=s.initialize();var saved=s.saveDraft(first.hash(),Map.of("generation.enabled",false));
